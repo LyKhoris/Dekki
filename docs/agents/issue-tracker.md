@@ -45,8 +45,17 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
 
-## Local working notes
+## Legacy tickets in `.scratch/`
 
-`.scratch/` still holds the original design spikes (`spike-iced/`, `spike-qml/`) and
-`gen_assets.py`. These are source artifacts, not a tracker. Do not create new issue
-files there — the tracker is GitHub.
+The 15 original build tickets predate the move to GitHub and remain as committed
+markdown at `.scratch/dekki-build/issues/NN-<slug>.md`. Read them directly by path
+when a task references one. Their triage state is a `**Status:** <role>` line
+(see `triage-labels.md`), not a GitHub label.
+
+They are frozen history: **do not edit them and do not create new issue files
+under `.scratch/`**. New tickets go to GitHub issues. If one of these tickets is
+picked up for real work, open a GitHub issue for it and close out the markdown
+file's checklist in the same PR that lands the work.
+
+`.scratch/dekki-build/` also holds the design spikes (`spike-iced/`, `spike-qml/`)
+and `gen_assets.py`. Those are source artifacts, not tracker state.

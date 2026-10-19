@@ -211,7 +211,7 @@ private:
     qreal m_colW = 300, m_viewY = 0, m_viewH = 0, m_viewW = 1400;
 };
 
-// Rolling frame-time probe, surfaced to the HUD.
+// Frame-time probe: rolling HUD text, plus a full-sample summary on exit.
 class FrameProbe : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString text READ text NOTIFY changed)
@@ -219,17 +219,41 @@ class FrameProbe : public QObject {
 public:
     QString text() const { return m_text; }
     double p95() const { return m_p95; }
+
     void attach(QQuickWindow *w) {
         connect(w, &QQuickWindow::frameSwapped, this, [this] { onFrame(); });
         m_since.start();
     }
+
+    void report() const {
+        if (m_all.isEmpty()) {
+            qInfo("[summary] no frames captured after warmup");
+            return;
+        }
+        QVector<qint64> s = m_all;
+        std::sort(s.begin(), s.end());
+        auto pct = [&](double p) {
+            const size_t i = std::min(s.size() - 1, size_t(s.size() * p));
+            return s[i] / 1000.0;
+        };
+        double sum = 0;
+        for (qint64 v : s) sum += v;
+        const double mean = sum / double(s.size()) / 1000.0;
+        qInfo("[summary] frames=%d  mean=%.2f ms (%.1f fps)  p50=%.2f  p95=%.2f  p99=%.2f  max=%.2f",
+              int(s.size()), mean, 1000.0 / mean, pct(0.50), pct(0.95), pct(0.99), s.back() / 1000.0);
+        qInfo("[summary-json] {\"frames\":%d,\"mean_ms\":%.3f,\"p50_ms\":%.3f,\"p95_ms\":%.3f,\"p99_ms\":%.3f,\"max_ms\":%.3f}",
+              int(s.size()), mean, pct(0.50), pct(0.95), pct(0.99), s.back() / 1000.0);
+    }
+
 signals:
     void changed();
+
 private:
     void onFrame() {
+        if (!m_warm.isValid()) m_warm.start();
         const qint64 us = m_last.isValid() ? m_last.nsecsElapsed() / 1000 : 0;
         m_last.start();
-        if (us > 0) m_samples.push_back(us);
+        if (us > 0 && m_warm.elapsed() > 1500) m_all.push_back(us);  // skip warmup
         ++m_frames;
         if (m_since.elapsed() >= 500) {
             const double fps = m_frames * 1000.0 / m_since.elapsed();
@@ -242,8 +266,8 @@ private:
             emit changed();
         }
     }
-    QElapsedTimer m_since, m_last;
-    QVector<qint64> m_samples;
+    QElapsedTimer m_since, m_last, m_warm;
+    QVector<qint64> m_samples, m_all;
     int m_frames = 0;
     double m_p95 = 0;
     QString m_text = QStringLiteral("warming up…");
@@ -273,6 +297,14 @@ int main(int argc, char **argv) {
     if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
         probe.attach(w);
     }
+
+    // Self-terminate so the summary flushes cleanly (no SIGTERM buffer loss).
+    const int seconds = qEnvironmentVariableIntValue("SPIKE_SECONDS") > 0
+                            ? qEnvironmentVariableIntValue("SPIKE_SECONDS") : 14;
+    QTimer::singleShot(seconds * 1000, &app, [&] {
+        probe.report();
+        app.quit();
+    });
     return app.exec();
 }
 
