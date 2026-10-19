@@ -21,19 +21,16 @@ a summary, not a source.
 
 ## Current state
 
-The design is settled end to end. **Qt 6 + QML is decided** (issue #1,
-closed). **Issue #2, the walking skeleton, is closed**: `src/` contains the
+The design is settled end to end. **Qt 6 + QML is decided.** `src/` contains the
 headless core and Linux adapters, `qml/` the shell, and `tests/` the fake-transport
 checks. Build with CMake; commands are in `README.md`.
 
 The core crawls a tag through resumable date windows, past Pixiv's offset cap,
 de-duplicates by `illust_id`, and persists ranked works in SQLite. Decks report
-**Indexing**, **Complete**, or **Partial** honestly. Issue #3, the crawler, is
-closed. Validation is recorded in `docs/development/validation.md`. Direct Intel
-UHD certification, an AC performance run, and a real expired-callback case were
-explicitly waived by the owner to close #2. The shell is still a prototype;
-downstream features and the final art-first UI are now unblocked. Issue #4
-(image pipeline) is the next ticket in sequence.
+**Indexing**, **Complete**, or **Partial** honestly. The shell is still a
+prototype. Test and measurement evidence lives in
+`docs/development/validation.md`; issue state, assignees, and blockers live only
+on GitHub.
 
 ## Spikes
 

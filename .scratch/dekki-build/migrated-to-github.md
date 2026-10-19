@@ -1,8 +1,9 @@
 # Migrated to GitHub issues
 
-The 15 build tickets in `issues/` were migrated to GitHub issues on
-`LyKhoris/Dekki`. The files here are a **read-only archive**; the GitHub issue is
-authoritative. Blocking edges were migrated as native GitHub issue dependencies.
+The 15 build tickets previously stored in `issues/` were migrated to GitHub
+issues on `LyKhoris/Dekki`. The local ticket files were removed after migration;
+this table is the historical map, and the GitHub issue is authoritative.
+Blocking edges were migrated as native GitHub issue dependencies.
 
 | Legacy file | GitHub issue | Title |
 | --- | --- | --- |
