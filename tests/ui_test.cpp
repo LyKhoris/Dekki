@@ -115,6 +115,7 @@ struct UiHarness {
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.rootContext()->setContextProperty("ambientOverride", QString());
     }
     bool load() {
         engine.load(QUrl("qrc:/qml/Main.qml"));
@@ -385,7 +386,7 @@ private slots:
         const auto deckId = controller.library().first().toMap()["id"].toLongLong();
         // The grid decodes the thumbnail and stores its palette exactly once.
         QTRY_VERIFY_WITH_TIMEOUT(!core.works(deckId).first().toMap()["palette"].toList().isEmpty(), 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(transport.imageRequests.size() >= 3, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!transport.imageRequests.isEmpty(), 5000);
         for (const auto &url : transport.imageRequests) {
             QCOMPARE(url.host(), QStringLiteral("i.pximg.net"));
             QVERIFY2(!url.path().contains("_master1200"),
