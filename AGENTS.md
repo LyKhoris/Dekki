@@ -32,6 +32,25 @@ prototype. Test and measurement evidence lives in
 `docs/development/validation.md`; issue state, assignees, and blockers live only
 on GitHub.
 
+## Starting work
+
+Read `DESIGN.md`, `.scratch/dekki-build/spec.md`, `README.md`, and
+`docs/development/validation.md`. Then query GitHub; never rely on a cached
+issue list:
+
+```sh
+gh issue list --state open
+gh issue view <n>
+```
+
+Take the lowest-numbered open, unassigned, `ready-for-agent` issue with no open
+blockers. If it blocks other work, say so in the first update. Claim it with
+`gh issue edit <n> --add-assignee @me`, work test-first, record evidence in
+`docs/development/validation.md`, comment with the result, and close it.
+
+The art-first shell issue is a cross-cutting frame and should be taken
+immediately after the image pipeline (#4), before other UI tickets.
+
 ## Spikes
 
 Both spikes measure one shared 5,000-image corpus, which is **generated, not
