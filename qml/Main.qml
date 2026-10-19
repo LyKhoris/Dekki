@@ -11,172 +11,284 @@ ApplicationWindow {
     visible: true
     title: "Dekki"
     flags: Qt.Window | Qt.FramelessWindowHint
-    palette.window: "#101010"
-    palette.windowText: "#efefef"
-    palette.text: "#efefef"
-    palette.base: "#202020"
-    palette.button: "#252525"
-    palette.buttonText: "#efefef"
-    palette.highlight: "#b6b6b6"
-    palette.highlightedText: "#101010"
+    palette.window: base
+    palette.windowText: ink
+    palette.text: ink
+    palette.base: light ? "#e9e9e9" : "#1c1c1c"
+    palette.button: light ? "#e2e2e2" : "#242424"
+    palette.buttonText: ink
+    palette.highlight: ink
+    palette.highlightedText: base
     font.pixelSize: 14
     property int selected: -1
     property var selectedWork: selected >= 0 && selected < appController.artworks.length ? appController.artworks[selected] : null
     property bool fallback: !embeddedLoginAvailable
     property bool light: Qt.styleHints.colorScheme === Qt.Light
-    readonly property color base: light ? "#f5f5f5" : "#101010"
-    readonly property color ink: light ? "#202020" : "#efefef"
-    readonly property color muted: light ? "#626262" : "#929292"
+    readonly property color base: light ? "#f4f4f4" : "#0c0c0c"
+    readonly property color ink: light ? "#1d1d1d" : "#ededed"
+    readonly property color muted: light ? "#666666" : "#8c8c8c"
+    readonly property color hairline: light ? "#18000000" : "#18ffffff"
     color: base
     function deckStatusLabel(status) {
         if (status === "complete") return "Complete"
         if (status === "partial") return "Partial"
         if (status === "indexing") return "Indexing"
-        return "First page"
+        return "Indexing"
+    }
+    function statusColour(status) {
+        if (status === "complete") return light ? "#5f9e68" : "#7ccf8a"
+        if (status === "partial") return light ? "#a4822e" : "#d9b25a"
+        return light ? "#8a8a8a" : "#777777"
     }
 
     component QuietButton: Button {
         id: button
-        padding: 10
+        padding: 9
         background: Rectangle {
-            radius: 6
-            color: button.down ? (win.light ? "#d6d6d6" : "#3a3a3a") : button.hovered ? (win.light ? "#e5e5e5" : "#292929") : "transparent"
+            radius: 7
+            color: button.down ? (win.light ? "#d4d4d4" : "#3a3a3a")
+                 : button.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
             border.color: button.visualFocus ? win.ink : "transparent"
+            border.width: 1
         }
         contentItem: Text {
             text: button.text; font: button.font; color: button.enabled ? win.ink : win.muted
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         }
     }
-    Shortcut { sequence: "/"; enabled: !loginOverlay.visible; onActivated: search.forceActiveFocus() }
+
+    component Chip: AbstractButton {
+        id: chip
+        padding: 8
+        implicitHeight: 28
+        background: Rectangle {
+            radius: 14
+            color: chip.checked ? (win.light ? "#dcdcdc" : "#2b2b2b")
+                 : chip.hovered ? (win.light ? "#e7e7e7" : "#202020") : (win.light ? "#ececec" : "#171717")
+            border.color: chip.visualFocus ? win.ink : win.hairline
+            border.width: 1
+        }
+        contentItem: Text {
+            text: chip.text; color: chip.checked ? win.ink : win.muted; font.pixelSize: 12
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+        }
+    }
+
+    component WindowButtons: Row {
+        spacing: 2
+        QuietButton { text: "−"; Accessible.name: "Minimize"; onClicked: win.showMinimized() }
+        QuietButton { text: "□"; Accessible.name: "Maximize or restore"; onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized() }
+        QuietButton { text: "×"; Accessible.name: "Close"; onClicked: win.close() }
+    }
+
+    Shortcut { sequence: "/"; enabled: !loginOverlay.visible; onActivated: {
+        if (appController.inDeck) appController.home()
+        search.forceActiveFocus()
+    } }
     Shortcut { sequence: "Escape"; onActivated: {
         if (selected >= 0) selected = -1
         else if (loginOverlay.visible) session.cancelLogin()
-        else appController.home()
+        else if (appController.inDeck) appController.home()
     } }
+    Shortcut { sequence: "H"; enabled: !search.activeFocus && !loginOverlay.visible && appController.inDeck && selected < 0; onActivated: appController.home() }
     Shortcut { sequence: "Left"; enabled: selected >= 0; onActivated: selected = Math.max(0, selected - 1) }
     Shortcut { sequence: "Right"; enabled: selected >= 0; onActivated: selected = Math.min(appController.artworks.length - 1, selected + 1) }
     Shortcut { sequence: "H"; enabled: selected >= 0; onActivated: selected = Math.max(0, selected - 1) }
     Shortcut { sequence: "L"; enabled: selected >= 0; onActivated: selected = Math.min(appController.artworks.length - 1, selected + 1) }
 
-    Rectangle {
+    // A thin drag strip keeps the frameless window movable without permanent chrome.
+    Item {
         anchors.fill: parent
-        color: "transparent"
-        border.color: win.light ? "#dddddd" : "#303030"
+        anchors.bottomMargin: 8
+        z: 0
+        MouseArea {
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            height: 44
+            onPressed: win.startSystemMove()
+            onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
+        }
     }
-    ColumnLayout {
-        anchors.fill: parent; anchors.margins: 1; spacing: 0
-        Item {
-            Layout.fillWidth: true; Layout.preferredHeight: 48
-            MouseArea {
-                anchors.fill: parent
-                onPressed: win.startSystemMove()
-                onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
-            }
-            RowLayout {
-                anchors.fill: parent; anchors.leftMargin: 24; anchors.rightMargin: 8
-                Text { text: "Dekki"; color: win.ink; font.pixelSize: 17; font.weight: Font.DemiBold }
-                Item { Layout.fillWidth: true }
-                Text { text: session.busy ? "Connecting…" : session.signedIn ? "Pixiv connected" : "Offline library"; color: win.muted; font.pixelSize: 12 }
-                QuietButton { text: session.signedIn ? "Re-login" : "Log in"; enabled: !session.busy; onClicked: { win.fallback = !embeddedLoginAvailable; session.beginLogin() } }
-                QuietButton { text: "−"; Accessible.name: "Minimize"; onClicked: win.showMinimized() }
-                QuietButton { text: "□"; Accessible.name: "Maximize or restore"; onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized() }
-                QuietButton { text: "×"; Accessible.name: "Close"; onClicked: win.close() }
-            }
-        }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: win.light ? "#e0e0e0" : "#292929" }
-        RowLayout {
-            Layout.fillWidth: true; Layout.margins: 24; spacing: 16
-            QuietButton { text: "‹ Library"; visible: appController.inDeck; onClicked: { win.selected = -1; appController.home() } }
-            TextField {
-                id: search
-                objectName: "tagSearch"
-                Layout.fillWidth: true; Layout.maximumWidth: 620
-                placeholderText: "Search a Pixiv tag  ·  combine tags with +"
-                selectByMouse: true; color: win.ink; placeholderTextColor: win.muted
-                leftPadding: 14; rightPadding: 14; topPadding: 13; bottomPadding: 13
-                background: Rectangle { radius: 8; color: win.light ? "#ebebeb" : "#1d1d1d"; border.color: search.activeFocus ? win.muted : "transparent" }
-                Accessible.name: "Pixiv tags"
-                onAccepted: if (!inputMethodComposing) appController.search(text)
-            }
-            QuietButton { text: appController.busy ? "Searching…" : "Build Deck"; enabled: !appController.busy && !session.busy && search.text.trim().length > 0; onClicked: appController.search(search.text) }
-            Item { Layout.fillWidth: true }
-        }
+
+    Item {
+        id: homeLayer
+        anchors.fill: parent
+        visible: !appController.inDeck
+
         Text {
-            Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28; Layout.bottomMargin: visible ? 18 : 0
+            anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 24
+            text: "Dekki"; color: win.ink; font.pixelSize: 17; font.weight: Font.DemiBold
+        }
+
+        TextField {
+            id: search
+            objectName: "tagSearch"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top; anchors.topMargin: 18
+            width: Math.min(520, parent.width - 380)
+            placeholderText: "Search a Pixiv tag  ·  combine tags with +  ·  Enter"
+            selectByMouse: true; color: win.ink; placeholderTextColor: win.muted
+            leftPadding: 16; rightPadding: 16; topPadding: 12; bottomPadding: 12
+            background: Rectangle {
+                radius: 10
+                color: win.light ? "#ebebeb" : "#161616"
+                border.color: search.activeFocus ? win.muted : win.hairline
+                border.width: 1
+            }
+            Accessible.name: "Pixiv tags"
+            onAccepted: if (!inputMethodComposing) appController.search(text)
+        }
+
+        RowLayout {
+            anchors.right: parent.right; anchors.top: parent.top
+            anchors.rightMargin: 14; anchors.topMargin: 14
+            spacing: 10
+            Text {
+                Layout.alignment: Qt.AlignVCenter
+                visible: text.length > 0
+                text: session.busy ? "Connecting…" : session.signedIn ? "Pixiv connected" : "Offline library"
+                color: win.muted; font.pixelSize: 12
+            }
+            QuietButton {
+                text: session.signedIn ? "Re-login" : "Log in"; enabled: !session.busy
+                Accessible.name: session.signedIn ? "Re-login to Pixiv" : "Log in to Pixiv"
+                onClicked: { win.fallback = !embeddedLoginAvailable; session.beginLogin() }
+            }
+            WindowButtons { Layout.alignment: Qt.AlignVCenter }
+        }
+
+        Text {
+            anchors.fill: parent; anchors.margins: 28
+            anchors.topMargin: 76
             visible: text.length > 0
             text: appController.message || session.message
             color: win.ink; wrapMode: Text.WordWrap; font.pixelSize: 13
+            verticalAlignment: Text.AlignTop
         }
-        RowLayout {
-            Layout.fillWidth: true; Layout.leftMargin: 28; Layout.rightMargin: 28; Layout.bottomMargin: 20
+
+        Item {
+            anchors.fill: parent; anchors.topMargin: 76; anchors.bottomMargin: 24
+            visible: appController.library.length === 0
             Column {
-                spacing: 7
-                Text { textFormat: Text.PlainText; text: appController.inDeck ? appController.deckName : "Your Decks"; font.pixelSize: 26; font.weight: Font.Medium; color: win.ink }
+                anchors.centerIn: parent
+                width: Math.min(460, parent.width - 64); spacing: 16
                 Text {
-                    text: appController.inDeck ? appController.indexedCount + " works · " + win.deckStatusLabel(appController.deckStatus) + " · Popular" : "A place for the tags you keep coming back to."
-                    font.pixelSize: 13; color: win.muted
+                    text: "Start with a tag."
+                    font.pixelSize: 34; font.weight: Font.Medium; color: win.ink
+                    width: parent.width; horizontalAlignment: Text.AlignHCenter
+                }
+                Text {
+                    text: session.signedIn ? "Search a tag to build your first Deck." : "Log into Pixiv, then search a tag to build your first Deck."
+                    color: win.muted; font.pixelSize: 15; width: parent.width
+                    wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; lineHeight: 1.4
+                }
+                QuietButton {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: session.signedIn ? "Search a tag" : "Log into Pixiv"
+                    enabled: !session.busy
+                    onClicked: session.signedIn ? search.forceActiveFocus() : session.beginLogin()
                 }
             }
-            Item { Layout.fillWidth: true }
         }
-        Item {
-            Layout.fillWidth: true; Layout.fillHeight: true
-            visible: !appController.inDeck && appController.library.length === 0
-            Column {
-                anchors.centerIn: parent; anchors.verticalCenterOffset: -50
-                width: Math.min(460, parent.width - 64); spacing: 16
-                Text { text: "Start with a tag."; font.pixelSize: 34; font.weight: Font.Medium; color: win.ink; width: parent.width; horizontalAlignment: Text.AlignHCenter }
-                Text { text: session.signedIn ? "Search a tag to build your first Deck." : "Log into Pixiv, then search a tag to build your first Deck."; color: win.muted; font.pixelSize: 15; width: parent.width; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; lineHeight: 1.4 }
-                QuietButton { anchors.horizontalCenter: parent.horizontalCenter; text: session.signedIn ? "Search a tag" : "Log into Pixiv"; enabled: !session.busy; onClicked: session.signedIn ? search.forceActiveFocus() : session.beginLogin() }
-            }
-        }
-        ScrollView {
-            Layout.fillWidth: true; Layout.fillHeight: true
-            visible: !appController.inDeck && appController.library.length > 0
+
+        Flickable {
+            id: homeScroll
+            anchors.fill: parent; anchors.topMargin: 76; anchors.bottomMargin: 12
+            visible: appController.library.length > 0
             clip: true
+            contentWidth: width
+            contentHeight: Math.max(height, tiles.y + tiles.height + 48)
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { }
+
             Flow {
-                width: win.width - 56; x: 28; spacing: 20
+                id: tiles
+                readonly property int maxColumns: Math.max(1, Math.floor((homeScroll.width - 72) / 248))
+                width: Math.min(maxColumns, Math.max(1, appController.library.length)) * 248 - 20
+                x: (homeScroll.width - width) / 2
+                y: Math.max(20, (homeScroll.height - height) / 2)
+                spacing: 20
                 Repeater {
                     model: appController.library
                     delegate: AbstractButton {
                         id: tile
                         required property var modelData
-                        width: 240; height: 340
+                        width: 228; height: 354
                         onClicked: appController.openDeck(modelData.id)
-                        Accessible.name: modelData.name + ", " + modelData.count + " works"
-                        background: Rectangle { radius: 8; color: win.light ? "#e7e7e7" : "#1b1b1b"; border.color: tile.visualFocus ? win.ink : "transparent" }
+                        Accessible.name: modelData.name + ", " + modelData.count + " works, " + win.deckStatusLabel(modelData.status)
+                        background: Item { }
                         contentItem: Column {
-                            spacing: 10
-                            Image { width: 240; height: 260; source: tile.modelData.coverId ? "image://dekki/thumb/" + tile.modelData.coverId : ""; fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize.width: 480 }
-                            Text { x: 14; width: 212; textFormat: Text.PlainText; text: tile.modelData.name; elide: Text.ElideRight; color: win.ink; font.pixelSize: 16 }
-                            Text { x: 14; text: tile.modelData.count + " works · " + win.deckStatusLabel(tile.modelData.status); color: win.muted; font.pixelSize: 12 }
+                            spacing: 12
+                            Rectangle {
+                                width: 228; height: 290; radius: 12; clip: true
+                                color: win.light ? "#e6e6e6" : "#181818"
+                                Image {
+                                    anchors.fill: parent
+                                    source: tile.modelData.coverId ? "image://dekki/thumb/" + tile.modelData.coverId : ""
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true; sourceSize.width: 456
+                                    opacity: status === Image.Ready ? 1 : 0
+                                    Behavior on opacity { NumberAnimation { duration: 220 } }
+                                }
+                                Rectangle {
+                                    anchors.fill: parent; radius: 12
+                                    color: "transparent"; border.color: tile.visualFocus ? win.ink : win.hairline; border.width: 1
+                                }
+                            }
+                            Text {
+                                textFormat: Text.PlainText; text: tile.modelData.name
+                                width: parent.width; elide: Text.ElideRight
+                                color: win.ink; font.pixelSize: 15; font.weight: Font.Medium
+                            }
+                            Row {
+                                spacing: 7
+                                Rectangle {
+                                    width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter
+                                    color: win.statusColour(tile.modelData.status)
+                                }
+                                Text {
+                                    text: tile.modelData.count + " works · " + win.deckStatusLabel(tile.modelData.status)
+                                    color: win.muted; font.pixelSize: 12
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    Item {
+        id: deckLayer
+        anchors.fill: parent
+        visible: appController.inDeck
+        property bool chromeVisible: true
+
         Flickable {
             id: grid
             objectName: "deckGrid"
-            Layout.fillWidth: true; Layout.fillHeight: true
-            visible: appController.inDeck
+            anchors.fill: parent
             clip: true; contentWidth: width; contentHeight: arrangement.total
             boundsBehavior: Flickable.StopAtBounds
             property var arrangement: pack(appController.artworks, width)
+            property real lastContentY: 0
+            onContentYChanged: {
+                if (contentY > lastContentY + 6 && contentY > 32) deckLayer.chromeVisible = false
+                else if (contentY < lastContentY - 6) deckLayer.chromeVisible = true
+                lastContentY = contentY
+            }
             function pack(works, viewWidth) {
-                const cols = Math.max(2, Math.floor((viewWidth - 40) / 250))
-                const gap = 10, margin = 28
+                const cols = Math.max(2, Math.floor((viewWidth - 24) / 250))
+                const gap = 8, margin = 12
                 const cw = Math.max(1, (viewWidth - margin * 2 - gap * (cols - 1)) / cols)
                 let heights = [], positions = []
                 for (let c = 0; c < cols; c++) heights.push(0)
                 for (let i = 0; i < works.length; i++) {
                     let col = heights.indexOf(Math.min.apply(null, heights))
                     let h = Math.min(580, Math.max(60, cw * works[i].height / works[i].width))
-                    positions.push({x: margin + col * (cw + gap), y: heights[col], w: cw, h: h})
+                    positions.push({x: margin + col * (cw + gap), y: margin + heights[col], w: cw, h: h})
                     heights[col] += h + gap
                 }
-                return {positions: positions, total: Math.max.apply(null, heights) + 28}
+                return {positions: positions, total: Math.max.apply(null, heights) + margin}
             }
             ScrollBar.vertical: ScrollBar { }
             Repeater {
@@ -188,9 +300,12 @@ ApplicationWindow {
                     required property int index
                     property var position: grid.arrangement.positions[index] || {x: 0, y: 0, w: 1, h: 1}
                     x: position.x; y: position.y; width: position.w; height: position.h
-                    Accessible.name: modelData.title + " by " + modelData.artist
+                    Accessible.name: modelData.title + " by " + modelData.artist + ", " + modelData.bookmarks + " bookmarks"
                     onClicked: win.selected = index
-                    background: Rectangle { color: win.light ? "#e6e6e6" : "#1b1b1b"; border.color: card.visualFocus ? win.ink : "transparent" }
+                    background: Rectangle {
+                        radius: 6; color: win.light ? "#e6e6e6" : "#181818"
+                        border.color: card.visualFocus ? win.ink : "transparent"; border.width: 1
+                    }
                     contentItem: Item {
                         Loader {
                             anchors.fill: parent
@@ -199,25 +314,109 @@ ApplicationWindow {
                                 source: "image://dekki/thumb/" + card.modelData.id
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true; sourceSize.width: Math.ceil(card.width * win.screen.devicePixelRatio)
-                                Text { anchors.centerIn: parent; visible: parent.status === Image.Error; text: "Preview unavailable"; color: win.muted; font.pixelSize: 12 }
+                                Text {
+                                    anchors.centerIn: parent; visible: parent.status === Image.Error
+                                    text: "Preview unavailable"; color: win.muted; font.pixelSize: 12
+                                }
                             }
                         }
                         Rectangle {
-                            anchors.bottom: parent.bottom; width: parent.width; height: 38
-                            color: "#b0101010"; visible: card.hovered || card.visualFocus
-                            Text { anchors.centerIn: parent; text: card.modelData.bookmarks.toLocaleString() + " bookmarks"; color: "#efefef"; font.pixelSize: 12 }
+                            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                            height: 36; radius: 6
+                            color: win.light ? "#ccf4f4f4" : "#cc0c0c0c"
+                            visible: card.hovered || card.visualFocus
+                            Text {
+                                anchors.centerIn: parent
+                                text: card.modelData.bookmarks.toLocaleString() + " bookmarks"
+                                color: win.ink; font.pixelSize: 12
+                            }
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                            opacity: visible ? 1 : 0
                         }
                     }
                 }
             }
         }
-        Text {
-            Layout.leftMargin: 28; Layout.bottomMargin: 16; Layout.topMargin: 12
-            visible: appController.inDeck
-            text: "Ranked by bookmarks · Thumbnail preview"
-            color: win.muted; font.pixelSize: 12
+
+        MouseArea {
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            height: 26; hoverEnabled: true
+            onEntered: deckLayer.chromeVisible = true
+            onPositionChanged: deckLayer.chromeVisible = true
+        }
+
+        Item {
+            id: deckChrome
+            objectName: "deckChrome"
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            height: chromeColumn.implicitHeight + 18
+            y: deckLayer.chromeVisible ? 0 : -height - 4
+            opacity: deckLayer.chromeVisible ? 1 : 0
+            enabled: deckLayer.chromeVisible
+            Behavior on y { NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 160 } }
+
+            Rectangle {
+                anchors.fill: parent
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: win.light ? "#f7f4f4f4" : "#f70c0c0c" }
+                    GradientStop { position: 0.72; color: win.light ? "#e6f4f4f4" : "#e60c0c0c" }
+                    GradientStop { position: 1.0; color: win.light ? "#00f4f4f4" : "#00000000" }
+                }
+            }
+            MouseArea {
+                anchors.fill: parent
+                onPressed: win.startSystemMove()
+                onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
+            }
+            ColumnLayout {
+                id: chromeColumn
+                anchors.fill: parent
+                anchors.leftMargin: 10; anchors.rightMargin: 10
+                anchors.topMargin: 8; anchors.bottomMargin: 10
+                spacing: 6
+                RowLayout {
+                    spacing: 10
+                    QuietButton {
+                        text: "‹"; Accessible.name: "Back to library"
+                        onClicked: appController.home()
+                    }
+                    ColumnLayout {
+                        spacing: 1
+                        Text {
+                            textFormat: Text.PlainText; text: appController.deckName
+                            color: win.ink; font.pixelSize: 17; font.weight: Font.DemiBold
+                            elide: Text.ElideRight; Layout.maximumWidth: win.width - 320
+                        }
+                        Text {
+                            text: appController.artworks.length + " works · " + win.deckStatusLabel(appController.deckStatus)
+                            color: win.muted; font.pixelSize: 12
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    WindowButtons { }
+                }
+                RowLayout {
+                    spacing: 8
+                    Chip {
+                        id: sortChip
+                        text: "Popular"; checked: true
+                        Accessible.name: "Sort: Popular"
+                    }
+                    Chip {
+                        id: r18Chip
+                        objectName: "r18Chip"
+                        text: appController.showR18 ? "R-18 included" : "SFW only"
+                        checked: appController.showR18
+                        Accessible.name: appController.showR18 ? "Hide R-18 works" : "Include R-18 works"
+                        onClicked: appController.showR18 = !appController.showR18
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
         }
     }
+
     Rectangle {
         id: zoom
         objectName: "artworkPreview"
@@ -235,25 +434,68 @@ ApplicationWindow {
         }
         MouseArea { anchors.fill: parent; onClicked: win.selected = -1 }
         Image {
-            anchors.fill: parent; anchors.margins: 72
+            anchors.fill: parent; anchors.margins: 64
             source: zoom.visible && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id : ""
             asynchronous: true; fillMode: Image.PreserveAspectFit
         }
-        QuietButton { anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 20; text: "Close ×"; onClicked: win.selected = -1 }
-        QuietButton { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "‹"; enabled: win.selected > 0; onClicked: win.selected-- }
-        QuietButton { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "›"; enabled: win.selected < appController.artworks.length - 1; onClicked: win.selected++ }
+        QuietButton {
+            anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 18
+            text: "Close ×"; Accessible.name: "Close artwork"
+            onClicked: win.selected = -1
+        }
+        WindowButtons { anchors.top: parent.top; anchors.right: parent.right; anchors.topMargin: 10; anchors.rightMargin: 10 }
+        QuietButton {
+            anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; anchors.leftMargin: 10
+            text: "‹"; Accessible.name: "Previous artwork"
+            enabled: win.selected > 0; onClicked: win.selected--
+        }
+        QuietButton {
+            anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.rightMargin: 10
+            text: "›"; Accessible.name: "Next artwork"
+            enabled: win.selected < appController.artworks.length - 1; onClicked: win.selected++
+        }
         Rectangle {
-            anchors.bottom: parent.bottom; width: parent.width; height: 64; color: win.light ? "#dff5f5f5" : "#df101010"
-            Column {
-                anchors.centerIn: parent; spacing: 5
-                Text { textFormat: Text.PlainText; text: win.selectedWork ? win.selectedWork.title : ""; color: win.ink; font.pixelSize: 16; anchors.horizontalCenter: parent.horizontalCenter }
-                Text { textFormat: Text.PlainText; text: win.selectedWork ? win.selectedWork.artist + " · Thumbnail preview" : ""; color: win.muted; font.pixelSize: 12; anchors.horizontalCenter: parent.horizontalCenter }
+            anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+            height: 76
+            color: win.light ? "#dff4f4f4" : "#d90c0c0c"
+            Row {
+                anchors.centerIn: parent; spacing: 14
+                Rectangle {
+                    width: 34; height: 34; radius: 17; anchors.verticalCenter: parent.verticalCenter
+                    color: win.light ? "#dcdcdc" : "#242424"
+                    clip: true
+                    Image {
+                        anchors.fill: parent
+                        source: win.selectedWork && win.selectedWork.avatar ? "image://dekki/avatar/" + win.selectedWork.id : ""
+                        fillMode: Image.PreserveAspectCrop; asynchronous: true; sourceSize.width: 68
+                        visible: status === Image.Ready
+                    }
+                    Text {
+                        anchors.centerIn: parent; visible: !win.selectedWork || !win.selectedWork.avatar
+                        text: win.selectedWork ? win.selectedWork.artist.charAt(0) : ""
+                        color: win.muted; font.pixelSize: 14
+                    }
+                }
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter; spacing: 3
+                    Text {
+                        textFormat: Text.PlainText; text: win.selectedWork ? win.selectedWork.title : ""
+                        color: win.ink; font.pixelSize: 16
+                    }
+                    Text {
+                        textFormat: Text.PlainText; text: win.selectedWork ? win.selectedWork.artist : ""
+                        color: win.muted; font.pixelSize: 12
+                    }
+                }
             }
         }
     }
+
     Rectangle {
         id: loginOverlay
         anchors.fill: parent; visible: session.loginUrl.toString().length > 0; color: win.base
+        z: 10
+        WindowButtons { anchors.top: parent.top; anchors.right: parent.right; anchors.topMargin: 10; anchors.rightMargin: 10 }
         ColumnLayout {
             anchors.fill: parent; anchors.margins: 24; spacing: 16
             RowLayout {
@@ -292,10 +534,12 @@ ApplicationWindow {
             }
         }
     }
+
     // Resize from the edges without adding native window decoration.
     Repeater {
         model: [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge]
         delegate: MouseArea {
+            z: 20
             required property int modelData
             width: (modelData === Qt.LeftEdge || modelData === Qt.RightEdge) ? 5 : win.width - 10
             height: (modelData === Qt.TopEdge || modelData === Qt.BottomEdge) ? 5 : win.height - 10

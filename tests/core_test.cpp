@@ -47,10 +47,11 @@ public:
     }
 };
 
-static QJsonObject work(qint64 id, int bookmarks)
+static QJsonObject work(qint64 id, int bookmarks, bool r18 = false)
 {
     return QJsonObject{{"id", id}, {"title", QString("Work %1").arg(id)},
         {"total_bookmarks", bookmarks}, {"width", 600}, {"height", 900}, {"page_count", 1},
+        {"x_restrict", r18 ? 1 : 0}, {"sanity_level", r18 ? 6 : 2},
         {"user", QJsonObject{{"name", "Artist"},
             {"profile_image_urls", QJsonObject{{"px_170x170", "https://i.pximg.net/user/artist_170.jpg"}}}}},
         {"image_urls", QJsonObject{
@@ -320,6 +321,29 @@ private slots:
         QVERIFY(!resumedTransport.requests.isEmpty());
         const int firstOffset = QUrlQuery(resumedTransport.requests.first().url).queryItemValue("offset").toInt();
         QVERIFY2(firstOffset >= 60, qPrintable(QString("resumed at offset %1").arg(firstOffset)));
+    }
+    void r18WorksAreStoredButHiddenByDefault() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            const QJsonArray rows{work(1, 900), work(2, 500, true)};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("sfw", "test-access");
+        QTRY_COMPARE(finished.size(), 1);
+        const qint64 id = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.decks().first().toMap()["count"].toInt(), 2);
+        const auto visible = core.works(id);
+        QCOMPARE(visible.size(), 1);
+        QCOMPARE(visible.first().toMap()["id"].toLongLong(), qint64(1));
+        QVERIFY(!visible.first().toMap()["r18"].toBool());
+        const auto all = core.works(id, true);
+        QCOMPARE(all.size(), 2);
+        QCOMPARE(all.at(1).toMap()["id"].toLongLong(), qint64(2));
+        QVERIFY(all.at(1).toMap()["r18"].toBool());
     }
     void crawlerStoresRenderFullAndAvatarSources() {
         QTemporaryDir dir;

@@ -18,6 +18,7 @@ class Controller : public QObject {
     Q_PROPERTY(bool inDeck READ inDeck NOTIFY changed)
     Q_PROPERTY(int indexedCount READ indexedCount NOTIFY changed)
     Q_PROPERTY(QString deckStatus READ deckStatus NOTIFY changed)
+    Q_PROPERTY(bool showR18 READ showR18 WRITE setShowR18 NOTIFY changed)
     Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
 public:
@@ -30,6 +31,8 @@ public:
     int indexedCount() const { return m_indexedCount; }
     QString deckStatus() const { return m_deckStatus; }
     bool inDeck() const { return m_deckId != 0; }
+    bool showR18() const { return m_showR18; }
+    void setShowR18(bool show);
     qint64 cacheCapacityBytes() const;
     qint64 cacheUsedBytes() const;
     void setCacheCapacityBytes(qint64 bytes);
@@ -53,6 +56,7 @@ private:
     qint64 m_deckId = 0;
     int m_indexedCount = 0;
     bool m_busy = false;
+    bool m_showR18 = false;
     QHash<qint64, Sources> m_sources;
     mutable QReadWriteLock m_sourceLock;
 };

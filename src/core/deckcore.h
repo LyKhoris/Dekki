@@ -16,7 +16,7 @@ public:
     void setPacingMs(int ms) { m_pacingMs = ms; }
     void setBackoffMs(int ms) { m_backoffMs = ms; }
     QVariantList decks() const;
-    QVariantList works(qint64 deckId) const;
+    QVariantList works(qint64 deckId, bool includeR18 = false) const;
     void savePalette(qint64 workId, QVariantList colours);
     QString storageError() const { return m_storageError; }
 signals:

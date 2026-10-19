@@ -12,7 +12,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     connect(&core, &DeckCore::deckProgress, this, [this](qint64 id, int indexed, QString status) {
         m_busy = false; m_message.clear(); reloadLibrary();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id);
+            m_artworks = m_core.works(id, m_showR18);
             indexWorks(m_artworks);
             m_indexedCount = indexed;
             m_deckStatus = status;
@@ -22,7 +22,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     connect(&core, &DeckCore::deckFinished, this, [this](qint64 id, QString status) {
         m_busy = false; reloadLibrary();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id);
+            m_artworks = m_core.works(id, m_showR18);
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             m_deckStatus = status;
@@ -98,12 +98,22 @@ void Controller::openDeck(qint64 id) {
         if (deck["id"].toLongLong() == id) {
             m_deckId = id; m_deckName = deck["name"].toString();
             m_deckStatus = deck["status"].toString();
-            m_artworks = m_core.works(id);
+            m_showR18 = false;
+            m_artworks = m_core.works(id, m_showR18);
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             emit changed(); return;
         }
     }
+}
+void Controller::setShowR18(bool show) {
+    if (m_showR18 == show) return;
+    m_showR18 = show;
+    if (m_deckId != 0) {
+        m_artworks = m_core.works(m_deckId, m_showR18);
+        indexWorks(m_artworks);
+    }
+    emit changed();
 }
 void Controller::home() {
     m_deckId = 0; m_artworks.clear(); m_deckName.clear();

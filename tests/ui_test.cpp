@@ -121,6 +121,12 @@ private slots:
         QTRY_VERIFY(controller.inDeck());
         QCOMPARE(controller.artworks().size(), 3);
         QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
+        auto *grid = findVisual(window->contentItem(), "deckGrid");
+        QVERIFY(grid);
+        QCOMPARE(int(grid->width()), int(window->width()));
+        QCOMPARE(int(grid->height()), int(window->height()));
+        QVERIFY(findVisual(window->contentItem(), "r18Chip"));
+        QCOMPARE(controller.showR18(), false);
         QTRY_VERIFY(findVisual(window->contentItem(), "artworkCard0"));
         const auto deckId = controller.library().first().toMap()["id"].toLongLong();
         // The grid decodes the thumbnail and stores its palette exactly once.

@@ -252,6 +252,35 @@ fetched. The offscreen application smoke run starts and exits cleanly with the
 provider registered. These checks use the fake transport; a live CDN fetch
 depends on the owner's Pixiv session and was not performed by the agent.
 
+## Art-first shell validation (2026-10-19)
+
+`ui_test` asserts the structural contract, not just that the app runs:
+
+- After search, the Deck `Flickable` is the full window size (width and height
+  equal the window), so no reserved chrome area remains.
+- The R-18 chip exists inside the Deck and `Controller.showR18` starts `false`.
+- The existing keyboard paths still pass: IME commit + Enter searches, clicking
+  a card opens the zoom, `→` moves works, `Esc` closes the zoom and returns Home.
+
+`core_test` covers the SFW default: a two-work page containing one
+`x_restrict=1`/`sanity_level=6` work stores both, but `works(deck)` returns only
+the SFW work and `works(deck, true)` returns both with `r18` set.
+
+Visual checks used the real shell through `visual_probe` with the generated
+corpus on Xvfb + llvmpipe. Home renders one cover-art Deck tile centred in the
+quiet surface, with the search field, wordmark and window controls floating
+above it. Deck view shows art from edge to edge, with the header and chips as an
+overlay that hides on scroll-down and returns on scroll-up or top-edge hover.
+The empty state is centred and designed. Both schemes were checked:
+`GTK_THEME=Adwaita:dark` produced the dark default (`#0c0c0c` base, light ink),
+and the normal session produced light mode. No reserved sidebar or full-width
+chrome bar appears in any view.
+
+Known limits of this frame, left to their own tickets: the sort chip is a
+placeholder until #6, actions are still hover/count only until #12, the overlay
+hides on scroll direction rather than an idle timer, and the zoom still reads
+the thumbnail tier until #10 adds the progressive full-resolution swap.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by

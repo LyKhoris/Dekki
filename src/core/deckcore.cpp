@@ -99,7 +99,7 @@ QVariantList DeckCore::decks() const {
     return result;
 }
 
-QVariantList DeckCore::works(qint64 id) const {
+QVariantList DeckCore::works(qint64 id, bool includeR18) const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
@@ -109,6 +109,7 @@ QVariantList DeckCore::works(qint64 id) const {
     if (!query.exec()) return result;
     while (query.next()) {
         auto work = QJsonDocument::fromJson(query.value(0).toByteArray()).object().toVariantMap();
+        if (!includeR18 && work["r18"].toBool()) continue;
         const QString palette = query.value(1).toString();
         work["palette"] = palette.isEmpty() ? QVariantList{}
                                             : QJsonDocument::fromJson(palette.toUtf8()).toVariant().toList();
@@ -336,6 +337,7 @@ void DeckCore::handlePage(const Window &window, const Response &response) {
             {"artist",row["user"].toObject()["name"].toString()}, {"bookmarks",row["total_bookmarks"].toInteger()},
             {"width",row["width"].toInt()}, {"height",row["height"].toInt()},
             {"pages",row["page_count"].toInt(1)},
+            {"r18",row["x_restrict"].toInt(0) >= 1 || row["sanity_level"].toInt(0) >= 6},
             {"thumbnail",images["medium"].toString()},
             {"full",images["large"].toString(images["medium"].toString())},
             {"avatar",row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString()}};

@@ -30,9 +30,11 @@ de-duplicates by `illust_id`, and persists ranked works in SQLite. Decks report
 **Indexing**, **Complete**, or **Partial** honestly. Images flow through a
 render-sized, LRU-capped disk cache (`ImageCache`) with palettes stored once per
 work; the QML shell requests them through `image://dekki/<kind>/<id>`. The shell
-is still a prototype. Test and measurement evidence lives in
-`docs/development/validation.md`; issue state, assignees, and blockers live only
-on GitHub.
+now follows the art-first frame: floating Home cover tiles, full-bleed Deck view
+with auto-hiding overlay chrome, dark-first colour, and an in-Deck R-18 filter.
+Remaining tickets fill in the grid, zoom, theming and motion. Test and
+measurement evidence lives in `docs/development/validation.md`; issue state,
+assignees, and blockers live only on GitHub.
 
 ## Starting work
 
