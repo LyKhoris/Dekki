@@ -1,9 +1,16 @@
 #include "controller.h"
 #include "core/imagecache.h"
+#include <QDateTime>
+#include <algorithm>
 
 namespace dekki {
 Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
     : QObject(parent), m_core(core), m_session(session), m_images(images) {
+    if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
+    connect(&m_settings, &Settings::changed, this, [this] {
+        if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
+        sortArtworks(); emit changed();
+    });
     m_message = core.storageError();
     reloadLibrary();
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
@@ -14,6 +21,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18);
             annotateNew(m_artworks);
+            sortArtworks();
             indexWorks(m_artworks);
             m_indexedCount = indexed;
             m_deckStatus = status;
@@ -25,6 +33,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18);
             annotateNew(m_artworks);
+            sortArtworks();
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             m_deckStatus = status;
@@ -36,6 +45,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18);
             annotateNew(m_artworks);
+            sortArtworks();
             indexWorks(m_artworks);
         }
         emit changed();
@@ -62,6 +72,22 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
             m_caughtUp = true;
             m_core.refreshAll(m_session.accessToken());
         }
+    });
+}
+void Controller::sortArtworks() {
+    const auto sort = m_settings.defaultSort();
+    std::stable_sort(m_artworks.begin(), m_artworks.end(), [sort](const QVariant &a, const QVariant &b) {
+        const auto left = a.toMap(), right = b.toMap();
+        if (sort == "newest" || sort == "oldest") {
+            const auto ld = QDateTime::fromString(left["createdAt"].toString(), Qt::ISODate);
+            const auto rd = QDateTime::fromString(right["createdAt"].toString(), Qt::ISODate);
+            if (ld != rd) return sort == "oldest" ? ld < rd : ld > rd;
+        } else {
+            const auto key = sort == "views" ? "views" : "bookmarks";
+            if (left[key].toLongLong() != right[key].toLongLong())
+                return left[key].toLongLong() > right[key].toLongLong();
+        }
+        return left["id"].toLongLong() > right["id"].toLongLong();
     });
 }
 void Controller::reloadLibrary() {
@@ -130,6 +156,7 @@ void Controller::openDeck(qint64 id) {
             m_artworks = m_core.works(id, m_showR18);
             annotateNew(m_artworks);
             m_core.markDeckViewed(id);
+            sortArtworks();
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             if (m_session.signedIn() && deck["status"].toString() != "indexing")
@@ -144,6 +171,7 @@ void Controller::setShowR18(bool show) {
     if (m_deckId != 0) {
         m_artworks = m_core.works(m_deckId, m_showR18);
         annotateNew(m_artworks);
+        sortArtworks();
         indexWorks(m_artworks);
     }
     emit changed();

@@ -140,6 +140,19 @@ private slots:
         QCOMPARE(vault.token, QByteArray("refresh"));
         QVERIFY(!session.loginUrl().isEmpty());
     }
+    void sessionExpiryIgnoresAnOlderTokenResponse() {
+        FakeTransport transport;
+        transport.response = {200, R"({"access_token":"stale-access","refresh_token":"stale-refresh","expires_in":3600})"};
+        MemoryVault vault;
+        vault.token = "saved";
+        dekki::Session session(transport, vault);
+        session.restore();
+        session.requireLogin();
+        QTest::qWait(1);
+        QVERIFY(!session.signedIn());
+        QCOMPARE(vault.token, QByteArray("saved"));
+        QVERIFY(!session.loginUrl().isEmpty());
+    }
     void keyringFailureDoesNotCreateASession() {
         FakeTransport transport;
         transport.response = {200, R"({"access_token":"access","refresh_token":"refresh","expires_in":3600})"};

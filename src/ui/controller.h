@@ -1,6 +1,7 @@
 #pragma once
 #include "core/deckcore.h"
 #include "core/session.h"
+#include "settings.h"
 #include <QHash>
 #include <QObject>
 #include <QReadWriteLock>
@@ -10,6 +11,7 @@ namespace dekki {
 class ImageCache;
 class Controller : public QObject {
     Q_OBJECT
+    Q_PROPERTY(dekki::Settings *settings READ settings CONSTANT)
     Q_PROPERTY(QVariantList library READ library NOTIFY changed)
     Q_PROPERTY(QVariantList artworks READ artworks NOTIFY changed)
     Q_PROPERTY(QString deckName READ deckName NOTIFY changed)
@@ -24,6 +26,7 @@ class Controller : public QObject {
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
 public:
     Controller(DeckCore &core, Session &session, ImageCache *images = nullptr, QObject *parent = nullptr);
+    Settings *settings() { return &m_settings; }
     QVariantList library() const { return m_library; }
     QVariantList artworks() const { return m_artworks; }
     QString deckName() const { return m_deckName; }
@@ -46,11 +49,13 @@ public:
 private:
     struct Sources { QString thumbnail, full, avatar; };
     void reloadLibrary();
+    void sortArtworks();
     void indexWorks(const QVariantList &works);
     void annotateNew(QVariantList &works);
 signals:
     void changed();
 private:
+    Settings m_settings;
     DeckCore &m_core;
     Session &m_session;
     ImageCache *m_images = nullptr;

@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QLockFile>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -31,6 +32,8 @@ int main(int argc, char **argv) {
     if (fontId >= 0) app.setFont(QFont(QFontDatabase::applicationFontFamilies(fontId).first()));
     const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(data);
+    QLockFile instance(data + "/instance.lock");
+    if (!instance.tryLock(0)) return 0;
     dekki::NetworkTransport transport;
     dekki::NetworkTransport imageTransport;
     imageTransport.setPacingMs(0);
@@ -56,6 +59,13 @@ int main(int argc, char **argv) {
 #endif
     engine.load(QUrl("qrc:/qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
+    bool startupRestored = false;
+    QObject::connect(&session, &dekki::Session::changed, &app, [&] {
+        if (startupRestored || session.busy()) return;
+        startupRestored = true;
+        if (!session.signedIn() && controller.library().isEmpty() && session.message().isEmpty())
+            session.beginLogin();
+    });
     QTimer::singleShot(0, &session, &dekki::Session::restore);
     // Opt-in diagnostics, with no credentials or artwork metadata in the logs.
     const auto capture = qEnvironmentVariable("DEKKI_SHOT");

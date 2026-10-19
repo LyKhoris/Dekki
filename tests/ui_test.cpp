@@ -3,6 +3,7 @@
 #include "core/session.h"
 #include "ui/controller.h"
 #include "ui/imageprovider.h"
+#include "ui/settings.h"
 #include <QBuffer>
 #include <QFile>
 #include <QGuiApplication>
@@ -34,17 +35,36 @@ static QByteArray pngBytes(const QColor &colour)
 
 class FixtureTransport : public dekki::Transport {
 public:
+    bool offline = false;
+    bool expired = false;
+    bool deferSearch = false;
+    Completion pendingSearch;
+    int requests = 0;
     QByteArray page;
     QHash<QString, QByteArray> images;
     QList<QUrl> imageRequests;
     void send(dekki::Request request, Completion done) override {
+        ++requests;
+        if (offline) {
+            QTimer::singleShot(0, [done] { done({0, {}, true}); });
+            return;
+        }
         QByteArray body;
         if (request.url.host() == "oauth.secure.pixiv.net")
             body = R"({"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600})";
         else if (request.url.host() == "i.pximg.net") {
             imageRequests << request.url;
             body = images.value(request.url.toString());
+        } else if (request.url.path() == "/v2/search/autocomplete") {
+            body = R"({"tags":[{"name":"cat"},{"name":"cats"}]})";
+        } else if (request.url.host() == "www.pixiv.net") {
+            body = R"({"body":{"illustManga":{"total":123}}})";
         } else {
+            if (deferSearch) { pendingSearch = std::move(done); return; }
+            if (expired) {
+                QTimer::singleShot(0, [done] { done({401, "{}"}); });
+                return;
+            }
             body = page;
         }
         QTimer::singleShot(0, [done, body] { done({200, body}); });
@@ -65,6 +85,172 @@ QQuickItem *findVisual(QQuickItem *root, const QString &name) {
 class UiTest : public QObject {
     Q_OBJECT
 private slots:
+    void logoutStopsIndexingAndPendingSuggestions() {
+        QTemporaryDir dir;
+        FixtureTransport transport;
+        QFile file(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        transport.page = file.readAll();
+        TestVault vault;
+        dekki::Session session(transport, vault);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        dekki::Controller controller(core, session);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        transport.deferSearch = true;
+        controller.search("pending");
+        QVERIFY(bool(transport.pendingSearch));
+        controller.suggest("cat");
+        session.logout();
+        QVERIFY(!session.signedIn());
+        QVERIFY(!controller.busy());
+        const auto requests = transport.requests;
+        transport.pendingSearch({200, transport.page});
+        QTest::qWait(400);
+        QCOMPARE(transport.requests, requests);
+        QVERIFY(core.decks().isEmpty());
+        QVERIFY(controller.library().isEmpty());
+        for (const auto &row : controller.searchSuggestions())
+            QVERIFY(row.toMap()["kind"].toString() != "Pixiv");
+    }
+
+    void settingsPersistAndRejectInvalidValues() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("settings.ini");
+        {
+            dekki::Settings settings(path);
+            QCOMPARE(settings.cacheGiB(), 2);
+            QCOMPARE(settings.performance(), QString("auto"));
+            QCOMPARE(settings.defaultSort(), QString("popular"));
+            settings.setCacheGiB(3);
+            settings.setPerformance("accent");
+            settings.setDefaultSort("newest");
+            settings.setCacheGiB(-1);
+            settings.setPerformance("unknown");
+            settings.setDefaultSort("unknown");
+        }
+        dekki::Settings settings(path);
+        QCOMPARE(settings.cacheGiB(), 3);
+        QCOMPARE(settings.performance(), QString("accent"));
+        QCOMPARE(settings.defaultSort(), QString("newest"));
+    }
+
+    void suggestionsCompleteTagsByKeyboardAndKeepOfflineDecks() {
+        QTemporaryDir dir;
+        FixtureTransport transport;
+        QFile fixture(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        transport.page = fixture.readAll();
+        TestVault vault;
+        dekki::Session session(transport, vault);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        dekki::Controller controller(core, session);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("appController", &controller);
+        engine.rootContext()->setContextProperty("session", &session);
+        engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.load(QUrl("qrc:/qml/Main.qml"));
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        auto *search = window->findChild<QQuickItem *>("tagSearch");
+        QVERIFY(search);
+        search->forceActiveFocus();
+        QInputMethodEvent input;
+        input.setCommitString("A + ca");
+        QCoreApplication::sendEvent(search, &input);
+        QTRY_COMPARE(controller.searchSuggestions().size(), 2);
+        QTRY_COMPARE(controller.searchSuggestions().first().toMap()["count"].toInt(), 123);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(search->property("text").toString(), QString("A + cat"));
+        QVERIFY(!controller.inDeck());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(controller.inDeck());
+        QTRY_COMPARE(controller.deckStatus(), QString("complete"));
+        controller.suggest("A");
+        QVERIFY(controller.searchSuggestions().size() >= 2);
+        QCOMPARE(controller.searchSuggestions().first().toMap()["kind"].toString(), QString("Deck"));
+        QCOMPARE(controller.searchSuggestions()[1].toMap()["kind"].toString(), QString("Recent"));
+        // A signed-out session still exposes local search entries without network.
+        dekki::Session offline(transport, vault);
+        dekki::Controller offlineController(core, offline);
+        offlineController.suggest("A");
+        QCOMPARE(offlineController.searchSuggestions().size(), 2);
+        offlineController.openDeck(offlineController.searchSuggestions().first().toMap()["deckId"].toLongLong());
+        QVERIFY(offlineController.inDeck());
+    }
+
+    void savedDeckAndCachedArtBrowseAfterRestartWithoutNetwork() {
+        QTemporaryDir dir;
+        FixtureTransport transport;
+        QFile file(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        transport.page = file.readAll();
+        qint64 deckId = 0;
+        {
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            core.search("cached", "test-access");
+            QTRY_COMPARE(finished.size(), 1);
+            deckId = core.decks().first().toMap()["id"].toLongLong();
+            dekki::ImageCache images(dir.filePath("cache"), transport);
+            for (const auto &value : core.works(deckId)) {
+                const auto work = value.toMap();
+                for (const auto tier : {dekki::ImageCache::Tier::Thumbnail, dekki::ImageCache::Tier::Full}) {
+                    const QUrl source(work[tier == dekki::ImageCache::Tier::Full ? "full" : "thumbnail"].toString());
+                    transport.images[source.toString()] = pngBytes(Qt::blue);
+                    bool ready = false;
+                    images.request(source, tier, work["id"].toLongLong(), [&](QString path) {
+                        ready = !path.isEmpty();
+                    });
+                    QTRY_VERIFY(ready);
+                }
+            }
+        }
+        transport.offline = true;
+        transport.requests = 0;
+        TestVault vault;
+        dekki::Session session(transport, vault);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        dekki::ImageCache images(dir.filePath("cache"), transport);
+        dekki::Controller controller(core, session, &images);
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+            [&controller](qint64 id, const QString &kind) { return controller.artworkSource(id, kind); }));
+        engine.rootContext()->setContextProperty("appController", &controller);
+        engine.rootContext()->setContextProperty("session", &session);
+        engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.load(QUrl("qrc:/qml/Main.qml"));
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+        controller.openDeck(deckId);
+        QTRY_VERIFY(!frames.isEmpty());
+        QCOMPARE(controller.deckStatus(), QString("complete"));
+        QCOMPARE(controller.artworks().size(), 3);
+        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
+        QTRY_VERIFY(findVisual(window->contentItem(), "artworkCard0"));
+        auto *card = findVisual(window->contentItem(), "artworkCard0");
+        QTRY_VERIFY(card->width() > 0 && card->height() > 0);
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.9));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        QTRY_COMPARE(window->property("selected").toInt(), 0);
+        auto *preview = window->findChild<QQuickItem *>("artworkPreview");
+        QVERIFY(preview && preview->isVisible());
+        // Cached full-resolution art is available through the same source lookup offline.
+        bool ready = false;
+        images.request(controller.artworkSource(303, "full"), dekki::ImageCache::Tier::Full, 303,
+            [&](QString path) { ready = !path.isEmpty(); });
+        QTRY_VERIFY(ready);
+        QCOMPARE(transport.requests, 0);
+        QVERIFY(!session.signedIn());
+    }
     void searchCommitOpensRankedDeckAndPreview() {
         QTemporaryDir dir;
         QFile file(QStringLiteral(FIXTURE_DIR "/search.json"));
@@ -78,6 +264,8 @@ private slots:
             const auto medium = QString("https://i.pximg.net/c/540x540_70/img-master/%1.jpg").arg(id);
             const auto large = QString("https://i.pximg.net/img-master/%1_master1200.jpg").arg(id);
             const auto avatar = QString("https://i.pximg.net/user/%1_170.jpg").arg(id);
+            row["create_date"] = QString("2025-01-%1T00:00:00+00:00").arg(i + 1, 2, 10, QChar('0'));
+            row["total_view"] = i == 0 ? 9000 : 100;
             row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}, {"square", avatar}};
             row["user"] = QJsonObject{{"name", "Artist"},
                 {"profile_image_urls", QJsonObject{{"px_170x170", avatar}}}};
@@ -103,6 +291,11 @@ private slots:
         QCOMPARE(engine.rootObjects().size(), 1);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
+        auto *settingsDialog = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settingsDialog);
+        QVERIFY(QMetaObject::invokeMethod(settingsDialog, "open"));
+        QTRY_VERIFY(settingsDialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(settingsDialog, "close"));
         session.restore();
         QTRY_VERIFY(session.signedIn());
         auto *search = window->findChild<QQuickItem *>("tagSearch");
@@ -120,7 +313,15 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(controller.inDeck());
         QCOMPARE(controller.artworks().size(), 3);
+        QCOMPARE(controller.newCount(), 0);
         QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
+        controller.settings()->setDefaultSort("newest");
+        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 202);
+        controller.settings()->setDefaultSort("oldest");
+        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 101);
+        controller.settings()->setDefaultSort("views");
+        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 101);
+        controller.settings()->setDefaultSort("popular");
         auto *grid = findVisual(window->contentItem(), "deckGrid");
         QVERIFY(grid);
         QCOMPARE(int(grid->width()), int(window->width()));
@@ -128,6 +329,8 @@ private slots:
         QVERIFY(findVisual(window->contentItem(), "r18Chip"));
         QCOMPARE(controller.showR18(), false);
         QTRY_VERIFY(findVisual(window->contentItem(), "artworkCard0"));
+        QTRY_VERIFY(findVisual(window->contentItem(), "newRibbon0"));
+        QVERIFY(!findVisual(window->contentItem(), "newRibbon0")->isVisible());
         const auto deckId = controller.library().first().toMap()["id"].toLongLong();
         // The grid decodes the thumbnail and stores its palette exactly once.
         QTRY_VERIFY_WITH_TIMEOUT(!core.works(deckId).first().toMap()["palette"].toList().isEmpty(), 5000);
@@ -138,7 +341,7 @@ private slots:
                      qPrintable(QString("grid fetched full-resolution art: %1").arg(url.toString())));
         }
         auto *card = findVisual(window->contentItem(), "artworkCard0");
-        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() / 2));
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.9));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
         QTRY_COMPARE(window->property("selected").toInt(), 0);
         auto *preview = window->findChild<QQuickItem *>("artworkPreview");
@@ -150,9 +353,21 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!controller.inDeck());
         QCOMPARE(controller.library().size(), 1);
+        QTRY_COMPARE(core.decks().first().toMap()["status"].toString(), QString("complete"));
+        transport.expired = true;
+        controller.search("another tag");
+        QTRY_VERIFY(!session.signedIn());
+        QVERIFY(!session.loginUrl().isEmpty());
+        QCOMPARE(controller.library().size(), 1);
+        QCOMPARE(core.works(deckId).size(), 3);
+        session.cancelLogin();
+        controller.openDeck(deckId);
+        QCOMPARE(controller.artworks().size(), 3);
     }
 };
 int main(int argc, char **argv) {
+    QTemporaryDir config;
+    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
     QGuiApplication app(argc, argv);
     QQuickStyle::setStyle("Basic");
     UiTest test;

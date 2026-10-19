@@ -81,12 +81,16 @@ ApplicationWindow {
         QuietButton { text: "×"; Accessible.name: "Close"; onClicked: win.close() }
     }
 
+    Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.open() }
+    Shortcut { sequence: "?"; onActivated: helpDialog.open() }
+    Shortcut { sequence: "Ctrl+R"; onActivated: appController.refresh() }
     Shortcut { sequence: "/"; enabled: !loginOverlay.visible; onActivated: {
         if (appController.inDeck) appController.home()
         search.forceActiveFocus()
     } }
     Shortcut { sequence: "Escape"; onActivated: {
-        if (selected >= 0) selected = -1
+        if (suggestionPopup.visible) search.suggestionsDismissed = true
+        else if (selected >= 0) selected = -1
         else if (loginOverlay.visible) session.cancelLogin()
         else if (appController.inDeck) appController.home()
     } }
@@ -114,6 +118,12 @@ ApplicationWindow {
         anchors.fill: parent
         visible: !appController.inDeck
 
+        QuietButton {
+            anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 18
+            text: "Settings"; objectName: "settingsButton"
+            onClicked: settingsDialog.open()
+            z: 3
+        }
         Text {
             anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 24
             text: "Dekki"; color: win.ink; font.pixelSize: 17; font.weight: Font.DemiBold
@@ -135,7 +145,72 @@ ApplicationWindow {
                 border.width: 1
             }
             Accessible.name: "Pixiv tags"
-            onAccepted: if (!inputMethodComposing) appController.search(text)
+                property bool suggestionsDismissed: false
+                function acceptSuggestion(index) {
+                    if (index < 0 || index >= appController.searchSuggestions.length) return
+                    const row = appController.searchSuggestions[index]
+                    suggestionsDismissed = true
+                    if (row.kind === "Deck") {
+                        appController.openDeck(row.deckId)
+                        focus = false
+                    } else {
+                        text = row.tags
+                        cursorPosition = text.length
+                        forceActiveFocus()
+                        suggestionsDismissed = true
+                    }
+                }
+                onTextEdited: {
+                    suggestionsDismissed = false
+                    if (!inputMethodComposing) appController.suggest(text)
+                }
+                onInputMethodComposingChanged: if (!inputMethodComposing) appController.suggest(text)
+                onActiveFocusChanged: if (activeFocus) { suggestionsDismissed = false; appController.suggest(text) }
+                Keys.onDownPressed: event => {
+                    if (!inputMethodComposing && suggestionPopup.visible) {
+                        suggestionList.currentIndex = Math.min(suggestionList.count - 1, suggestionList.currentIndex + 1)
+                        event.accepted = true
+                    }
+                }
+                Keys.onUpPressed: event => {
+                    if (!inputMethodComposing && suggestionPopup.visible) {
+                        suggestionList.currentIndex = Math.max(-1, suggestionList.currentIndex - 1)
+                        event.accepted = true
+                    }
+                }
+                Keys.onEscapePressed: { suggestionsDismissed = true }
+                onAccepted: if (!inputMethodComposing) {
+                    if (suggestionPopup.visible && suggestionList.currentIndex >= 0)
+                        acceptSuggestion(suggestionList.currentIndex)
+                    else { suggestionsDismissed = true; appController.search(text) }
+                }
+                Popup {
+                    id: suggestionPopup
+                    objectName: "tagSuggestions"
+                    y: search.height + 4; width: search.width
+                    height: Math.min(320, suggestionList.contentHeight + 12)
+                    padding: 6; focus: false
+                    visible: search.activeFocus && !search.suggestionsDismissed && appController.searchSuggestions.length > 0
+                    background: Rectangle { radius: 8; color: win.light ? "#f4f4f4" : "#242424"; border.color: win.muted }
+                    contentItem: ListView {
+                        id: suggestionList
+                        clip: true; currentIndex: -1
+                        model: appController.searchSuggestions
+                        onModelChanged: currentIndex = -1
+                        delegate: ItemDelegate {
+                            required property var modelData
+                            required property int index
+                            width: suggestionList.width; height: 48
+                            highlighted: suggestionList.currentIndex === index
+                            contentItem: RowLayout {
+                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.label; color: win.ink; elide: Text.ElideRight }
+                                Text { text: modelData.kind + (modelData.count >= 0 ? " · " + Number(modelData.count).toLocaleString() + (modelData.kind === "Deck" ? " indexed" : " works") : modelData.kind === "Pixiv" ? " · count unavailable" : ""); color: win.muted; font.pixelSize: 12 }
+                            }
+                            onClicked: search.acceptSuggestion(index)
+                        }
+                    }
+                }
+
         }
 
         RowLayout {
@@ -322,6 +397,7 @@ ApplicationWindow {
                         }
                         Rectangle {
                             anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 8
+                            objectName: "newRibbon" + card.index
                             visible: card.modelData.isNew === true
                             width: newLabel.implicitWidth + 14; height: 18; radius: 9
                             color: win.light ? "#e6ffffff" : "#e60c0c0c"
@@ -417,8 +493,9 @@ ApplicationWindow {
                     spacing: 8
                     Chip {
                         id: sortChip
-                        text: "Popular"; checked: true
-                        Accessible.name: "Sort: Popular"
+                        text: appController.settings.defaultSort[0].toUpperCase() + appController.settings.defaultSort.slice(1); checked: true
+                        Accessible.name: "Sort: " + text
+                        onClicked: settingsDialog.open()
                     }
                     Chip {
                         id: r18Chip
@@ -443,8 +520,8 @@ ApplicationWindow {
             anchors.fill: parent
             source: zoom.visible && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id : ""
             sourceSize: Qt.size(320, 240)
-            fillMode: Image.PreserveAspectCrop; asynchronous: true; opacity: 0.35
-            layer.enabled: zoom.visible
+            fillMode: Image.PreserveAspectCrop; asynchronous: true; opacity: appController.settings.performance === "accent" ? 0 : 0.35
+            layer.enabled: zoom.visible && appController.settings.performance !== "accent"
             layer.textureSize: Qt.size(320, Math.max(1, Math.round(height * 320 / Math.max(1, width))))
             retainWhileLoading: true
             layer.effect: MultiEffect { blurEnabled: true; blur: 1; blurMax: 48; autoPaddingEnabled: false }
@@ -552,6 +629,59 @@ ApplicationWindow {
         }
     }
 
+    Dialog {
+        id: settingsDialog
+        objectName: "settingsDialog"
+        title: "Settings"
+        anchors.centerIn: parent
+        width: Math.min(440, win.width - 48)
+        modal: true
+        standardButtons: Dialog.Close
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 14
+            Label { text: "Artwork cache limit (GiB)" }
+            SpinBox {
+                objectName: "cacheLimit"
+                from: 1; to: 100; value: appController.settings.cacheGiB
+                Accessible.name: "Artwork cache limit in GiB"
+                onValueModified: appController.settings.cacheGiB = value
+            }
+            Label { text: "Performance" }
+            ComboBox {
+                model: ["Automatic", "Low effects"]
+                currentIndex: appController.settings.performance === "accent" ? 1 : 0
+                Accessible.name: "Performance"
+                onActivated: appController.settings.performance = currentIndex === 1 ? "accent" : "auto"
+            }
+            Label { text: "Default sort" }
+            ComboBox {
+                readonly property var keys: ["popular", "newest", "oldest", "views"]
+                model: ["Popular", "Newest", "Oldest", "Views"]
+                currentIndex: keys.indexOf(appController.settings.defaultSort)
+                Accessible.name: "Default sort"
+                onActivated: appController.settings.defaultSort = keys[currentIndex]
+            }
+            Button { text: "Keyboard shortcuts"; onClicked: helpDialog.open() }
+            RowLayout {
+                Button { text: session.signedIn ? "Re-login" : "Log in"; enabled: !session.busy; onClicked: { settingsDialog.close(); session.beginLogin() } }
+                Button { text: "Log out"; enabled: session.signedIn && !session.busy; onClicked: session.logout() }
+            }
+        }
+    }
+    Dialog {
+        id: helpDialog
+        objectName: "shortcutsDialog"
+        title: "Keyboard shortcuts"
+        anchors.centerIn: parent
+        width: Math.min(440, win.width - 48)
+        modal: true
+        standardButtons: Dialog.Close
+        Label {
+            text: "/  Search a tag\nEnter  Submit search / activate focused control\nEsc  Close preview, cancel login, or return Home\n← / → or h / l  Previous / next preview\nTab / Shift+Tab  Move between controls\nCtrl+R  Refresh current Deck\nCtrl+,  Settings\n?  Keyboard shortcuts"
+            wrapMode: Text.WordWrap
+        }
+    }
     // Resize from the edges without adding native window decoration.
     Repeater {
         model: [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge]

@@ -21,7 +21,7 @@ if(DEKKI_BUILD_APP)
     find_package(Qt6 QUIET COMPONENTS WebEngineQuick)
     qt_add_executable(dekki src/main.cpp src/platform/network.cpp src/platform/network.h
         src/platform/keyring.cpp src/platform/keyring.h
-        src/ui/controller.cpp src/ui/controller.h
+        src/ui/controller.cpp src/ui/controller.h src/ui/settings.cpp src/ui/settings.h
         src/ui/imageprovider.cpp src/ui/imageprovider.h)
     target_link_libraries(dekki PRIVATE dekki_core Qt6::Quick Qt6::QuickControls2)
     if(TARGET Qt6::WebEngineQuick)
@@ -32,12 +32,12 @@ if(DEKKI_BUILD_APP)
     endif()
     qt_add_resources(dekki qml PREFIX "/" FILES qml/Main.qml qml/Login.qml fonts/Inter.ttf fonts/OFL.txt)
     if(BUILD_TESTING)
-        qt_add_executable(ui_test tests/ui_test.cpp src/ui/controller.cpp src/ui/controller.h
+        qt_add_executable(ui_test tests/ui_test.cpp src/ui/controller.cpp src/ui/controller.h src/ui/settings.cpp src/ui/settings.h
             src/ui/imageprovider.cpp src/ui/imageprovider.h)
         target_link_libraries(ui_test PRIVATE dekki_core Qt6::Quick Qt6::QuickControls2 Qt6::Test)
         target_compile_definitions(ui_test PRIVATE FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
         qt_add_resources(ui_test ui_qml PREFIX "/" FILES qml/Main.qml qml/Login.qml)
-        qt_add_executable(visual_probe tests/visual_probe.cpp src/ui/controller.cpp src/ui/controller.h
+        qt_add_executable(visual_probe tests/visual_probe.cpp src/ui/controller.cpp src/ui/controller.h src/ui/settings.cpp src/ui/settings.h
             src/ui/imageprovider.cpp src/ui/imageprovider.h)
         target_link_libraries(visual_probe PRIVATE dekki_core Qt6::Quick Qt6::QuickControls2)
         qt_add_resources(visual_probe probe_qml PREFIX "/" FILES qml/Main.qml qml/Login.qml)

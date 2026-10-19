@@ -375,3 +375,23 @@ Do not treat the 30-work backdrop result as a large-library scrolling result.
 If source changes cause visible stalls, separate image decode/upload from effect
 cost before changing the design. Keep any performance changes scoped to measured
 problems, and preserve uncropped artwork and honest first-page/completeness state.
+
+## Settings and session controls (#14, 2026-10-19)
+
+Release configure/build and both CTest targets pass on the Framework 13 with
+Qt 6.11.2. Tests first failed for missing logout/expiry and settings APIs, then
+passed after implementation. Session tests cover keyring-token removal on logout,
+non-destructive expiry and ignoring an older in-flight token response. Settings
+persist cache capacity, effect override and default sort in a separate INI file;
+invalid values are rejected. The QML interaction test opens Settings, checks all
+four default sort orders on known dates/views, then exercises the existing
+search/preview navigation. Test configuration is isolated in a temporary directory.
+
+The first restore opens login automatically for an empty, unsigned-in library.
+A per-data-directory process lock prevents duplicate application windows. Low
+effects removes the existing blurred preview backdrop. Cache changes apply
+immediately; no credentials are written to settings. Manual real-keyring logout,
+visual desktop settings inspection, and distributable checks are separate from
+these fake-vault/offscreen checks. New/old date and view sorts use listing metadata;
+older stored records missing those fields retain deterministic ID tie-breaking
+until refreshed. Additional sorts remain the grid ticket's scope.
