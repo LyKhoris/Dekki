@@ -28,11 +28,12 @@ checks. Build with CMake; commands are in `README.md`.
 
 The core crawls a tag through resumable date windows, past Pixiv's offset cap,
 de-duplicates by `illust_id`, and persists ranked works in SQLite. Decks report
-**Indexing**, **Complete**, or **Partial** honestly. Validation is recorded in
-`docs/development/validation.md`. Direct Intel UHD certification, an AC
-performance run, and a real expired-callback case were explicitly waived by the
-owner to close #2. The shell is still a prototype; downstream features and the
-final art-first UI are now unblocked.
+**Indexing**, **Complete**, or **Partial** honestly. Issue #3, the crawler, is
+closed. Validation is recorded in `docs/development/validation.md`. Direct Intel
+UHD certification, an AC performance run, and a real expired-callback case were
+explicitly waived by the owner to close #2. The shell is still a prototype;
+downstream features and the final art-first UI are now unblocked. Issue #4
+(image pipeline) is the next ticket in sequence.
 
 ## Spikes
 
@@ -50,6 +51,13 @@ Per-spike build and run commands are under "Building" in `README.md`.
 ### Issue tracker
 
 Issues and specs live as GitHub issues in `LyKhoris/Dekki`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+**GitHub is the authoritative status.** A new session should run
+`gh issue list --state open` and inspect each frontier issue's `blocked-by`
+summary; the "Current state" section above is only a handoff snapshot and can
+lag. Closed issues carry the validation comment. Open, unassigned issues with
+`ready-for-agent`, no open blockers, and no assignee are the available frontier;
+assignment is the claim.
 
 ### Triage labels
 
