@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.LyKhoris.Dekki</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Dekki</name>
+  <summary>Browse Pixiv tags as ranked art decks</summary>
+  <description><p>Dekki indexes Pixiv tags into local decks of full-art cards ranked by bookmark count. Saved decks stay browsable offline.</p></description>
+  <launchable type="desktop-id">io.github.LyKhoris.Dekki.desktop</launchable>
+  <url type="homepage">https://github.com/LyKhoris/Dekki</url>
+  <url type="bugtracker">https://github.com/LyKhoris/Dekki/issues</url>
+  <provides><binary>dekki</binary></provides>
+  <content_rating type="oars-1.1"><content_attribute id="social-info">intense</content_attribute></content_rating>
+</component>

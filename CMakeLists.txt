@@ -18,7 +18,12 @@ endif()
 option(DEKKI_BUILD_APP "Build the graphical application" ON)
 if(DEKKI_BUILD_APP)
     find_package(Qt6 REQUIRED COMPONENTS Quick QuickControls2)
-    find_package(Qt6 QUIET COMPONENTS WebEngineQuick)
+    option(DEKKI_REQUIRE_WEBENGINE "Require embedded login in distributable builds" OFF)
+    if(DEKKI_REQUIRE_WEBENGINE)
+        find_package(Qt6 REQUIRED COMPONENTS WebEngineQuick)
+    else()
+        find_package(Qt6 QUIET COMPONENTS WebEngineQuick)
+    endif()
     qt_add_executable(dekki src/main.cpp src/platform/network.cpp src/platform/network.h
         src/platform/keyring.cpp src/platform/keyring.h
         src/ui/controller.cpp src/ui/controller.h src/ui/settings.cpp src/ui/settings.h
@@ -45,6 +50,9 @@ if(DEKKI_BUILD_APP)
         set_tests_properties(ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
     endif()
     install(TARGETS dekki RUNTIME DESTINATION bin)
+    install(FILES packaging/io.github.LyKhoris.Dekki.desktop DESTINATION share/applications)
+    install(FILES packaging/io.github.LyKhoris.Dekki.metainfo.xml DESTINATION share/metainfo)
+    install(FILES packaging/io.github.LyKhoris.Dekki.svg DESTINATION share/icons/hicolor/scalable/apps)
     install(FILES fonts/OFL.txt DESTINATION share/licenses/dekki RENAME Inter-OFL.txt)
 endif()
 

@@ -14,3 +14,7 @@ target/
 
 # Application build
 /build/
+
+# Distribution outputs
+/dist/
+/.flatpak-builder/
