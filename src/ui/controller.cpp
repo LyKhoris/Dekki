@@ -2,6 +2,7 @@
 #include "core/imagecache.h"
 #include <QDateTime>
 #include <algorithm>
+#include "core/palette.h"
 
 namespace dekki {
 Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
@@ -61,15 +62,25 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         emit changed();
     });
     connect(&core, &DeckCore::paletteUpdated, this, [this](qint64 workId, QVariantList colours) {
+        bool updated = false;
         for (auto &value : m_artworks) {
             auto work = value.toMap();
             if (work["id"].toLongLong() == workId) {
                 work["palette"] = colours;
                 value = work;
-                emit changed();
+                updated = true;
                 break;
             }
         }
+        for (auto &value : m_library) {
+            auto deck = value.toMap();
+            if (deck["coverId"].toLongLong() == workId) {
+                deck["palette"] = colours;
+                value = deck;
+                updated = true;
+            }
+        }
+        if (updated) emit changed();
     });
     connect(&core, &DeckCore::failed, this, [this](QString message) {
         m_busy = false; m_message = message; emit changed();
@@ -115,7 +126,11 @@ void Controller::reloadLibrary() {
     for (const auto &value : m_core.decks()) {
         auto deck = value.toMap();
         const auto works = m_core.works(deck["id"].toLongLong());
-        if (!works.isEmpty()) deck["coverId"] = works.first().toMap()["id"];
+        if (!works.isEmpty()) {
+            const auto cover = works.first().toMap();
+            deck["coverId"] = cover["id"];
+            deck["palette"] = cover["palette"];
+        }
         indexWorks(works);
         m_library << deck;
     }
@@ -140,6 +155,9 @@ void Controller::annotateNew(QVariantList &works) {
         value = work;
     }
     m_newCount = count;
+}
+QVariantList Controller::blendPalettes(QVariantList palettes) const {
+    return dekki::blendPalettes(palettes);
 }
 QUrl Controller::artworkSource(qint64 workId, const QString &kind) const {
     QReadLocker lock(&m_sourceLock);

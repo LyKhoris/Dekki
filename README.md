@@ -25,8 +25,10 @@ palettes are extracted once at first decode and stored in the index, and
 full-resolution art is requested only for the zoom. The shell follows the
 art-first frame: Home is floating cover-art Deck tiles, Deck view is full-bleed
 with auto-hiding overlay chrome, dark is the default on a dark-preference
-desktop, and R-18 work is hidden behind a per-Deck filter. The remaining product
-features below are planned work. Embedded login (including a Google 2FA
+desktop, and R-18 work is hidden behind a per-Deck filter. The app's ambient
+colour now comes from the cached palettes of the art on screen, blended on a
+settle timer and crossfaded slowly over the neutral base, with an accent-only
+fallback. The remaining product features below are planned work. Embedded login (including a Google 2FA
 approval), live search, keyring-backed session restoration, real IBus/Anthy
 composition, a two-tag Deck, and non-destructive fallback rejection have passed
 manual checks. Direct Intel UHD certification, a plugged-in performance run, and

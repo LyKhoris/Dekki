@@ -150,6 +150,7 @@ private slots:
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.rootContext()->setContextProperty("ambientOverride", QString());
         engine.load(QUrl("qrc:/qml/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -225,6 +226,7 @@ private slots:
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.rootContext()->setContextProperty("ambientOverride", QString());
         engine.load(QUrl("qrc:/qml/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -287,6 +289,8 @@ private slots:
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.rootContext()->setContextProperty("ambientOverride", QString());
+        engine.rootContext()->setContextProperty("ambientOverride", "full");
         engine.load(QUrl("qrc:/qml/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -340,14 +344,31 @@ private slots:
             QVERIFY2(!url.path().contains("_master1200"),
                      qPrintable(QString("grid fetched full-resolution art: %1").arg(url.toString())));
         }
+        // The ambient derives from cached palettes, with no image replay.
+        QTRY_VERIFY_WITH_TIMEOUT(!window->property("ambientColors").toList().isEmpty(), 5000);
+        QCOMPARE(window->property("ambientMode").toString(), QString("full"));
         auto *card = findVisual(window->contentItem(), "artworkCard0");
         const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.9));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
         QTRY_COMPARE(window->property("selected").toInt(), 0);
         auto *preview = window->findChild<QQuickItem *>("artworkPreview");
         QVERIFY(preview && preview->isVisible());
+        // Opening the blue work blooms the ambient to its own palette.
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            const auto colours = window->property("ambientColors").toList();
+            if (colours.isEmpty()) return false;
+            const QColor colour(colours.first().toString());
+            return colour.blue() > colour.red();
+        }(), 4000);
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(window->property("selected").toInt(), 1);
+        // The next work is red, so the ambient follows it.
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            const auto colours = window->property("ambientColors").toList();
+            if (colours.isEmpty()) return false;
+            const QColor colour(colours.first().toString());
+            return colour.red() > colour.blue();
+        }(), 4000);
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(window->property("selected").toInt(), -1);
         QTest::keyClick(window, Qt::Key_Escape);
