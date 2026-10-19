@@ -17,11 +17,13 @@ public:
     void setBackoffMs(int ms) { m_backoffMs = ms; }
     QVariantList decks() const;
     QVariantList works(qint64 deckId) const;
+    void savePalette(qint64 workId, QVariantList colours);
     QString storageError() const { return m_storageError; }
 signals:
     void deckReady(qint64 deckId);
     void deckProgress(qint64 deckId, int indexed, QString status);
     void deckFinished(qint64 deckId, QString status);
+    void paletteUpdated(qint64 workId, QVariantList colours);
     void failed(QString message);
 private:
     struct Window {

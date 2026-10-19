@@ -219,6 +219,39 @@ the first 330. It later reached 601 works (`next_offset=600`). The app was then
 stopped, leaving the Deck honestly **Indexing**; no completion is claimed for
 that tag yet.
 
+## Image pipeline validation (2026-10-19)
+
+The grid no longer loads CDN URLs directly. QML requests
+`image://dekki/<kind>/<workId>` and an asynchronous provider resolves the work to
+its stored source, hands the fetch to `ImageCache` on the main thread, and decodes
+at the requested render size. `core_test` drives the pipeline through the fake
+transport with real temporary SQLite and image files:
+
+- **One fetch per asset:** two simultaneous requests for the same thumbnail share
+  one transport request; a later request is served from disk with no network
+  call, including after the cache is closed and reopened.
+- **Tiers are separate:** the stored grid source (`medium`) and full-resolution
+  source (`large`) occupy different cache entries; avatars have their own tier
+  and never produce a palette.
+- **Palette once:** a solid red thumbnail yields a dominant red palette exactly
+  once. Reopening the cache does not re-emit or re-decode it. The crawler test
+  confirms `works` metadata carries `thumbnail`, `full`, and `avatar` URLs.
+- **Palette storage:** `savePalette` writes a work's colours into the index,
+  refuses to overwrite an existing palette, and the palette survives reopening
+  the database.
+- **LRU cap:** with a cap of exactly three files, inserting a fourth evicts the
+  least-recently-used entry; touching an entry promotes it so the next arrival
+  evicts a different one. `usedBytes()` never exceeds the configured cap.
+- **Determinism:** palette extraction is stable across runs and ignores fully
+  transparent pixels.
+
+`ui_test` renders the real QML grid against locally generated image bytes. It
+waits for the palette to reach the index and asserts that every image request
+during grid rendering targets a `medium` CDN URL; no `_master1200` (large) URL is
+fetched. The offscreen application smoke run starts and exits cleanly with the
+provider registered. These checks use the fake transport; a live CDN fetch
+depends on the owner's Pixiv session and was not performed by the agent.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by
@@ -226,10 +259,12 @@ splitting windows, de-dupes by `illust_id`, records detected gaps as **Partial**
 and commits each window's `next_offset` before requesting the next page. A
 Deck's stored works are shared by ID and joined to the Deck; searching the same
 tag refreshes/merges without creating a duplicate. The header reports
-**Indexing**, **Complete**, or **Partial** with the live work count.
+**Indexing**, **Complete**, or **Partial** with the live work count. Thumbnails
+and avatars are fetched at render size and cached under an LRU cap; palettes are
+extracted once and stored with the work.
 
 There is no multi-Deck crawl queue, shallow freshness refresh, autocomplete,
-full-resolution reader, page navigation, Keep actions, palette extraction, deal
+full-resolution reader, page navigation, Keep actions, ambient theming, deal
 animation, or packaging yet. The reader is explicitly labelled
 **Thumbnail preview**. Those features remain in the downstream tickets.
 

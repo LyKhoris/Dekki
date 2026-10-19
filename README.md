@@ -19,13 +19,16 @@ uses PKCE and the system keyring; embedded login requires Qt WebEngine.
 
 This build crawls a tag through resumable **date windows**, past Pixiv's
 5,000-offset cap, de-duplicating by `illust_id` and reporting **Indexing**,
-**Complete**, or **Partial** honestly. The remaining product features below are
-planned work. Embedded login (including a Google 2FA approval), live search,
-keyring-backed session restoration, real IBus/Anthy composition, a two-tag Deck,
-and non-destructive fallback rejection have passed manual checks. Direct Intel
-UHD certification, a plugged-in performance run, and a real expired-callback
-case were explicitly waived by the owner to close #2; the shell is still a
-prototype, not the final art-first UI.
+**Complete**, or **Partial** honestly. Images now flow through a disk-backed
+pipeline: grid-sized thumbnails and artist avatars are cached under an LRU cap,
+palettes are extracted once at first decode and stored in the index, and
+full-resolution art is requested only for the zoom. The remaining product
+features below are planned work. Embedded login (including a Google 2FA
+approval), live search, keyring-backed session restoration, real IBus/Anthy
+composition, a two-tag Deck, and non-destructive fallback rejection have passed
+manual checks. Direct Intel UHD certification, a plugged-in performance run, and
+a real expired-callback case were explicitly waived by the owner to close #2;
+the shell is still a prototype, not the final art-first UI.
 
 The stack was decided in issue #1. Spike findings:
 `.scratch/dekki-build/spike-findings.md`.
@@ -114,9 +117,11 @@ Re-run CMake after installing WebEngine to enable embedded login. The browser
 fallback explains how to capture Pixiv's short-lived callback code.
 
 The index lives under Qt's application data directory (normally
-`~/.local/share/Dekki/dekki/index.sqlite`); cached previews live under its cache
-directory, capped at 256 MiB for this skeleton. Refresh tokens go only into the
-system keyring. The login webview uses an off-the-record profile.
+`~/.local/share/Dekki/dekki/index.sqlite`). Cached thumbnails and avatars live
+under the cache directory in `art/`, governed by a 2 GiB LRU budget by default
+and configurable from the controller/settings. Palettes are stored with their
+works in the index. Refresh tokens go only into the system keyring. The login
+webview uses an off-the-record profile.
 
 Run the tests (no account or network needed):
 

@@ -148,7 +148,7 @@ ApplicationWindow {
                         background: Rectangle { radius: 8; color: win.light ? "#e7e7e7" : "#1b1b1b"; border.color: tile.visualFocus ? win.ink : "transparent" }
                         contentItem: Column {
                             spacing: 10
-                            Image { width: 240; height: 260; source: tile.modelData.cover || ""; fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize.width: 480 }
+                            Image { width: 240; height: 260; source: tile.modelData.coverId ? "image://dekki/thumb/" + tile.modelData.coverId : ""; fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize.width: 480 }
                             Text { x: 14; width: 212; textFormat: Text.PlainText; text: tile.modelData.name; elide: Text.ElideRight; color: win.ink; font.pixelSize: 16 }
                             Text { x: 14; text: tile.modelData.count + " works · " + win.deckStatusLabel(tile.modelData.status); color: win.muted; font.pixelSize: 12 }
                         }
@@ -196,7 +196,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: card.y + card.height >= grid.contentY - 300 && card.y <= grid.contentY + grid.height + 300
                             sourceComponent: Image {
-                                source: card.modelData.thumbnail
+                                source: "image://dekki/thumb/" + card.modelData.id
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true; sourceSize.width: Math.ceil(card.width * win.screen.devicePixelRatio)
                                 Text { anchors.centerIn: parent; visible: parent.status === Image.Error; text: "Preview unavailable"; color: win.muted; font.pixelSize: 12 }
@@ -225,7 +225,7 @@ ApplicationWindow {
         Image {
             id: backdrop
             anchors.fill: parent
-            source: zoom.visible && win.selectedWork ? win.selectedWork.thumbnail : ""
+            source: zoom.visible && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id : ""
             sourceSize: Qt.size(320, 240)
             fillMode: Image.PreserveAspectCrop; asynchronous: true; opacity: 0.35
             layer.enabled: zoom.visible
@@ -236,7 +236,7 @@ ApplicationWindow {
         MouseArea { anchors.fill: parent; onClicked: win.selected = -1 }
         Image {
             anchors.fill: parent; anchors.margins: 72
-            source: zoom.visible && win.selectedWork ? win.selectedWork.thumbnail : ""
+            source: zoom.visible && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id : ""
             asynchronous: true; fillMode: Image.PreserveAspectFit
         }
         QuietButton { anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 20; text: "Close ×"; onClicked: win.selected = -1 }

@@ -1,8 +1,10 @@
 // Manual rendering probe: real UI, generated corpus, fake Pixiv transport.
 // No credentials, network calls, or changes to the user's index/keyring.
 #include "core/deckcore.h"
+#include "core/imagecache.h"
 #include "core/session.h"
 #include "ui/controller.h"
+#include "ui/imageprovider.h"
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -54,8 +56,12 @@ int main(int argc, char **argv) {
     ProbeVault vault;
     dekki::Session session(transport, vault);
     dekki::DeckCore core(data.filePath("index.sqlite"), transport);
-    dekki::Controller controller(core, session);
+    dekki::ImageCache images(data.filePath("cache"), transport);
+    QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
+    dekki::Controller controller(core, session, &images);
     QQmlApplicationEngine engine;
+    engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+        [&controller](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
     engine.rootContext()->setContextProperty("appController", &controller);
     engine.rootContext()->setContextProperty("session", &session);
     engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);

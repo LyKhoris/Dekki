@@ -1,7 +1,11 @@
 #include "core/deckcore.h"
+#include "core/imagecache.h"
+#include "core/palette.h"
 #include "core/session.h"
+#include <QBuffer>
 #include <QDate>
 #include <QFile>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -47,8 +51,24 @@ static QJsonObject work(qint64 id, int bookmarks)
 {
     return QJsonObject{{"id", id}, {"title", QString("Work %1").arg(id)},
         {"total_bookmarks", bookmarks}, {"width", 600}, {"height", 900}, {"page_count", 1},
-        {"user", QJsonObject{{"name", "Artist"}}},
-        {"image_urls", QJsonObject{{"medium", "https://i.pximg.net/img-master/x.jpg"}}}};
+        {"user", QJsonObject{{"name", "Artist"},
+            {"profile_image_urls", QJsonObject{{"px_170x170", "https://i.pximg.net/user/artist_170.jpg"}}}}},
+        {"image_urls", QJsonObject{
+            {"square", "https://i.pximg.net/c/150x150/img-master/x_square.jpg"},
+            {"medium", "https://i.pximg.net/c/540x540_70/img-master/x.jpg"},
+            {"large", "https://i.pximg.net/img-master/x_master1200.jpg"}}}};
+}
+
+static QByteArray imageBytes(const QColor &colour, const char *format = "PNG",
+                             int width = 90, int height = 135)
+{
+    QImage image(width, height, QImage::Format_RGB32);
+    image.fill(colour);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, format);
+    return bytes;
 }
 
 static dekki::Response page(int offset, int count, int nextOffset)
@@ -300,6 +320,197 @@ private slots:
         QVERIFY(!resumedTransport.requests.isEmpty());
         const int firstOffset = QUrlQuery(resumedTransport.requests.first().url).queryItemValue("offset").toInt();
         QVERIFY2(firstOffset >= 60, qPrintable(QString("resumed at offset %1").arg(firstOffset)));
+    }
+    void crawlerStoresRenderFullAndAvatarSources() {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        transport.response = page(0, 1, -1);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("sources", "test-access");
+        QTRY_COMPARE(finished.size(), 1);
+        const auto record = core.works(core.decks().first().toMap()["id"].toLongLong()).first().toMap();
+        QCOMPARE(record["thumbnail"].toString(), QString("https://i.pximg.net/c/540x540_70/img-master/x.jpg"));
+        QCOMPARE(record["full"].toString(), QString("https://i.pximg.net/img-master/x_master1200.jpg"));
+        QCOMPARE(record["avatar"].toString(), QString("https://i.pximg.net/user/artist_170.jpg"));
+    }
+    void paletteIsStoredOnceAndSurvivesRestart() {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        transport.response = page(0, 1, -1);
+        qint64 deckId = 0;
+        qint64 workId = 0;
+        {
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            core.search("palette", "test-access");
+            QTRY_COMPARE(finished.size(), 1);
+            deckId = core.decks().first().toMap()["id"].toLongLong();
+            workId = core.works(deckId).first().toMap()["id"].toLongLong();
+            QVERIFY(core.works(deckId).first().toMap()["palette"].toList().isEmpty());
+            core.savePalette(workId, {"#ff0000", "#00ff00"});
+            QCOMPARE(core.works(deckId).first().toMap()["palette"].toList().size(), 2);
+            core.savePalette(workId, {"#000000"});
+            QCOMPARE(core.works(deckId).first().toMap()["palette"].toList().first().toString(),
+                     QString("#ff0000"));
+        }
+        dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
+        QCOMPARE(reopened.works(deckId).first().toMap()["palette"].toList().size(), 2);
+    }
+    void imageCacheFetchesEachAssetOnceAndExtractsItsPaletteOnce() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            return dekki::Response{200, imageBytes(Qt::red)};
+        };
+        const QUrl source("https://i.pximg.net/c/540x540_70/img-master/one.jpg");
+        {
+            dekki::ImageCache cache(dir.filePath("cache"), transport);
+            QSignalSpy palette(&cache, &dekki::ImageCache::paletteReady);
+            QString path;
+            int completions = 0;
+            cache.request(source, dekki::ImageCache::Tier::Thumbnail, 42, [&](QString ready) {
+                path = ready;
+                ++completions;
+            });
+            QTRY_COMPARE(completions, 1);
+            QVERIFY(!path.isEmpty());
+            QVERIFY(QFile::exists(path));
+            QCOMPARE(cache.usedBytes(), QFileInfo(path).size());
+            QCOMPARE(cache.cachedPath(source), path);
+            QTRY_COMPARE(palette.size(), 1);
+            QCOMPARE(palette[0][0].toLongLong(), qint64(42));
+            const auto colours = palette[0][1].toList();
+            QVERIFY(!colours.isEmpty());
+            const QColor dominant(colours.first().toString());
+            QVERIFY2(dominant.red() > 200 && dominant.green() < 40 && dominant.blue() < 40,
+                     qPrintable(colours.first().toString()));
+            cache.request(source, dekki::ImageCache::Tier::Thumbnail, 42, [&](QString ready) {
+                QCOMPARE(ready, path);
+                ++completions;
+            });
+            QTRY_COMPARE(completions, 2);
+            QCOMPARE(transport.requests.size(), 1);
+            QCOMPARE(palette.size(), 1);
+        }
+        dekki::ImageCache reopened(dir.filePath("cache"), transport);
+        QSignalSpy palette(&reopened, &dekki::ImageCache::paletteReady);
+        int completions = 0;
+        reopened.request(source, dekki::ImageCache::Tier::Thumbnail, 42, [&](QString path) {
+            QVERIFY(!path.isEmpty());
+            ++completions;
+        });
+        QTRY_COMPARE(completions, 1);
+        QCOMPARE(transport.requests.size(), 1);
+        QCOMPARE(palette.size(), 0);
+    }
+    void imageCacheEvictsLeastRecentlyUsedUnderCap() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            return dekki::Response{200, imageBytes(Qt::gray, "BMP", 64, 64)};
+        };
+        dekki::ImageCache cache(dir.filePath("cache"), transport);
+        const QList<QUrl> sources{
+            QUrl("https://i.pximg.net/img-master/a.bmp"),
+            QUrl("https://i.pximg.net/img-master/b.bmp"),
+            QUrl("https://i.pximg.net/img-master/c.bmp"),
+            QUrl("https://i.pximg.net/img-master/d.bmp"),
+            QUrl("https://i.pximg.net/img-master/e.bmp")};
+        auto fetch = [&](const QUrl &source, QString *out) {
+            int done = 0;
+            cache.request(source, dekki::ImageCache::Tier::Thumbnail, 0, [&](QString ready) {
+                *out = ready;
+                ++done;
+            });
+            QTRY_COMPARE(done, 1);
+        };
+        QString paths[5];
+        fetch(sources[0], &paths[0]);
+        fetch(sources[1], &paths[1]);
+        fetch(sources[2], &paths[2]);
+        for (int i = 0; i < 3; ++i) QVERIFY(!paths[i].isEmpty());
+        const qint64 oneFile = cache.usedBytes() / 3;
+        QCOMPARE(oneFile * 3, cache.usedBytes());
+        cache.setCapacityBytes(oneFile * 3);
+        fetch(sources[3], &paths[3]);
+        QVERIFY(!paths[3].isEmpty());
+        QVERIFY(cache.usedBytes() <= cache.capacityBytes());
+        QVERIFY(cache.cachedPath(sources[0]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[1]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[2]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[3]).isEmpty());
+        // Accessing B promotes it, so the next arrival evicts C rather than B.
+        fetch(sources[1], &paths[1]);
+        fetch(sources[4], &paths[4]);
+        QVERIFY(!paths[4].isEmpty());
+        QVERIFY(cache.usedBytes() <= cache.capacityBytes());
+        QVERIFY(!cache.cachedPath(sources[1]).isEmpty());
+        QVERIFY(cache.cachedPath(sources[2]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[3]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[4]).isEmpty());
+        QCOMPARE(transport.requests.size(), 5);
+    }
+    void imageCacheSeparatesTiersAndSharesInFlightDownloads() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            return dekki::Response{200, imageBytes(Qt::blue)};
+        };
+        dekki::ImageCache cache(dir.filePath("cache"), transport);
+        QSignalSpy palette(&cache, &dekki::ImageCache::paletteReady);
+        const QUrl thumb("https://i.pximg.net/c/540x540_70/img-master/same.jpg");
+        const QUrl full("https://i.pximg.net/img-master/same_master1200.jpg");
+        const QUrl avatar("https://i.pximg.net/user/artist_170.jpg");
+        int thumbWaiters = 0;
+        cache.request(thumb, dekki::ImageCache::Tier::Thumbnail, 9, [&](QString path) {
+            QVERIFY(!path.isEmpty());
+            ++thumbWaiters;
+        });
+        cache.request(thumb, dekki::ImageCache::Tier::Thumbnail, 9, [&](QString path) {
+            QVERIFY(!path.isEmpty());
+            ++thumbWaiters;
+        });
+        QTRY_COMPARE(thumbWaiters, 2);
+        QCOMPARE(transport.requests.size(), 1);
+        QCOMPARE(palette.size(), 1);
+        int fullDone = 0;
+        cache.request(full, dekki::ImageCache::Tier::Full, 9, [&](QString path) {
+            QVERIFY(!path.isEmpty());
+            ++fullDone;
+        });
+        QTRY_COMPARE(fullDone, 1);
+        QCOMPARE(transport.requests.size(), 2);
+        QVERIFY(cache.cachedPath(thumb) != cache.cachedPath(full));
+        int avatarDone = 0;
+        cache.request(avatar, dekki::ImageCache::Tier::Avatar, 0, [&](QString path) {
+            QVERIFY(!path.isEmpty());
+            ++avatarDone;
+        });
+        QTRY_COMPARE(avatarDone, 1);
+        QCOMPARE(transport.requests.size(), 3);
+        // Avatars are not artwork and never grow the palette store.
+        QCOMPARE(palette.size(), 1);
+    }
+    void paletteExtractionIsDeterministicAndIgnoresTransparency() {
+        QImage image(40, 40, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        for (int y = 0; y < 40; ++y) {
+            for (int x = 0; x < 40; ++x) {
+                if (x < 30) image.setPixelColor(x, y, QColor("#3050c0"));
+                else image.setPixelColor(x, y, QColor("#c03050"));
+            }
+        }
+        const auto first = dekki::extractPalette(image);
+        const auto second = dekki::extractPalette(image);
+        QCOMPARE(first, second);
+        QVERIFY(!first.isEmpty());
+        QVERIFY(first.size() <= 5);
+        const QColor dominant(first.first().toString());
+        QVERIFY(dominant.blue() > dominant.red());
+        QVERIFY(dekki::extractPalette(QImage()).isEmpty());
     }
 };
 QTEST_GUILESS_MAIN(CoreTest)

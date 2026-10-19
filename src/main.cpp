@@ -1,8 +1,10 @@
 #include "core/deckcore.h"
+#include "core/imagecache.h"
 #include "core/session.h"
 #include "platform/keyring.h"
 #include "platform/network.h"
 #include "ui/controller.h"
+#include "ui/imageprovider.h"
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -30,13 +32,21 @@ int main(int argc, char **argv) {
     const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(data);
     dekki::NetworkTransport transport;
+    dekki::NetworkTransport imageTransport;
+    imageTransport.setPacingMs(0);
+    imageTransport.setMaxConcurrent(6);
     dekki::SystemKeyring vault;
     dekki::Session session(transport, vault);
     dekki::DeckCore core(data + "/index.sqlite", transport);
-    dekki::Controller controller(core, session);
-    dekki::ImageNetworkFactory images;
+    const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/art";
+    dekki::ImageCache images(cacheDir, imageTransport);
+    QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
+    dekki::Controller controller(core, session, &images);
+    dekki::ImageNetworkFactory legacyImages;
     QQmlApplicationEngine engine;
-    engine.setNetworkAccessManagerFactory(&images);
+    engine.setNetworkAccessManagerFactory(&legacyImages);
+    engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+        [&controller](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
     engine.rootContext()->setContextProperty("appController", &controller);
     engine.rootContext()->setContextProperty("session", &session);
 #ifdef DEKKI_WEBENGINE

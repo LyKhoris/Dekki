@@ -1,8 +1,13 @@
 #pragma once
 #include "core/deckcore.h"
 #include "core/session.h"
+#include <QHash>
 #include <QObject>
+#include <QReadWriteLock>
+#include <QUrl>
+
 namespace dekki {
+class ImageCache;
 class Controller : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList library READ library NOTIFY changed)
@@ -13,8 +18,10 @@ class Controller : public QObject {
     Q_PROPERTY(bool inDeck READ inDeck NOTIFY changed)
     Q_PROPERTY(int indexedCount READ indexedCount NOTIFY changed)
     Q_PROPERTY(QString deckStatus READ deckStatus NOTIFY changed)
+    Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
+    Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
 public:
-    Controller(DeckCore &core, Session &session, QObject *parent = nullptr);
+    Controller(DeckCore &core, Session &session, ImageCache *images = nullptr, QObject *parent = nullptr);
     QVariantList library() const { return m_library; }
     QVariantList artworks() const { return m_artworks; }
     QString deckName() const { return m_deckName; }
@@ -23,20 +30,30 @@ public:
     int indexedCount() const { return m_indexedCount; }
     QString deckStatus() const { return m_deckStatus; }
     bool inDeck() const { return m_deckId != 0; }
+    qint64 cacheCapacityBytes() const;
+    qint64 cacheUsedBytes() const;
+    void setCacheCapacityBytes(qint64 bytes);
+    // Thread-safe lookup used by the asynchronous image provider.
+    QUrl artworkSource(qint64 workId, const QString &kind) const;
     Q_INVOKABLE void search(QString tags);
     Q_INVOKABLE void openDeck(qint64 id);
     Q_INVOKABLE void home();
 private:
+    struct Sources { QString thumbnail, full, avatar; };
     void reloadLibrary();
+    void indexWorks(const QVariantList &works);
 signals:
     void changed();
 private:
     DeckCore &m_core;
     Session &m_session;
+    ImageCache *m_images = nullptr;
     QVariantList m_library, m_artworks;
     QString m_deckName, m_message, m_deckStatus;
     qint64 m_deckId = 0;
     int m_indexedCount = 0;
     bool m_busy = false;
+    QHash<qint64, Sources> m_sources;
+    mutable QReadWriteLock m_sourceLock;
 };
-}
+} // namespace dekki

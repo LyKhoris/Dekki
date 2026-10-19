@@ -30,7 +30,8 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         "PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 3000",
         "CREATE TABLE IF NOT EXISTS decks (id INTEGER PRIMARY KEY, tags TEXT NOT NULL UNIQUE, "
         "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing')",
-        "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, metadata TEXT NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, "
+        "metadata TEXT NOT NULL, palette TEXT)",
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
         "work_id INTEGER REFERENCES works(id), first_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
         "PRIMARY KEY(deck_id, work_id))",
@@ -43,8 +44,8 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         QSqlQuery query(m_db);
         if (!query.exec(sql)) { m_storageError = "Cannot initialize the local index."; return; }
     }
-    // Existing walking-skeleton databases predate the status column.
-    bool hasStatus = false;
+    // Existing walking-skeleton databases predate the status and palette columns.
+    bool hasStatus = false, hasPalette = false;
     QSqlQuery columns(m_db);
     if (columns.exec("PRAGMA table_info(decks)")) {
         while (columns.next()) if (columns.value(1).toString() == "status") hasStatus = true;
@@ -53,6 +54,18 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     if (!hasStatus) {
         QSqlQuery alter(m_db);
         if (!alter.exec("ALTER TABLE decks ADD COLUMN status TEXT NOT NULL DEFAULT 'indexing'")) {
+            m_storageError = "Cannot migrate the local index.";
+            return;
+        }
+    }
+    QSqlQuery workColumns(m_db);
+    if (workColumns.exec("PRAGMA table_info(works)")) {
+        while (workColumns.next()) if (workColumns.value(1).toString() == "palette") hasPalette = true;
+    }
+    workColumns.finish();
+    if (!hasPalette) {
+        QSqlQuery alter(m_db);
+        if (!alter.exec("ALTER TABLE works ADD COLUMN palette TEXT")) {
             m_storageError = "Cannot migrate the local index.";
             return;
         }
@@ -90,12 +103,29 @@ QVariantList DeckCore::works(qint64 id) const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
-    query.prepare("SELECT w.metadata FROM works w JOIN deck_works dw ON dw.work_id=w.id "
+    query.prepare("SELECT w.metadata,w.palette FROM works w JOIN deck_works dw ON dw.work_id=w.id "
                   "WHERE dw.deck_id=? ORDER BY w.bookmarks DESC,w.id DESC");
     query.addBindValue(id);
     if (!query.exec()) return result;
-    while (query.next()) result << QJsonDocument::fromJson(query.value(0).toByteArray()).object().toVariantMap();
+    while (query.next()) {
+        auto work = QJsonDocument::fromJson(query.value(0).toByteArray()).object().toVariantMap();
+        const QString palette = query.value(1).toString();
+        work["palette"] = palette.isEmpty() ? QVariantList{}
+                                            : QJsonDocument::fromJson(palette.toUtf8()).toVariant().toList();
+        result << work;
+    }
     return result;
+}
+
+void DeckCore::savePalette(qint64 workId, QVariantList colours) {
+    if (!m_storageError.isEmpty() || workId <= 0 || colours.isEmpty()) return;
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE works SET palette=? WHERE id=? AND palette IS NULL");
+    query.addBindValue(QString::fromUtf8(
+        QJsonDocument::fromVariant(colours).toJson(QJsonDocument::Compact)));
+    query.addBindValue(workId);
+    if (!query.exec() || query.numRowsAffected() == 0) return;
+    emit paletteUpdated(workId, colours);
 }
 
 int DeckCore::deckCount(qint64 deckId) const {
@@ -305,7 +335,10 @@ void DeckCore::handlePage(const Window &window, const Response &response) {
         works << QVariantMap{{"id", row["id"].toInteger()}, {"title",row["title"].toString()},
             {"artist",row["user"].toObject()["name"].toString()}, {"bookmarks",row["total_bookmarks"].toInteger()},
             {"width",row["width"].toInt()}, {"height",row["height"].toInt()},
-            {"pages",row["page_count"].toInt(1)}, {"thumbnail",images["medium"].toString()}};
+            {"pages",row["page_count"].toInt(1)},
+            {"thumbnail",images["medium"].toString()},
+            {"full",images["large"].toString(images["medium"].toString())},
+            {"avatar",row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString()}};
     }
 
     bool gap = window.gap;

@@ -1,6 +1,9 @@
 #include "core/deckcore.h"
+#include "core/imagecache.h"
 #include "core/session.h"
 #include "ui/controller.h"
+#include "ui/imageprovider.h"
+#include <QBuffer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
@@ -16,13 +19,34 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
+
+static QByteArray pngBytes(const QColor &colour)
+{
+    QImage image(120, 180, QImage::Format_RGB32);
+    image.fill(colour);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return bytes;
+}
 
 class FixtureTransport : public dekki::Transport {
 public:
     QByteArray page;
+    QHash<QString, QByteArray> images;
+    QList<QUrl> imageRequests;
     void send(dekki::Request request, Completion done) override {
-        const auto body = request.url.host() == "oauth.secure.pixiv.net"
-            ? QByteArray(R"({"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600})") : page;
+        QByteArray body;
+        if (request.url.host() == "oauth.secure.pixiv.net")
+            body = R"({"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600})";
+        else if (request.url.host() == "i.pximg.net") {
+            imageRequests << request.url;
+            body = images.value(request.url.toString());
+        } else {
+            body = page;
+        }
         QTimer::singleShot(0, [done, body] { done({200, body}); });
     }
 };
@@ -47,23 +71,31 @@ private slots:
         QVERIFY(file.open(QIODevice::ReadOnly));
         auto json = QJsonDocument::fromJson(file.readAll()).object();
         auto rows = json["illusts"].toArray();
+        FixtureTransport transport;
         for (qsizetype i = 0; i < rows.size(); ++i) {
-            QImage image(120, 180, QImage::Format_RGB32);
-            image.fill(i == 1 ? Qt::blue : Qt::red);
-            const auto path = dir.filePath(QString("%1.png").arg(i));
-            QVERIFY(image.save(path));
             auto row = rows[i].toObject();
-            row["image_urls"] = QJsonObject{{"medium", QUrl::fromLocalFile(path).toString()}};
+            const auto id = row["id"].toInteger();
+            const auto medium = QString("https://i.pximg.net/c/540x540_70/img-master/%1.jpg").arg(id);
+            const auto large = QString("https://i.pximg.net/img-master/%1_master1200.jpg").arg(id);
+            const auto avatar = QString("https://i.pximg.net/user/%1_170.jpg").arg(id);
+            row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}, {"square", avatar}};
+            row["user"] = QJsonObject{{"name", "Artist"},
+                {"profile_image_urls", QJsonObject{{"px_170x170", avatar}}}};
+            transport.images[medium] = pngBytes(i == 1 ? Qt::blue : Qt::red);
+            transport.images[avatar] = pngBytes(Qt::green);
             rows[i] = row;
         }
         json["illusts"] = rows;
-        FixtureTransport transport;
         transport.page = QJsonDocument(json).toJson();
         TestVault vault;
         dekki::Session session(transport, vault);
         dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
-        dekki::Controller controller(core, session);
+        dekki::ImageCache images(dir.filePath("cache"), transport);
+        QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
+        dekki::Controller controller(core, session, &images);
         QQmlApplicationEngine engine;
+        engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+            [&controller](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
@@ -90,6 +122,15 @@ private slots:
         QCOMPARE(controller.artworks().size(), 3);
         QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
         QTRY_VERIFY(findVisual(window->contentItem(), "artworkCard0"));
+        const auto deckId = controller.library().first().toMap()["id"].toLongLong();
+        // The grid decodes the thumbnail and stores its palette exactly once.
+        QTRY_VERIFY_WITH_TIMEOUT(!core.works(deckId).first().toMap()["palette"].toList().isEmpty(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(transport.imageRequests.size() >= 3, 5000);
+        for (const auto &url : transport.imageRequests) {
+            QCOMPARE(url.host(), QStringLiteral("i.pximg.net"));
+            QVERIFY2(!url.path().contains("_master1200"),
+                     qPrintable(QString("grid fetched full-resolution art: %1").arg(url.toString())));
+        }
         auto *card = findVisual(window->contentItem(), "artworkCard0");
         const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() / 2));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());

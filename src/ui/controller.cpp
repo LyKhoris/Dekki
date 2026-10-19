@@ -1,7 +1,9 @@
 #include "controller.h"
+#include "core/imagecache.h"
+
 namespace dekki {
-Controller::Controller(DeckCore &core, Session &session, QObject *parent)
-    : QObject(parent), m_core(core), m_session(session) {
+Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
+    : QObject(parent), m_core(core), m_session(session), m_images(images) {
     m_message = core.storageError();
     reloadLibrary();
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
@@ -11,6 +13,7 @@ Controller::Controller(DeckCore &core, Session &session, QObject *parent)
         m_busy = false; m_message.clear(); reloadLibrary();
         if (id == m_deckId) {
             m_artworks = m_core.works(id);
+            indexWorks(m_artworks);
             m_indexedCount = indexed;
             m_deckStatus = status;
         }
@@ -20,10 +23,22 @@ Controller::Controller(DeckCore &core, Session &session, QObject *parent)
         m_busy = false; reloadLibrary();
         if (id == m_deckId) {
             m_artworks = m_core.works(id);
+            indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             m_deckStatus = status;
         }
         emit changed();
+    });
+    connect(&core, &DeckCore::paletteUpdated, this, [this](qint64 workId, QVariantList colours) {
+        for (auto &value : m_artworks) {
+            auto work = value.toMap();
+            if (work["id"].toLongLong() == workId) {
+                work["palette"] = colours;
+                value = work;
+                emit changed();
+                break;
+            }
+        }
     });
     connect(&core, &DeckCore::failed, this, [this](QString message) {
         m_busy = false; m_message = message; emit changed();
@@ -38,9 +53,39 @@ void Controller::reloadLibrary() {
     for (const auto &value : m_core.decks()) {
         auto deck = value.toMap();
         const auto works = m_core.works(deck["id"].toLongLong());
-        if (!works.isEmpty()) deck["cover"] = works.first().toMap()["thumbnail"];
+        if (!works.isEmpty()) deck["coverId"] = works.first().toMap()["id"];
+        indexWorks(works);
         m_library << deck;
     }
+}
+void Controller::indexWorks(const QVariantList &works) {
+    QWriteLocker lock(&m_sourceLock);
+    for (const auto &value : works) {
+        const auto work = value.toMap();
+        Sources &sources = m_sources[work["id"].toLongLong()];
+        sources.thumbnail = work["thumbnail"].toString();
+        sources.full = work["full"].toString();
+        sources.avatar = work["avatar"].toString();
+    }
+}
+QUrl Controller::artworkSource(qint64 workId, const QString &kind) const {
+    QReadLocker lock(&m_sourceLock);
+    const auto it = m_sources.constFind(workId);
+    if (it == m_sources.constEnd()) return {};
+    if (kind == "full") return it->full.isEmpty() ? QUrl(it->thumbnail) : QUrl(it->full);
+    if (kind == "avatar") return QUrl(it->avatar);
+    return QUrl(it->thumbnail);
+}
+qint64 Controller::cacheCapacityBytes() const {
+    return m_images ? m_images->capacityBytes() : 0;
+}
+qint64 Controller::cacheUsedBytes() const {
+    return m_images ? m_images->usedBytes() : 0;
+}
+void Controller::setCacheCapacityBytes(qint64 bytes) {
+    if (!m_images) return;
+    m_images->setCapacityBytes(bytes);
+    emit changed();
 }
 void Controller::search(QString tags) {
     if (m_busy || m_session.busy()) return;
@@ -54,6 +99,7 @@ void Controller::openDeck(qint64 id) {
             m_deckId = id; m_deckName = deck["name"].toString();
             m_deckStatus = deck["status"].toString();
             m_artworks = m_core.works(id);
+            indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             emit changed(); return;
         }

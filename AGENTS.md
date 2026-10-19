@@ -27,8 +27,10 @@ checks. Build with CMake; commands are in `README.md`.
 
 The core crawls a tag through resumable date windows, past Pixiv's offset cap,
 de-duplicates by `illust_id`, and persists ranked works in SQLite. Decks report
-**Indexing**, **Complete**, or **Partial** honestly. The shell is still a
-prototype. Test and measurement evidence lives in
+**Indexing**, **Complete**, or **Partial** honestly. Images flow through a
+render-sized, LRU-capped disk cache (`ImageCache`) with palettes stored once per
+work; the QML shell requests them through `image://dekki/<kind>/<id>`. The shell
+is still a prototype. Test and measurement evidence lives in
 `docs/development/validation.md`; issue state, assignees, and blockers live only
 on GitHub.
 
