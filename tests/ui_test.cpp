@@ -100,6 +100,7 @@ struct UiHarness {
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.rootContext()->setContextProperty("ambientOverride", "full");
     }
     bool load() {
         engine.load(QUrl("qrc:/qml/Main.qml"));
