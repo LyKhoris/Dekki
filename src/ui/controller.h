@@ -25,6 +25,7 @@ class Controller : public QObject {
     Q_PROPERTY(bool showR18 READ showR18 WRITE setShowR18 NOTIFY changed)
     Q_PROPERTY(int newCount READ newCount NOTIFY changed)
     Q_PROPERTY(QString deckSort READ deckSort NOTIFY changed)
+    Q_PROPERTY(QString homeSort READ homeSort WRITE setHomeSort NOTIFY changed)
     Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
     Q_PROPERTY(bool reducedMotion READ reducedMotion CONSTANT)
@@ -46,6 +47,9 @@ public:
     void setShowR18(bool show);
     int newCount() const { return m_newCount; }
     QString deckSort() const { return m_deckSort; }
+    QString homeSort() const { return m_homeSort; }
+    void setHomeSort(const QString &sort);
+    Q_INVOKABLE void setDeckPinned(qint64 id, bool pinned);
     qint64 cacheCapacityBytes() const;
     qint64 cacheUsedBytes() const;
     void setCacheCapacityBytes(qint64 bytes);
@@ -83,6 +87,7 @@ private:
     bool m_busy = false;
     bool m_showR18 = false;
     bool m_reducedMotion = false;
+    QString m_homeSort;
     bool m_caughtUp = false;
     int m_newCount = 0;
     QString m_newSince;

@@ -419,6 +419,45 @@ until the Deck next catches up. The transition was exercised under the offscreen
 software backend, not measured on Intel UHD. Work navigation is an instant swap
 rather than the later lateral-pass choreography.
 
+## Home library validation (2026-10-19)
+
+The remaining library acceptance work — pinning and sorting — is exercised
+through real temporary SQLite databases and the fake transport:
+
+- **Legacy migration:** a database created with the pre-pin `decks` schema opens,
+  keeps its Deck, reports it unpinned, and accepts a pin. The new `settings`
+  table is created by the same open.
+- **Pin persistence:** `core_test` creates three Decks, pins the oldest, and
+  checks it moves ahead of newer Decks. Unpinning restores the Recent order, and
+  a pin made before closing the core is still first after reopening the same
+  database.
+- **Sort modes:** the default is Recent (newest Deck first). Name sorts by the
+  Deck name, Works sorts by linked-work count, and both keep pinned Decks first.
+  The chosen mode is stored in SQLite and survives reopening the core rather than
+  living in `QSettings`.
+- **UI seam:** `ui_test` pins a Deck through the controller, confirms the tile
+  model order puts it first, verifies the pinned tile's Unpin affordance is
+  visible, clicks the Home sort control and observes its menu open, and checks
+  the control's label follows a persisted preference change. The existing
+  search, IME, open, ambient, navigation, and back/`Esc` checks still pass.
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```
+
+Both CTest targets passed on Fedora 44 with Qt 6.11.2. The UI test ran under
+`QT_QPA_PLATFORM=offscreen` and `QT_QUICK_BACKEND=software`, including with
+`QT_FATAL_WARNINGS=1`, so no QML warnings were emitted.
+
+The pin control is a small overlay button revealed on tile hover/focus and kept
+visible while pinned. It exposes checked/unchecked accessibility state and an
+Unpin name. Sorting uses a floating chip below the search field, not a chrome
+bar; the menu is reachable with Tab, Enter/Space, and arrow keys. Pinned state
+and sort mode are per-index-database settings, so test runs and worktrees stay
+self-contained.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by

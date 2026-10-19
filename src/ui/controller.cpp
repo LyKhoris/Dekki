@@ -29,6 +29,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     m_reducedMotion = motion == "off" || motion == "instant" ||
                       reduced == "1" || reduced == "true" || reduced == "yes" || reduced == "on";
     m_message = core.storageError();
+    m_homeSort = core.homeSort();
     reloadLibrary();
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
         m_busy = false; m_message.clear(); reloadLibrary(); openDeck(id);
@@ -186,6 +187,19 @@ qint64 Controller::cacheUsedBytes() const {
 void Controller::setCacheCapacityBytes(qint64 bytes) {
     if (!m_images) return;
     m_images->setCapacityBytes(bytes);
+    emit changed();
+}
+void Controller::setHomeSort(const QString &sort) {
+    if (m_homeSort == sort) return;
+    m_core.setHomeSort(sort);
+    m_homeSort = m_core.homeSort();
+    reloadLibrary();
+    emit changed();
+}
+void Controller::setDeckPinned(qint64 id, bool pinned) {
+    if (id <= 0) return;
+    m_core.setDeckPinned(id, pinned);
+    reloadLibrary();
     emit changed();
 }
 void Controller::search(QString tags) {
