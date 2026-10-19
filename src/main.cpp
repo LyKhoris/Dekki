@@ -27,6 +27,7 @@ int main(int argc, char **argv) {
     app.setOrganizationName("Dekki");
     app.setApplicationName("dekki");
     app.setApplicationDisplayName("Dekki");
+    app.setDesktopFileName("io.github.LyKhoris.Dekki");
     QQuickStyle::setStyle("Basic");
     const int fontId = QFontDatabase::addApplicationFont(":/fonts/Inter.ttf");
     if (fontId >= 0) app.setFont(QFont(QFontDatabase::applicationFontFamilies(fontId).first()));
