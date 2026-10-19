@@ -521,3 +521,18 @@ A final regression first observed three requests instead of two when a saved
 Deck search opened its view; queuing the refresh before emitting `deckReady`
 now avoids that duplicate request. Full suites pass after the fix. No hardware
 frame-budget run was repeated for these changes.
+
+Distribution evidence: both recipes built from `b3970b0`. The 95,571,232-byte
+Flatpak and 243,902,968-byte AppImage each stayed alive for 12 seconds with
+isolated data/config/cache. The Flatpak bundle's imported OSTree commit matched
+the smoke-tested export. Its headless test used deployed network/session-bus
+permissions and a test-only Chromium `--disable-gpu` flag; headless context and
+absent system-bus warnings are expected. The AppImage test disabled host
+AppImageLauncher integration. No release was published.
+
+The subsequent merge of upstream grid virtualization/Custom order (`bb55051`)
+was checked again with the full native Release suites, including 5,000-work
+virtualization and pointer drag. Custom order takes precedence over the default
+sort, including after preference/filter changes. The generated distribution
+artifacts above predate that unrelated upstream grid merge; recipes build the
+current source when rerun.

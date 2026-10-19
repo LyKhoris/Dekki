@@ -501,9 +501,12 @@ private slots:
         }
         QTest::mouseRelease(harness.window, Qt::LeftButton, Qt::NoModifier, to);
         QTRY_COMPARE(harness.controller.deckSort(), QString("custom"));
+        harness.controller.settings()->setDefaultSort("newest");
+        harness.controller.setShowR18(true);
         const auto works = harness.controller.artworks();
         QCOMPARE(works.first().toMap()["id"].toLongLong(), qint64(12));
         QCOMPARE(works.at(1).toMap()["id"].toLongLong(), qint64(10));
+        harness.controller.settings()->setDefaultSort("popular");
     }
 };
 int main(int argc, char **argv) {

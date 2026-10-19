@@ -588,7 +588,7 @@ ApplicationWindow {
                         }
                         Rectangle {
                             anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 8
-                            objectName: "newRibbon" + card.workIndex
+                            objectName: "newRibbon" + card.artIndex
                             visible: card.work.isNew === true
                             width: newLabel.implicitWidth + 14; height: 18; radius: 9
                             color: win.light ? "#e6ffffff" : "#e60c0c0c"
