@@ -9,6 +9,7 @@ public:
     explicit SystemKeyring(QObject *parent = nullptr) : QObject(parent) {}
     void load(Loaded done) override;
     void save(QByteArray token, Saved done) override;
+    void clear(Saved done) override;
 private:
     void run(QStringList arguments, QByteArray input, std::function<void(int, QByteArray)> done);
 };

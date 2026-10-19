@@ -28,8 +28,9 @@ void Session::restore() {
     if (m_busy) return;
     m_busy = true; m_message.clear(); emit changed();
     const QPointer<Session> guard(this);
-    m_vault.load([guard](QByteArray token, QString error) {
-        if (!guard) return;
+    const auto generation = m_generation;
+    m_vault.load([guard, generation](QByteArray token, QString error) {
+        if (!guard || guard->m_generation != generation) return;
         if (!error.isEmpty() || token.isEmpty()) {
             guard->m_busy = false;
             guard->m_access.clear();
@@ -88,6 +89,30 @@ void Session::cancelLogin() {
     if (m_busy) return;
     m_verifier.clear(); m_loginUrl.clear(); emit changed();
 }
+void Session::requireLogin() {
+    ++m_generation;
+    m_refresh.stop();
+    m_access.clear();
+    m_busy = false;
+    beginLogin();
+    m_message = "Your Pixiv session expired. Log in again to resume indexing. Your Decks are safe.";
+    emit changed();
+}
+void Session::logout() {
+    if (m_busy) return;
+    ++m_generation;
+    m_refresh.stop();
+    m_access.clear(); m_verifier.clear(); m_loginUrl.clear();
+    m_busy = true; m_message.clear(); emit changed();
+    const QPointer<Session> guard(this);
+    const auto generation = m_generation;
+    m_vault.clear([guard, generation](QString error) {
+        if (!guard || guard->m_generation != generation) return;
+        guard->m_busy = false;
+        guard->m_message = error;
+        emit guard->changed();
+    });
+}
 void Session::exchange(QUrlQuery form) {
     form.addQueryItem("client_id", clientId);
     form.addQueryItem("client_secret", clientSecret);
@@ -100,10 +125,11 @@ void Session::exchange(QUrlQuery form) {
         body += QUrl::toPercentEncoding(key) + '=' + QUrl::toPercentEncoding(value);
     }
     const QPointer<Session> guard(this);
+    const auto generation = m_generation;
     m_transport.send({QUrl("https://oauth.secure.pixiv.net/auth/token"), "POST",
         body, {{"Content-Type","application/x-www-form-urlencoded"},
-            {"X-Client-Time",time},{"X-Client-Hash",hash}}}, [guard](Response response) {
-        if (!guard) return;
+            {"X-Client-Time",time},{"X-Client-Hash",hash}}}, [guard, generation](Response response) {
+        if (!guard || guard->m_generation != generation) return;
         const auto object = QJsonDocument::fromJson(response.body).object();
         const auto access = object["access_token"].toString().toUtf8();
         const auto refresh = object["refresh_token"].toString().toUtf8();
@@ -113,8 +139,8 @@ void Session::exchange(QUrlQuery form) {
             emit guard->changed(); return;
         }
         const int seconds = std::clamp(object["expires_in"].toInt(3600), 60, 86400);
-        guard->m_vault.save(refresh, [guard, access, seconds](QString error) {
-            if (!guard) return;
+        guard->m_vault.save(refresh, [guard, generation, access, seconds](QString error) {
+            if (!guard || guard->m_generation != generation) return;
             guard->m_busy = false;
             guard->m_message = error;
             if (error.isEmpty()) {

@@ -111,6 +111,35 @@ private slots:
         QVERIFY(transport.last.body.contains("refresh_token=old%2Brefresh"));
         QCOMPARE(QUrlQuery(QString::fromUtf8(transport.last.body)).queryItemValue("grant_type"), QString("refresh_token"));
     }
+    void logoutClearsSavedSessionAndCannotBeRestored() {
+        FakeTransport transport;
+        transport.response = {200, R"({"access_token":"access","refresh_token":"refresh","expires_in":3600})"};
+        MemoryVault vault;
+        vault.token = "saved";
+        dekki::Session session(transport, vault);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        session.logout();
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(!session.signedIn());
+        QVERIFY(vault.token.isEmpty());
+        session.restore();
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(!session.signedIn());
+    }
+    void sessionExpiryKeepsVaultAndRequestsLogin() {
+        FakeTransport transport;
+        transport.response = {200, R"({"access_token":"access","refresh_token":"refresh","expires_in":3600})"};
+        MemoryVault vault;
+        vault.token = "saved";
+        dekki::Session session(transport, vault);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        session.requireLogin();
+        QVERIFY(!session.signedIn());
+        QCOMPARE(vault.token, QByteArray("refresh"));
+        QVERIFY(!session.loginUrl().isEmpty());
+    }
     void keyringFailureDoesNotCreateASession() {
         FakeTransport transport;
         transport.response = {200, R"({"access_token":"access","refresh_token":"refresh","expires_in":3600})"};

@@ -45,4 +45,11 @@ void SystemKeyring::save(QByteArray token, Saved done) {
             done(code == 0 ? QString() : QStringLiteral("Could not save the session in the system keyring. Unlock it and log in again."));
         });
 }
+void SystemKeyring::clear(Saved done) {
+    run({"clear", "application", "dekki", "credential", "pixiv-refresh"}, {},
+        [done](int code, QByteArray) {
+            done(code == 0 ? QString() : QStringLiteral("Could not remove the saved Pixiv session. Unlock the system keyring and try logging out again."));
+        });
+}
+
 }
