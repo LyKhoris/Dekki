@@ -553,8 +553,10 @@ Flatpak uses the pinned KDE runtime/SDK and Qt WebEngine BaseApp, includes
 `secret-tool`, and grants Secret Service access. The AppImage bundles Qt QML,
 WebEngine resources/helpers, platform plugins and `secret-tool`; its Fedora 44
 build ABI is explicit. Patchelf 0.19.2 avoids corrupting Fedora RELR relocations.
-Flatpak staging stays on the project filesystem. No real credentials were used
-for bundle launch checks. Interactive packaged login, real-keyring logout,
+Flatpak staging stays on the project filesystem. Initial bundle checks isolated files but could still reach the owner's Secret
+Service; they did not inspect or log secret values. Corrected checks use a
+private D-Bus with no service activation directories, preventing access to the
+owner's keyring. Interactive packaged login, real-keyring logout,
 GPU performance and cross-distro AppImage ABI compatibility are not certified
 by offscreen tests.
 
@@ -578,5 +580,21 @@ The subsequent merge of upstream grid virtualization/Custom order (`bb55051`)
 was checked again with the full native Release suites, including 5,000-work
 virtualization and pointer drag. Custom order takes precedence over the default
 sort, including after preference/filter changes. The generated distribution
-artifacts above predate that unrelated upstream grid merge; recipes build the
-current source when rerun.
+artifacts above predate the subsequent upstream grid and progressive-page zoom
+merges; recipes build the current source when rerun.
+
+
+Keyring-isolated reruns: the same AppImage and Flatpak exports each stayed alive
+for 12 seconds on a private D-Bus without Secret Service or service activation.
+Flatpak needed test-only `QTWEBENGINE_DISABLE_SANDBOX=1` because that private bus
+also lacks the Flatpak child-process portal. Normal-sandbox launch passed on
+the earlier deployed session bus, but that run did not isolate the keyring.
+Neither override is shipped in package recipes. These checks establish startup,
+not interactive login. Task-created AppImageLauncher integration, the test
+Flatpak installation and its temporary remote were removed; app data and build
+SDK/runtime installations were preserved.
+
+After merging upstream progressive zoom (`7b7f959`) and its test-harness fix,
+the Release build and both CTest suites pass again (7.54 s total). Suggestions,
+Settings, Custom order and the progressive page reader coexist in the same
+shell; only the upstream engine is used for each feature.
