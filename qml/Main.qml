@@ -41,6 +41,22 @@ ApplicationWindow {
     // gets an instant open/close instead of the lift.
     readonly property bool motionInstant: appController.reducedMotion || ambientDegraded
     readonly property int motionDuration: motionInstant ? 0 : 260
+    // Reduced motion still gets a short bloom crossfade; only travel is skipped.
+    readonly property int bloomDuration: motionInstant ? 140 : motionDuration
+    // A lateral pass moves the incoming and outgoing art inside the fixed frame.
+    property bool passActive: false
+    property int passDirection: 1
+    property real passProgress: 1
+    property var passOutWork: null
+    property int passOutPage: 0
+    property int passDurationOverride: -1
+    readonly property int passDuration: motionInstant ? 0
+        : (passDurationOverride >= 0 ? passDurationOverride : 170)
+    readonly property string passOutThumbSource: passOutWork
+        ? "image://dekki/thumb/" + passOutWork.id + (passOutPage > 0 ? "/" + passOutPage : "") : ""
+    readonly property string passOutFullSource: passOutWork
+        ? "image://dekki/full/" + passOutWork.id + (passOutPage > 0 ? "/" + passOutPage : "") : ""
+    property bool deckWasOpen: false
     property var selectedWork: selected >= 0 && selected < appController.artworks.length
         ? appController.artworks[selected] : (zoomActive ? zoomWork : null)
     readonly property string zoomThumbSource: zoomActive && selectedWork
@@ -116,9 +132,11 @@ ApplicationWindow {
         return {x: (win.width - w) / 2, y: top + (maxH - h) / 2, w: w, h: h}
     }
     function openZoom(index, cardItem) {
+        deckLayer.interruptDeal()
         if (index < 0 || index >= appController.artworks.length || !cardItem) return
         const work = appController.artworks[index]
-        const origin = cardItem.mapToItem(zoom, 0, 0)
+        // Map the packed card slot, not its deal/pass transform.
+        const origin = grid.mapToItem(zoom, cardItem.x, cardItem.y)
         slotX = origin.x; slotY = origin.y; slotW = cardItem.width; slotH = cardItem.height
         const target = frameTarget(work)
         targetX = target.x; targetY = target.y; targetW = target.w; targetH = target.h
@@ -127,6 +145,7 @@ ApplicationWindow {
         selected = index
         zoomExpanded = false
         openAnim.stop(); closeAnim.stop()
+        passAnim.stop(); passActive = false; passOutWork = null; passProgress = 1
         if (motionInstant) {
             frameX = target.x; frameY = target.y; frameW = target.w; frameH = target.h
             zoomActive = true; zoomExpanded = true
@@ -139,6 +158,7 @@ ApplicationWindow {
     function closeZoom() {
         if (selected < 0 && !zoomActive) return
         selected = -1
+        passAnim.stop(); passActive = false; passOutWork = null; passProgress = 1
         if (!zoomActive) return
         zoomExpanded = false
         if (motionInstant) {
@@ -155,8 +175,34 @@ ApplicationWindow {
     }
     function moveWork(delta) {
         if (selected < 0) return
-        selected = Math.max(0, Math.min(appController.artworks.length - 1, selected + delta))
+        const next = Math.max(0, Math.min(appController.artworks.length - 1, selected + delta))
+        if (next === selected) return
+        deckLayer.interruptDeal()
+        passOutWork = selectedWork
+        passOutPage = zoomPage
+        selected = next
         zoomWork = appController.artworks[selected]
+        if (passDuration <= 0) {
+            passActive = false; passOutWork = null; passProgress = 1
+            return
+        }
+        passAnim.stop()
+        passDirection = delta > 0 ? 1 : -1
+        passProgress = 0
+        passActive = true
+        passAnim.start()
+    }
+    // A Deck open arms the deal; any controller change can also mean live
+    // arrivals, which must settle quietly instead of re-dealing the grid.
+    function noteDeckChange() {
+        if (appController.inDeck && !deckWasOpen) {
+            deckWasOpen = true
+            deckLayer.armDeal()
+        } else if (!appController.inDeck && deckWasOpen) {
+            deckWasOpen = false
+            deckLayer.cancelDeal()
+        }
+        deckLayer.noteArtworkChange()
     }
     function tagLabel(work) {
         if (!work || !work.tags) return ""
@@ -218,12 +264,13 @@ ApplicationWindow {
         search.forceActiveFocus()
     } }
     Shortcut { sequence: "Escape"; onActivated: {
+        deckLayer.interruptDeal()
         if (suggestionPopup.visible) search.suggestionsDismissed = true
         else if (selected >= 0 || zoomActive) win.closeZoom()
         else if (loginOverlay.visible) session.cancelLogin()
         else if (appController.inDeck) appController.home()
     } }
-    Shortcut { sequence: "H"; enabled: !search.activeFocus && !loginOverlay.visible && appController.inDeck && selected < 0; onActivated: appController.home() }
+    Shortcut { sequence: "H"; enabled: !search.activeFocus && !loginOverlay.visible && appController.inDeck && selected < 0; onActivated: { deckLayer.interruptDeal(); appController.home() } }
     Shortcut { sequence: "Left"; enabled: selected >= 0; onActivated: win.moveWork(-1) }
     Shortcut { sequence: "Right"; enabled: selected >= 0; onActivated: win.moveWork(1) }
     Shortcut { sequence: "H"; enabled: selected >= 0; onActivated: win.moveWork(-1) }
@@ -236,7 +283,7 @@ ApplicationWindow {
     Timer { id: ambientSettle; interval: 250; repeat: false; onTriggered: win.refreshAmbient() }
     Connections {
         target: appController
-        function onChanged() { ambientSettle.restart() }
+        function onChanged() { ambientSettle.restart(); win.noteDeckChange() }
     }
     // Auto-degradation: if the ambient path cannot hold the frame budget, keep
     // the art-derived accent but drop the animated gradient.
@@ -275,6 +322,13 @@ ApplicationWindow {
         NumberAnimation { target: zoomFrame; property: "width"; to: win.slotW; duration: win.motionDuration; easing.type: Easing.InOutQuad }
         NumberAnimation { target: zoomFrame; property: "height"; to: win.slotH; duration: win.motionDuration; easing.type: Easing.InOutQuad }
         onFinished: { win.zoomActive = false; win.zoomWork = null }
+    }
+    NumberAnimation {
+        id: passAnim
+        target: win; property: "passProgress"
+        from: 0; to: 1; duration: win.passDuration
+        easing.type: Easing.InOutCubic
+        onFinished: { win.passActive = false; win.passOutWork = null; win.passProgress = 1 }
     }
 
     // A thin drag strip keeps the frameless window movable without permanent chrome.
@@ -664,9 +718,154 @@ ApplicationWindow {
 
     Item {
         id: deckLayer
+        objectName: "deckLayer"
         anchors.fill: parent
         visible: appController.inDeck
         property bool chromeVisible: true
+        // Deal state. `dealOrder` maps a card index to its stagger stage; cards
+        // outside the first screenful have no entry and present immediately.
+        property bool dealArmed: false
+        property bool dealActive: false
+        property bool dealInterrupted: false
+        property real dealProgress: 1
+        property var dealOrder: ({})
+        property int dealSpan: 1
+        property real dealBaseY: 0
+        property int dealDurationOverride: -1
+        readonly property bool dealRich: appController.deckStatus === "complete"
+        readonly property real dealTravel: dealRich ? 30 : 16
+        readonly property real dealScaleInset: dealRich ? 0.12 : 0.05
+        readonly property int dealMs: motionInstant ? 0
+            : (dealDurationOverride >= 0 ? dealDurationOverride : (dealRich ? 820 : 640))
+        // Live arrivals settle quietly instead of re-dealing the whole grid.
+        property var knownIds: ({})
+        property bool liveActive: false
+        property real liveProgress: 1
+        property var liveSet: ({})
+
+        function easeOut(t) {
+            t = Math.max(0, Math.min(1, t))
+            return 1 - Math.pow(1 - t, 3)
+        }
+        function dealFor(index) {
+            if (!dealActive) return 1
+            const stage = dealOrder[index]
+            if (stage === undefined) return 1
+            return easeOut(dealProgress * Math.max(1, dealSpan) - stage)
+        }
+        function armDeal() {
+            dealArmed = true
+            dealActive = false
+            dealInterrupted = false
+            dealProgress = 1
+            dealOrder = ({})
+            liveActive = false; liveProgress = 1; liveSet = ({})
+            knownIds = ({})
+        }
+        function cancelDeal() {
+            dealAnim.stop(); liveAnim.stop()
+            dealArmed = false; dealActive = false; dealInterrupted = false
+            dealProgress = 1; dealOrder = ({})
+            liveActive = false; liveProgress = 1; liveSet = ({})
+        }
+        function interruptDeal() {
+            if (!dealActive) return
+            dealAnim.stop()
+            dealActive = false
+            dealProgress = 1
+            dealOrder = ({})
+            dealInterrupted = true
+        }
+        function captureKnown() {
+            const works = appController.artworks
+            let ids = ({})
+            for (let i = 0; i < works.length; ++i) ids[works[i].id] = true
+            knownIds = ids
+        }
+        function maybeStartDeal() {
+            if (!dealArmed) return
+            dealArmed = false
+            const positions = grid.arrangement.positions
+            const works = appController.artworks
+            if (positions.length === 0 || works.length === 0) return
+            const top = grid.contentY
+            const bottom = grid.contentY + grid.height
+            let order = []
+            for (let i = 0; i < positions.length; ++i) {
+                const p = positions[i]
+                if (p.y + p.h >= top && p.y <= bottom) order.push(i)
+            }
+            if (order.length === 0) return
+            order.sort(function(a, b) {
+                return positions[a].y - positions[b].y || positions[a].x - positions[b].x
+            })
+            let stages = ({})
+            for (let s = 0; s < order.length; ++s) stages[order[s]] = s
+            dealOrder = stages
+            dealSpan = order.length
+            dealBaseY = grid.contentY
+            dealInterrupted = false
+            captureKnown()
+            if (dealMs <= 0) {
+                dealActive = false
+                dealProgress = 1
+                dealOrder = ({})
+                return
+            }
+            dealProgress = 0
+            dealActive = true
+            dealAnim.restart()
+        }
+        function noteArtworkChange() {
+            if (!appController.inDeck || dealArmed || dealActive) return
+            const works = appController.artworks
+            let additions = []
+            for (let i = 0; i < works.length; ++i) {
+                if (!knownIds[works[i].id]) additions.push(i)
+            }
+            let ids = ({})
+            for (let i = 0; i < works.length; ++i) ids[works[i].id] = true
+            knownIds = ids
+            if (additions.length > 0) triggerLive(additions)
+        }
+        function settleArrivals() {
+            dealOrder = ({})
+            noteArtworkChange()
+        }
+        function triggerLive(indices) {
+            let set = ({})
+            for (let i = 0; i < indices.length; ++i) set[indices[i]] = true
+            liveSet = set
+            liveProgress = 0
+            liveActive = true
+            if (motionInstant) {
+                liveProgress = 1; liveActive = false; liveSet = ({})
+                return
+            }
+            liveAnim.restart()
+        }
+        NumberAnimation {
+            id: dealAnim
+            target: deckLayer; property: "dealProgress"
+            from: 0; to: 1; duration: deckLayer.dealMs
+            easing.type: Easing.Linear
+            onFinished: {
+                deckLayer.dealActive = false
+                deckLayer.dealProgress = 1
+                deckLayer.settleArrivals()
+            }
+        }
+        NumberAnimation {
+            id: liveAnim
+            target: deckLayer; property: "liveProgress"
+            from: 0; to: 1; duration: 520
+            easing.type: Easing.OutCubic
+            onFinished: {
+                deckLayer.liveActive = false
+                deckLayer.liveProgress = 1
+                deckLayer.liveSet = ({})
+            }
+        }
 
         Flickable {
             id: grid
@@ -683,10 +882,13 @@ ApplicationWindow {
                 if (contentY > lastContentY + 6 && contentY > 32) deckLayer.chromeVisible = false
                 else if (contentY < lastContentY - 6) deckLayer.chromeVisible = true
                 lastContentY = contentY
+                if (deckLayer.dealActive && Math.abs(contentY - deckLayer.dealBaseY) > 2)
+                    deckLayer.interruptDeal()
                 updateWindow()
             }
             onHeightChanged: updateWindow()
-            onArrangementChanged: updateWindow()
+            onArrangementChanged: { updateWindow(); deckLayer.maybeStartDeal() }
+            onMovementStarted: deckLayer.interruptDeal()
             Component.onCompleted: updateWindow()
             function pack(works, viewWidth) {
                 const cols = Math.max(2, Math.floor((viewWidth - 24) / 250))
@@ -764,17 +966,35 @@ ApplicationWindow {
                     property bool dragging: false
                     property real dragX: 0
                     property real dragY: 0
+                    property real dealPhase: deckLayer.dealFor(artIndex)
+                    property real livePhase: (!deckLayer.liveActive || !deckLayer.liveSet[artIndex])
+                        ? 0 : (1 - deckLayer.liveProgress)
                     x: position.x + (dragHandler.active ? dragX : 0)
                     y: position.y + (dragHandler.active ? dragY : 0)
                     width: position.w; height: position.h
                     z: dragHandler.active ? 10 : 0
+                    opacity: dealPhase
+                    transform: [
+                        Scale {
+                            origin.x: card.width / 2; origin.y: card.height / 2
+                            xScale: 1 - (1 - card.dealPhase) * deckLayer.dealScaleInset
+                            yScale: 1 - (1 - card.dealPhase) * deckLayer.dealScaleInset
+                        },
+                        Translate {
+                            y: (1 - card.dealPhase) * deckLayer.dealTravel + card.livePhase * 8
+                        }
+                    ]
                     Accessible.name: work.title + " by " + work.artist + ", " + work.bookmarks + " bookmarks"
-                    onClicked: if (!suppressClick) win.openZoom(artIndex, card)
+                    onClicked: {
+                        deckLayer.interruptDeal()
+                        if (!suppressClick) win.openZoom(artIndex, card)
+                    }
                     DragHandler {
                         id: dragHandler
                         target: null
                         onActiveChanged: {
                             if (active) {
+                                deckLayer.interruptDeal()
                                 card.dragging = true; card.suppressClick = true
                                 card.dragX = 0; card.dragY = 0
                             } else if (card.dragging) {
@@ -845,6 +1065,14 @@ ApplicationWindow {
                             }
                             Behavior on opacity { NumberAnimation { duration: 120 } }
                             opacity: visible ? 1 : 0
+                        }
+                        // Live arrivals get a brief accent edge rather than a re-deal.
+                        Rectangle {
+                            anchors.fill: parent; radius: 6
+                            color: "transparent"
+                            border.color: win.ambientPrimary; border.width: 2
+                            visible: card.livePhase > 0
+                            opacity: card.livePhase
                         }
                     }
                 }
@@ -947,7 +1175,7 @@ ApplicationWindow {
             anchors.fill: parent
             color: win.base
             opacity: win.zoomExpanded ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: win.motionDuration } }
+            Behavior on opacity { NumberAnimation { duration: win.bloomDuration } }
         }
         Image {
             id: backdrop
@@ -956,7 +1184,7 @@ ApplicationWindow {
             sourceSize: Qt.size(320, 240)
             fillMode: Image.PreserveAspectCrop; asynchronous: true
             opacity: win.zoomExpanded ? 0.32 : 0
-            Behavior on opacity { NumberAnimation { duration: win.motionDuration } }
+            Behavior on opacity { NumberAnimation { duration: win.bloomDuration } }
             visible: win.ambientMode === "full"
             layer.enabled: zoom.visible && visible
             layer.textureSize: Qt.size(320, Math.max(1, Math.round(height * 320 / Math.max(1, width))))
@@ -975,31 +1203,78 @@ ApplicationWindow {
                 anchors.fill: parent; radius: 8; clip: true
                 color: win.light ? "#ededed" : "#101010"
                 border.color: win.hairline; border.width: 1
-                // Thumbnail first: the cached render is on screen before any
-                // network request for the full-resolution page completes.
-                Image {
-                    id: zoomThumb
-                    objectName: "zoomThumb"
+                // The outgoing work slides out and dims behind the incoming one;
+                // both move inside this fixed frame (2D only, no overshoot).
+                Item {
+                    id: zoomOutgoing
                     anchors.fill: parent
-                    source: win.zoomThumbSource
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true; retainWhileLoading: true
-                    sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
-                    Text {
-                        anchors.centerIn: parent; visible: parent.status === Image.Error
-                        text: "Preview unavailable"; color: win.muted; font.pixelSize: 12
+                    z: 0
+                    visible: win.passActive && win.passOutWork !== null
+                    opacity: win.passActive ? 1 - win.passProgress : 0
+                    transform: [
+                        Translate { x: -win.passDirection * win.passProgress * 46 },
+                        Scale {
+                            origin.x: zoomOutgoing.width / 2; origin.y: zoomOutgoing.height / 2
+                            xScale: 0.985; yScale: 0.985
+                        }
+                    ]
+                    Image {
+                        objectName: "zoomOutThumb"
+                        anchors.fill: parent
+                        source: win.passOutThumbSource
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true; retainWhileLoading: true
+                        sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
+                    }
+                    Image {
+                        objectName: "zoomOutFull"
+                        anchors.fill: parent
+                        source: win.passOutFullSource
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true; retainWhileLoading: true
+                        sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
+                        opacity: status === Image.Ready ? 1 : 0
                     }
                 }
-                Image {
-                    id: zoomFull
-                    objectName: "zoomFull"
+                Item {
+                    id: zoomContent
                     anchors.fill: parent
-                    source: win.zoomFullSource
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true; retainWhileLoading: true
-                    sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
-                    opacity: status === Image.Ready ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: win.motionInstant ? 0 : 180 } }
+                    z: 1
+                    opacity: win.passActive ? 0.35 + 0.65 * win.passProgress : 1
+                    transform: [
+                        Translate { x: win.passActive ? win.passDirection * (1 - win.passProgress) * 46 : 0 },
+                        Scale {
+                            origin.x: zoomContent.width / 2; origin.y: zoomContent.height / 2
+                            xScale: win.passActive ? 0.975 + 0.025 * win.passProgress : 1
+                            yScale: win.passActive ? 0.975 + 0.025 * win.passProgress : 1
+                        }
+                    ]
+                    // Thumbnail first: the cached render is on screen before any
+                    // network request for the full-resolution page completes.
+                    Image {
+                        id: zoomThumb
+                        objectName: "zoomThumb"
+                        anchors.fill: parent
+                        source: win.zoomThumbSource
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true; retainWhileLoading: true
+                        sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
+                        Text {
+                            anchors.centerIn: parent; visible: parent.status === Image.Error
+                            text: "Preview unavailable"; color: win.muted; font.pixelSize: 12
+                        }
+                    }
+                    Image {
+                        id: zoomFull
+                        objectName: "zoomFull"
+                        anchors.fill: parent
+                        source: win.zoomFullSource
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true; retainWhileLoading: true
+                        sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
+                        opacity: status === Image.Ready ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: win.motionInstant ? 0 : 180 } }
+                    }
                 }
                 MouseArea { anchors.fill: parent }
             }
@@ -1028,7 +1303,7 @@ ApplicationWindow {
             height: 96
             color: win.light ? "#dff4f4f4" : "#d90c0c0c"
             opacity: win.zoomExpanded ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: win.motionDuration } }
+            Behavior on opacity { NumberAnimation { duration: win.bloomDuration } }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 24; anchors.rightMargin: 24
