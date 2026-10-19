@@ -66,8 +66,8 @@ the art on screen. Local-first; no server, ever.
 
 ## Implementation Decisions
 
-- **Stack:** Qt 6 + QML (6.8/6.12 LTS), **pending a measured spike against
-  iced/libcosmic** (ticket 01). GNOME-nativeness is not a requirement.
+- **Stack:** Qt 6 + QML (6.8/6.12 LTS), **decided in issue #1** after the measured
+  spike. GNOME-nativeness is not a requirement.
 - **Storage:** SQLite. **Shared work store** keyed by `illust_id`; Decks link via
   a join table carrying `first_seen` and `Custom` position. Palettes, crawl
   state, and view state live in the same DB.
@@ -119,6 +119,6 @@ server-side component · themes other than dark/light.
 
 ## Further Notes
 
-The stack decision (ticket 01) gates everything. Everything else in this spec is
-stack-independent and can be built the moment that spike lands. `DESIGN.md` is
+The stack decision (issue #1) is complete. The walking skeleton (issue #2) now
+gates the downstream tickets; they remain stack-independent. `DESIGN.md` is
 the source of truth for the *why* behind each decision; this spec is the *what*.

@@ -1,0 +1,173 @@
+# Walking skeleton validation (issue #2)
+
+## Automated checks
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+`core_test` drives the public headless interface with a fake transport and real,
+temporary SQLite files. It checks bookmark ranking and persistence across a new
+core instance, Unicode titles, canonical tag combinations, duplicate searches,
+empty/malformed responses, rate limits, network failure, refresh-token rotation,
+form encoding, wrong-origin callbacks, PKCE plumbing, and keyring failure.
+
+`ui_test` runs the actual QML shell with fake transport/keyring adapters and local
+images. It sends preedit and Japanese commit events to the search field, submits
+the search, opens a card, navigates to another work, and returns to the library.
+It is deliberately a **synthetic Qt input-method test**, not proof of real IBus
+composition. No test needs a Pixiv account or writes to the user's index/keyring.
+
+## Live smoke results (2026-10-19)
+
+- Embedded Pixiv login: the account owner completed login in the app and searched a tag.
+- Live search/persistence: one Deck and 30 linked works were saved in SQLite.
+- Restart: the app was relaunched; its library restored the Deck and cover, and the header returned to **Pixiv connected** without another login. This exercises keyring-backed token refresh without inspecting token values.
+- Real IBus composition and challenge-specific 2FA/captcha/passkey behavior remain unverified. Intel UHD is unavailable on this machine; the proxy/software measurements above are not direct hardware-floor certification.
+
+## Manual acceptance checks
+
+Issue #2 remains open until these are performed and their results recorded:
+
+1. Install Qt WebEngine (`sudo dnf install qt6-qtwebengine-devel` on Fedora),
+   reconfigure and rebuild. The configure warning about embedded login must be
+   gone. Run `./build/dekki`.
+2. Choose **Log into Pixiv**. Confirm the real Pixiv page appears inside the app;
+   log in using your account. Exercise any 2FA/captcha challenge presented. Test
+   passkeys if the account uses them. Do not send credentials or callback codes
+   to an agent or put them in screenshots/logs.
+3. Search a known tag. Confirm a Deck opens with a first page of art, and hover
+   counts descend in reading order (masonry places items in shortest columns).
+   The header must say **First page**, never **Complete**.
+4. Quit and restart. Confirm the saved Deck opens from the library, and the
+   session restores without another login. Disconnect the network and confirm
+   saved metadata remains browsable. Thumbnails depend on the current HTTP
+   cache; durable offline-thumbnail guarantees are downstream work.
+5. With a Japanese IBus engine active (Anthy on this machine), focus search,
+   type romaji, convert kana to kanji with Space, then commit. Verify the first
+   Enter commits composition without starting a search, and a subsequent Enter
+   searches the committed Japanese tag. Repeat for a multi-tag combination.
+6. Try **Trouble logging in?** and the browser/code-paste fallback using a newly
+   started login. A rejected or expired code must leave saved Decks intact.
+7. Record a changing-backdrop run on Intel UHD when available. The development
+   machine has a Ryzen iGPU, not Intel UHD; neither its result nor a software
+   run certifies the target hardware.
+
+## Changing-backdrop probe
+
+Generate the shared corpus first if necessary:
+
+```sh
+python3 .scratch/dekki-build/gen_assets.py
+```
+
+The probe uses the production shell and preview backdrop, 30 local artworks,
+a temporary index, and fake credentials. It never contacts Pixiv or Secret
+Service. It switches the selected artwork **four times per second**, and asks
+for continuous rendering. The first two seconds are warmup. The blur layer uses
+a 320-pixel-wide texture and asynchronously decoded previews. There are no
+animations to queue; source changes can immediately replace the previous work.
+
+Run on the low-end proxy, keeping the window visible:
+
+```sh
+QT_FORCE_STDERR_LOGGING=1 QSG_RHI_BACKEND=opengl DRI_PRIME=1 \
+  ./build/visual_probe .scratch/dekki-build/assets 14 /tmp/dekki-backdrop.png
+```
+
+Software rendering, on an active Wayland display:
+
+```sh
+QT_FORCE_STDERR_LOGGING=1 QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 \
+  ./build/visual_probe .scratch/dekki-build/assets 14
+```
+
+If Wayland has no active output, an Xvfb run exercises the OpenGL effect path:
+
+```sh
+QT_FORCE_STDERR_LOGGING=1 QSG_RHI_BACKEND=opengl LIBGL_ALWAYS_SOFTWARE=1 \
+  QT_QPA_PLATFORM=xcb xvfb-run -a -s '-screen 0 1400x900x24' \
+  ./build/visual_probe .scratch/dekki-build/assets 14
+```
+
+Frame-swap intervals include presentation and event-loop scheduling; they are
+not GPU execution timings. Occlusion, screen locking, and virtual-display vsync
+change the results. A run with no rendered frames supplies no evidence.
+
+Initial development measurements (2026-10-19):
+
+| Run | Frames | Mean | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wayland, `DRI_PRIME=1`, initial full-size blur texture | 2161 | 5.582 ms | 5.674 ms | 5.810 ms | 48.179 ms |
+| Xvfb, llvmpipe, 320-pixel blur texture, Debug | 1796 | 6.841 ms | 7.136 ms | 8.686 ms | 31.116 ms |
+| Xvfb, confirmed llvmpipe, 320-pixel blur texture, Release | 1214 | 6.806 ms | 7.107 ms | 8.702 ms | 9.485 ms |
+
+The initial runs contain outliers above 16.67 ms; the final Release software
+run stayed below that threshold for every sampled frame interval.
+These are development probes, not a completed hardware-floor acceptance test.
+The Wayland software attempt during a missing-output interval rendered no frames
+and is excluded.
+
+## Scope of this build
+
+Only the first search page is fetched. A Deck's stored works are shared by ID
+and joined to the Deck; reopening a tag refreshes/merges the first page without
+creating a duplicate. There is no full crawler, completeness proof, queue,
+autocomplete, full-resolution reader, page navigation, Keep actions, palette
+extraction, deal animation, or packaging yet. The reader is explicitly labelled
+**Thumbnail preview**. Those features remain in the downstream tickets.
+
+## Moving to another workstation / Framework 13
+
+Do a fresh dependency check rather than copying this machine's build directory.
+Identify the distribution and Qt version first. CMake checks the development
+modules; a successful compile does not prove the runtime SQLite driver, Secret
+Service, Japanese input engine, or Qt Wayland plugin is available.
+
+```sh
+cat /etc/os-release
+cmake --version
+c++ --version
+command -v ninja secret-tool ibus
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+ctest --test-dir build --output-on-failure
+```
+
+Required: Qt 6.8+ Core/Network/Sql/Quick/QuickControls2, Qt Test for tests,
+WebEngineQuick for embedded login, the Qt SQLite runtime driver, an active
+Secret Service/keyring, and a Qt platform plugin for the desktop session.
+Python 3 plus Pillow is needed to regenerate the benchmark corpus. CJK fonts
+and a configured Japanese IME are needed for the real composition check.
+Xvfb is optional and only useful for the separate software-rendering probe.
+Use the workstation's package manager to resolve missing packages; do not assume
+Fedora package names on another distribution. On Fedora, the extra WebEngine
+package used here was `qt6-qtwebengine-devel`.
+
+A new machine needs its own Pixiv login; the refresh token is deliberately not
+in Git. The Deck index and generated assets are not transported by a push either.
+Never copy token values into the handoff or a shell command.
+
+The Framework 13 is useful additional low-power hardware, but identify its actual
+CPU/GPU before describing it as a proxy. Do not force `DRI_PRIME=1` there: that
+selector was specific to the original dual-GPU desktop. Start on the laptop's
+default GPU, with the window visible and the display awake:
+
+```sh
+python3 .scratch/dekki-build/gen_assets.py
+QT_FORCE_STDERR_LOGGING=1 QSG_RHI_BACKEND=opengl \
+  ./build/visual_probe .scratch/dekki-build/assets 30
+```
+
+Record the printed renderer, resolution/scaling, refresh rate, power profile,
+AC/battery state, and frame counts/percentiles/max. Run once plugged in and once
+in the normal battery profile. Compare with the display's frame budget; 60 Hz
+is 16.67 ms. Use the separate 5,000-image scrolling spike from `README.md` to
+exercise grid virtualization: the walking skeleton's probe only loads 30 works.
+Do not treat the 30-work backdrop result as a large-library scrolling result.
+
+If source changes cause visible stalls, separate image decode/upload from effect
+cost before changing the design. Keep any performance changes scoped to measured
+problems, and preserve uncropped artwork and honest first-page/completeness state.

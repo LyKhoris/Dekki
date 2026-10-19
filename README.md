@@ -11,17 +11,20 @@ collection of cards. Local-first. No server, ever.
 
 ## Status
 
-**Design is settled end to end; the build has not started.**
+**The Qt 6 + QML walking skeleton is in progress (issue #2).**
 
-The stack is **decided**: **Qt 6 + QML**, after a measured spike (issue #1,
-closed). The spike cleared its frame budget with wide margin on the discrete GPU,
-on the low-end iGPU, **and under software rendering** — so performance does not
-discriminate between toolkits. Findings:
-`.scratch/dekki-build/spike-findings.md`, spike code: `.scratch/dekki-build/spike-qml/`.
+The app has a search field, an art-first masonry view, a saved Deck library, and
+SQLite persistence. Its headless core is tested with fake Pixiv responses. Login
+uses PKCE and the system keyring; embedded login requires Qt WebEngine.
 
-Nothing structural remains before the build starts: **issue #2** (the walking
-skeleton) is the frontier, and every ticket downstream of it is
-stack-independent.
+This build fetches **one search page**, ranks that page by bookmarks, and labels
+it **First page**. Full-history indexing and the remaining product features below
+are planned work. Embedded login, a live search, and keyring-backed session
+restoration have passed a live smoke check. Real Japanese IME composition still
+needs manual validation; #2 remains open.
+
+The stack was decided in issue #1. Spike findings:
+`.scratch/dekki-build/spike-findings.md`.
 
 ## What it does
 
@@ -66,6 +69,8 @@ ambient theming and motion degrade gracefully on weak hardware.
 
 ## Repository layout
 
+- `src/`, `qml/` — headless core, Linux adapters, and QML shell.
+- `tests/` — fake-transport core/UI tests and a manual rendering probe.
 - `DESIGN.md` — the working design log, and the source of truth for the *why*
   behind every decision.
 - `.scratch/dekki-build/spec.md` — the build spec: the *what*, with user stories,
@@ -80,11 +85,47 @@ ambient theming and motion degrade gracefully on weak hardware.
 
 ## Building
 
-**There is no application build yet.** The design is settled, but no app source
-tree, build system, or package exists. The only buildable code today lives in the
-**stack spikes** under `.scratch/dekki-build/`, which are the ticket-01
-de-risking prototypes (see `spike-findings.md`). This section covers those; it
-will be rewritten when the real build lands.
+### Application
+
+Requires a C++20 compiler, CMake 3.21+, Qt 6.8+ (`Quick`, `QuickControls2`,
+`Network`, `Sql`, and `WebEngineQuick`), the Qt SQLite driver, and `secret-tool`
+with a running Secret Service (GNOME Keyring or equivalent).
+
+On Fedora, the extra embedded-browser dependency is:
+
+```sh
+sudo dnf install qt6-qtwebengine-devel
+```
+
+Build and run:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+./build/dekki
+```
+
+Without WebEngine the build warns and provides browser/code-paste login only.
+Re-run CMake after installing WebEngine to enable embedded login. The browser
+fallback explains how to capture Pixiv's short-lived callback code.
+
+The index lives under Qt's application data directory (normally
+`~/.local/share/Dekki/dekki/index.sqlite`); cached previews live under its cache
+directory, capped at 256 MiB for this skeleton. Refresh tokens go only into the
+system keyring. The login webview uses an off-the-record profile.
+
+Run the tests (no account or network needed):
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+The UI test uses Qt's offscreen software backend. To build only the headless
+core and its tests, configure with `-DDEKKI_BUILD_APP=OFF`. See
+[`docs/development/validation.md`](docs/development/validation.md) for manual
+acceptance checks and the changing-backdrop probe.
+
+### Stack spikes
 
 ### Prerequisites
 
@@ -143,7 +184,7 @@ Triage uses five canonical roles as real GitHub labels: `needs-triage`,
 conventions.
 
 Before picking up work, read `DESIGN.md` for the intent and `.scratch/dekki-build/spec.md`
-for the plan. The stack spike (ticket 01) gates all implementation.
+for the plan. Issue #2 gates the downstream implementation tickets.
 
 ## License
 

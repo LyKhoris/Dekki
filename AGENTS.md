@@ -21,13 +21,15 @@ a summary, not a source.
 
 ## Current state
 
-The design is settled end to end; **the application has not been started.** There
-is no app source tree, build system, or package yet — only the stack spikes.
+The design is settled end to end. **Qt 6 + QML is decided** (issue #1,
+closed). **Issue #2, the walking skeleton, is in progress**: `src/` contains the
+headless core and Linux adapters, `qml/` the shell, and `tests/` the fake-transport
+checks. Build with CMake; commands are in `README.md`.
 
-Issue **#1 (Decide the runtime stack)** gates everything else. Qt 6 + QML is the
-working choice and has passed its half of the spike with wide margin
-(`.scratch/dekki-build/spike-findings.md`); the iced/libcosmic half is still a
-stub. Everything downstream of #1 is stack-independent.
+The skeleton fetches one page, ranks it by bookmarks, and persists a Deck in
+SQLite. It does not claim a complete index. Live login, real IME composition,
+and hardware-floor validation must be recorded before #2 closes. Everything
+downstream remains gated by #2. See `docs/development/validation.md`.
 
 ## Spikes
 
