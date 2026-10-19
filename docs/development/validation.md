@@ -150,12 +150,20 @@ Live checks performed here:
   converting with Space, and pressing Enter committed the composition without
   starting a search; a second Enter searched. The resulting Deck (`レゼ`) has 30
   works.
-- A manual two-tag search (`レゼ + チェンソーマン`) was not confirmed during this
-  session: no combined Deck appeared, and the UI does not make the `+` syntax
-  discoverable. Canonical tag-combination behaviour remains covered by
-  `core_test`, but the manual UI path is still unverified.
-- The **Trouble logging in?** browser/code-paste fallback was not re-run here.
-  The earlier live smoke check and automated callback/code tests still apply.
+- The two-tag UI path is confirmed: `レゼ + チェンソーマン` produced Deck
+  `チェンソーマン + レゼ` with 30 works. The earlier attempt had left the
+  combined text in the search field without submitting it. The core sorts the
+  tags into canonical order. This was driven through the app's accessible
+  controls; the `+` syntax still needs discoverable UI.
+- The **Trouble logging in?** fallback's code field was exercised with a
+  deliberately invalid code. It was rejected, all Decks remained intact, and
+  restarting the app restored the keyring session. Opening the system browser and
+  pasting a real expired callback was not performed, so the full fallback round
+  trip is still unverified.
+- Observed while testing that path: a failed code submission clears the
+  in-memory access token, so the header shows **Log in** until the next restart
+  even though the refresh token remains and the Decks are untouched. This is
+  non-destructive but worth tightening in #2 or a follow-up.
 
 Performance runs used the committed probes, the default GPU, a visible window and
 an awake display. Both used the 5,000-image corpus regenerated on this machine.

@@ -28,9 +28,9 @@ checks. Build with CMake; commands are in `README.md`.
 
 The skeleton fetches one page, ranks it by bookmarks, and persists a Deck in
 SQLite. It does not claim a complete index. Live login and real IBus/Anthy
-composition are recorded in `docs/development/validation.md`; Intel UHD
-hardware-floor validation and the manual two-tag UI path remain before #2
-closes. Everything downstream remains gated by #2.
+composition and a two-tag Deck are recorded in `docs/development/validation.md`;
+Intel UHD hardware-floor validation and the full browser-login fallback round
+trip remain before #2 closes. Everything downstream remains gated by #2.
 
 ## Spikes
 
