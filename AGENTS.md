@@ -1,8 +1,44 @@
 # Dekki
 
-A native Linux app for browsing Pixiv tags as collectible card decks. See
-`DESIGN.md` for the working design log and `.scratch/dekki-build/spec.md` for
-the current build spec.
+A native Linux app that indexes a Pixiv tag completely and presents it as a
+**Deck**: borderless full-art cards in a masonry grid, ranked by bookmark count,
+with the app's colour derived from the art on screen. Local-first; no server.
+
+**Hardware floor: Intel UHD integrated graphics.** Performance is a first-class
+constraint, not a follow-up — motion and theming degrade gracefully rather than
+missing frame budget.
+
+## Read before working
+
+| Question | Source |
+|---|---|
+| *Why* is it built this way? | `DESIGN.md` — locked decisions, standing constraints, deferred-by-design list |
+| *What* exactly is being built? | `.scratch/dekki-build/spec.md` — user stories, implementation and testing decisions |
+| Where does work live? | GitHub issues on `LyKhoris/Dekki` — see `docs/agents/issue-tracker.md` |
+
+`README.md` is the human-facing overview and restates this material; treat it as
+a summary, not a source.
+
+## Current state
+
+The design is settled end to end; **the application has not been started.** There
+is no app source tree, build system, or package yet — only the stack spikes.
+
+Issue **#1 (Decide the runtime stack)** gates everything else. Qt 6 + QML is the
+working choice and has passed its half of the spike with wide margin
+(`.scratch/dekki-build/spike-findings.md`); the iced/libcosmic half is still a
+stub. Everything downstream of #1 is stack-independent.
+
+## Spikes
+
+Both spikes measure one shared 5,000-image corpus, which is **generated, not
+committed**. Run the generator before either spike:
+
+```sh
+python3 .scratch/dekki-build/gen_assets.py
+```
+
+Per-spike build and run commands are under "Building" in `README.md`.
 
 ## Agent skills
 
