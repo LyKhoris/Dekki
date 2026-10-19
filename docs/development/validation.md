@@ -619,7 +619,7 @@ The subsequent merge of upstream grid virtualization/Custom order (`bb55051`)
 was checked again with the full native Release suites, including 5,000-work
 virtualization and pointer drag. Custom order takes precedence over the default
 sort, including after preference/filter changes. The generated distribution
-artifacts above predate the subsequent upstream grid and progressive-page zoom
+artifacts above predate subsequent upstream feature
 merges; recipes build the current source when rerun.
 
 
@@ -637,3 +637,6 @@ After merging upstream progressive zoom (`7b7f959`) and its test-harness fix,
 the Release build and both CTest suites pass again (7.54 s total). Suggestions,
 Settings, Custom order and the progressive page reader coexist in the same
 shell; only the upstream engine is used for each feature.
+
+Final compatibility check after Home pinning/sorting (`b6eaa31`): both Release
+CTest suites pass (9.67 s), including the combined Home and session-expiry path.
