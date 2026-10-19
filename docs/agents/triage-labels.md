@@ -12,4 +12,4 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 
-For this repo the labels are written as a `Status:` line in the issue file's front matter region, not as tracker labels.
+Labels are real GitHub labels on `LyKhoris/Dekki`. Apply with `gh issue edit <n> --add-label "<label>"`.

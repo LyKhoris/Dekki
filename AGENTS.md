@@ -8,11 +8,11 @@ the current build spec.
 
 ### Issue tracker
 
-Issues and specs are local markdown under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+Issues and specs live as GitHub issues in `LyKhoris/Dekki`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Five canonical triage roles, written as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+Five canonical triage roles as real GitHub labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
