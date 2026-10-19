@@ -1,8 +1,8 @@
 # Dekki — Build Spec
 
 > Produced by `/to-spec` (synthesised from the design conversation + `DESIGN.md`).
-> Tracker: **local files** (`.scratch/dekki-build/issues/`). No real tracker configured,
-> so the setup skill was not run.
+> Tracker: **GitHub issues** on `LyKhoris/Dekki`. The 15 tickets derived from this
+> spec are issues #1–#15; see `migrated-to-github.md`.
 
 ## Problem Statement
 

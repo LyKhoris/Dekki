@@ -47,15 +47,14 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 ## Legacy tickets in `.scratch/`
 
-The 15 original build tickets predate the move to GitHub and remain as committed
-markdown at `.scratch/dekki-build/issues/NN-<slug>.md`. Read them directly by path
-when a task references one. Their triage state is a `**Status:** <role>` line
-(see `triage-labels.md`), not a GitHub label.
+The 15 original build tickets have been **migrated to GitHub issues #1–#15**, in
+the same order and with the same blocking graph wired as native GitHub issue
+dependencies. The markdown files at `.scratch/dekki-build/issues/NN-<slug>.md`
+are now a **read-only archive** — the GitHub issue is the source of truth for
+every one of them. See `.scratch/dekki-build/migrated-to-github.md` for the map.
 
-They are frozen history: **do not edit them and do not create new issue files
-under `.scratch/`**. New tickets go to GitHub issues. If one of these tickets is
-picked up for real work, open a GitHub issue for it and close out the markdown
-file's checklist in the same PR that lands the work.
+Do not edit the archived markdown, and do not create new issue files under
+`.scratch/`. All new tickets go to GitHub issues.
 
 `.scratch/dekki-build/` also holds the design spikes (`spike-iced/`, `spike-qml/`)
 and `gen_assets.py`. Those are source artifacts, not tracker state.

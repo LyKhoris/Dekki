@@ -10,12 +10,14 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QImageReader>
+#include <QInputMethod>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QVector>
 #include <QColor>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QSize>
@@ -43,12 +45,13 @@ class MasonryGrid : public QAbstractListModel {
     Q_PROPERTY(int contentHeight READ contentHeight NOTIFY viewportChanged)
     Q_PROPERTY(QString ambient READ ambient NOTIFY ambientChanged)
     Q_PROPERTY(int itemCount READ itemCount CONSTANT)
+    Q_PROPERTY(int assignedCount READ assignedCount NOTIFY viewportChanged)
 public:
     enum Roles { IdxRole = Qt::UserRole + 1, SourceRole, XRole, YRole, WRole, HRole };
 
     MasonryGrid(const QString &assetsDir, const QString &manifest, int slotCount = 200,
                 QObject *parent = nullptr)
-        : QAbstractListModel(parent), m_dir(assetsDir), m_slots(slotCount) {
+        : QAbstractListModel(parent), m_dir(QDir(assetsDir).absolutePath()), m_slots(slotCount) {
         loadManifest(manifest);
         extractColours();
         m_slots.resize(slotCount);
@@ -57,6 +60,11 @@ public:
 
     int rowCount(const QModelIndex & = {}) const override { return m_slots.size(); }
     int itemCount() const { return m_items.size(); }
+    int assignedCount() const {
+        int n = 0;
+        for (const Slot &s : m_slots) if (s.idx >= 0) ++n;
+        return n;
+    }
     int contentHeight() const { return m_totalHeight; }
     QString ambient() const { return m_ambient; }
 
@@ -75,8 +83,8 @@ public:
     }
 
     QHash<int, QByteArray> roleNames() const override {
-        return {{IdxRole, "idx"}, {SourceRole, "source"}, {XRole, "x"},
-                {YRole, "y"}, {WRole, "w"}, {HRole, "h"}};
+        return {{IdxRole, "idx"},  {SourceRole, "imgSrc"}, {XRole, "cardX"},
+                {YRole, "cardY"},  {WRole, "cardW"},       {HRole, "cardH"}};
     }
 
     // Called from QML on every scroll / resize.
@@ -181,7 +189,7 @@ private:
             s.idx = i;
             s.x = m_items[i].x; s.y = m_items[i].y;
             s.w = m_items[i].w; s.h = m_items[i].h;
-            s.source = m_dir + "/" + m_items[i].file;
+            s.source = QUrl::fromLocalFile(m_dir + "/" + m_items[i].file).toString();
             used[nextFree] = true;
             emit dataChanged(index(nextFree), index(nextFree));
             changed = true;
@@ -233,7 +241,7 @@ public:
         QVector<qint64> s = m_all;
         std::sort(s.begin(), s.end());
         auto pct = [&](double p) {
-            const size_t i = std::min(s.size() - 1, size_t(s.size() * p));
+            const qsizetype i = std::min<qsizetype>(s.size() - 1, qsizetype(double(s.size()) * p));
             return s[i] / 1000.0;
         };
         double sum = 0;
@@ -253,7 +261,7 @@ private:
         if (!m_warm.isValid()) m_warm.start();
         const qint64 us = m_last.isValid() ? m_last.nsecsElapsed() / 1000 : 0;
         m_last.start();
-        if (us > 0 && m_warm.elapsed() > 1500) m_all.push_back(us);  // skip warmup
+        if (us > 0 && m_warm.elapsed() > 1500) { m_all.push_back(us); m_samples.push_back(us); }
         ++m_frames;
         if (m_since.elapsed() >= 500) {
             const double fps = m_frames * 1000.0 / m_since.elapsed();
@@ -291,11 +299,44 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("grid", &grid);
     engine.rootContext()->setContextProperty("probe", &probe);
     engine.rootContext()->setContextProperty("autoscroll", autoscroll);
+    engine.rootContext()->setContextProperty("prefill", qEnvironmentVariable("SPIKE_PREFILL"));
+    engine.rootContext()->setContextProperty("blurMode", qEnvironmentVariable("SPIKE_BLUR") == "1");
+    engine.rootContext()->setContextProperty(
+        "blurImage",
+        QUrl::fromLocalFile(QDir(assetsDir).absolutePath() + "/img_0000.jpg").toString());
     engine.load(QUrl::fromLocalFile(qmlPath));
     if (engine.rootObjects().isEmpty()) return 1;
 
     if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
         probe.attach(w);
+
+        if (auto *im = QGuiApplication::inputMethod())
+            qInfo("[im] inputContextClass=%s", im->metaObject()->className());
+
+        // Self-capture: grab the window to a PNG. No compositor tooling needed,
+        // and unlike a desktop screenshot it is never occluded.
+        const QString shotPath = qEnvironmentVariable("SPIKE_SHOT");
+        if (!shotPath.isEmpty()) {
+            const int delay = qEnvironmentVariableIntValue("SPIKE_SHOT_DELAY") > 0
+                                  ? qEnvironmentVariableIntValue("SPIKE_SHOT_DELAY") : 3000;
+            QTimer::singleShot(delay, w, [w, shotPath] {
+                const QImage img = w->grabWindow();
+                if (img.isNull() || !img.save(shotPath))
+                    qWarning("[shot] FAILED %s", qPrintable(shotPath));
+                else
+                    qInfo("[shot] saved %s (%dx%d)", qPrintable(shotPath), img.width(), img.height());
+            });
+        }
+
+        auto *diag = new QTimer(w);
+        QObject::connect(diag, &QTimer::timeout, w, [w, &grid] {
+            qInfo("[diag] ready=%d err=%d slots=%d searchText=\"%s\"",
+                  w->property("readyCount").toInt(),
+                  w->property("errCount").toInt(),
+                  grid.assignedCount(),
+                  qPrintable(w->property("searchText").toString()));
+        });
+        diag->start(2000);
     }
 
     // Self-terminate so the summary flushes cleanly (no SIGTERM buffer loss).
