@@ -10,7 +10,7 @@ while read -r ref commit; do
     fi
 done < packaging/flatpak/runtime.lock
 mkdir -p dist
-build_dir=$(mktemp -d "${TMPDIR:-/tmp}/dekki-flatpak.XXXXXXXX")
+build_dir=$(mktemp -d "$PWD/dist/flatpak-build.XXXXXXXX")
 trap 'rm -rf "$build_dir"' EXIT
 flatpak-builder --user --force-clean --disable-updates --repo=dist/flatpak-repo \
     "$build_dir" packaging/flatpak/io.github.LyKhoris.Dekki.json
