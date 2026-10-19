@@ -1,0 +1,13 @@
+# Build artifacts
+target/
+.scratch/dekki-build/spike-qml/build/
+
+# Generated spike corpus — regenerate with:
+#   python3 .scratch/dekki-build/gen_assets.py
+.scratch/dekki-build/assets/
+
+# Local env / secrets
+.env
+.env.*
+*.pem
+*.key
