@@ -416,8 +416,63 @@ Limitations: the reverse animation returns to the slot of the card that opened
 the zoom even if `←`/`→` moved to another work first. Tag metadata only covers
 newly crawled or refreshed works; existing databases keep their stored JSON
 until the Deck next catches up. The transition was exercised under the offscreen
-software backend, not measured on Intel UHD. Work navigation is an instant swap
-rather than the later lateral-pass choreography.
+software backend, not measured on Intel UHD. Work navigation was an instant swap
+in #10; #11 adds the lateral pass below.
+
+## Motion validation (2026-10-19)
+
+Motion is QML-only. The deal, the lateral pass, and live arrivals share the
+existing `motionInstant` degradation path (`DEKKI_REDUCED_MOTION` /
+`DEKKI_MOTION=off|instant`, or the ambient frame probe marking the hardware as
+weak).
+
+- **Deal:** entering a Deck arms a deal that starts once the packed arrangement
+  exists. Only cards intersecting the first viewport get a stagger stage; cards
+  in the overscan/off-screen window keep `dealPhase` = 1 and are simply present.
+  A Complete Deck uses a longer, wider travel (820 ms, 30 px, 12% scale inset);
+  Indexing/Partial uses 640 ms, 16 px, 5%. No 3D and no overshoot anywhere.
+- **Interruption:** a user scroll (`contentY` moved away from the deal's base),
+  `movementStarted`, a card click, a drag start, or a navigation/`Esc`/`Home`
+  shortcut stops the animation and sets every card to its final phase at once.
+- **Live arrivals:** while a Deck is open and settled, new work IDs observed
+  through the controller's change signal get a quieter 520 ms settle plus an
+  accent edge. The grid is never re-dealt; `dealActive` stays false.
+- **Lateral pass:** `←`/`→` (and `h`/`l`) capture the outgoing work, swap the
+  content immediately, and slide the outgoing art out/dim while the incoming
+  art slides in with a 2.5% depth scale. Both transform inside the fixed
+  `zoomFrame`; width, height, x, and y do not change.
+- **Reduced motion / weak hardware:** the deal completes in the same frame, the
+  zoom frame opens instantly with a 140 ms scrim/backdrop bloom, and lateral
+  passes are instant.
+
+Automated evidence (Release build; `core_test` 24 cases and `ui_test` 8 cases
+pass under `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software`):
+
+- **Deal settles:** a 60-work Deck is opened with the deal stretched to 2500 ms
+  through the test-only `dealDurationOverride`. While it runs, at least one
+  overscan card below the viewport already has `dealPhase` = 1. After it
+  finishes, every instantiated card has `dealPhase` = 1 and its `x`/`y` exactly
+  equal its packed position.
+- **Interruption:** with a 4000 ms deal, changing `contentY` (the same path a
+  scroll uses) sets `dealActive` false, `dealInterrupted` true, and every
+  instantiated card's `dealPhase` to 1.
+- **Lateral pass:** with the pass stretched to 2500 ms, `→` changes `selected`
+  immediately, `passActive` becomes true, and the frame rectangle is identical
+  before, during, and after the pass. The title becomes the next work.
+- **Live arrivals:** a second search for the same tag adds two works while the
+  Deck stays open; `artworks` grows from 6 to 8, `dealActive` stays false, and
+  `liveActive` turns on, proving a quiet settle rather than a re-deal.
+- **Reduced motion:** a dedicated test sets `DEKKI_MOTION=off` before the
+  controller is constructed. Opening the Deck leaves `dealActive` false with
+  every card at phase 1 and full opacity; clicking a card opens the frame
+  expanded, and `→` changes the work without a pass.
+
+Limitations: this is software-rendered offscreen evidence, not an Intel UHD
+frame measurement. The deal's timing is asserted through its final state and
+interruption flags, not by sampling frames, so it is stable but does not prove
+a specific frame cadence. Live arrivals are exercised through a repeated search
+rather than a live Pixiv crawl. The Home cover-lift half of the design's deal
+prose is still absent; only the Deck-side deal plays.
 
 ## Home library validation (2026-10-19)
 
@@ -469,10 +524,11 @@ tag refreshes/merges without creating a duplicate. The header reports
 and avatars are fetched at render size and cached under an LRU cap; palettes are
 extracted once and stored with the work.
 
-There is no multi-Deck crawl queue, autocomplete, Keep actions, deal animation,
-same-artist rail, or packaging yet. The zoom now reads the full-resolution tier
-progressively and walks pages in place; lateral card choreography, custom
-ordering, and the hover/context actions remain in the downstream tickets.
+There is no multi-Deck crawl queue, autocomplete, Keep actions, same-artist
+rail, or packaging yet. The zoom reads the full-resolution tier progressively,
+walks pages in place, and passes laterally between works; opening a Deck deals
+the first screenful in. Custom ordering and the hover/context actions remain in
+the downstream tickets.
 
 ## Moving to another workstation / Framework 13
 

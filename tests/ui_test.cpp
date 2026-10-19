@@ -109,6 +109,30 @@ struct UiHarness {
         return window != nullptr;
     }
 };
+struct EnvGuard {
+    QByteArray name;
+    bool had = false;
+    QByteArray old;
+    EnvGuard(const char *key, const char *value) : name(key) {
+        had = qEnvironmentVariableIsSet(key);
+        old = qgetenv(key);
+        qputenv(key, value);
+    }
+    ~EnvGuard() {
+        if (had) qputenv(name.constData(), old);
+        else qunsetenv(name.constData());
+    }
+};
+static void fillDeck(UiHarness &harness, int count, const QByteArray &image)
+{
+    QJsonArray rows;
+    for (int i = 0; i < count; ++i) {
+        auto row = makeWork(100 + i, 1000 - i, 600, 900);
+        harness.transport.images[row["image_urls"].toObject()["medium"].toString()] = image;
+        rows << row;
+    }
+    harness.transport.page = QJsonDocument(QJsonObject{{"illusts", rows}}).toJson();
+}
 class UiTest : public QObject {
     Q_OBJECT
 private slots:
@@ -369,6 +393,163 @@ private slots:
         const auto works = harness.controller.artworks();
         QCOMPARE(works.first().toMap()["id"].toLongLong(), qint64(12));
         QCOMPARE(works.at(1).toMap()["id"].toLongLong(), qint64(10));
+    }
+    void deckDealSettlesEveryVisibleCardAtItsPackedPosition() {
+        UiHarness harness;
+        fillDeck(harness, 60, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        auto *deck = findVisual(harness.window->contentItem(), "deckLayer");
+        QVERIFY(deck);
+        // Stretch the deal so the test can observe it deterministically.
+        deck->setProperty("dealDurationOverride", 2500);
+        harness.controller.search("deal");
+        QTRY_VERIFY_WITH_TIMEOUT(harness.controller.inDeck(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(deck->property("dealActive").toBool(), 2000);
+        auto *grid = findVisual(harness.window->contentItem(), "deckGrid");
+        QVERIFY(grid);
+        // Cards below the first screenful are present immediately, not dealt.
+        int belowFold = 0;
+        for (int i = 0; ; ++i) {
+            auto *card = findVisual(harness.window->contentItem(),
+                                    QString("artworkCard%1").arg(i));
+            if (!card) break;
+            const auto position = card->property("position").toMap();
+            if (position["y"].toDouble() > grid->height()) {
+                ++belowFold;
+                QCOMPARE(card->property("dealPhase").toReal(), 1.0);
+            }
+        }
+        QVERIFY2(belowFold > 0, "expected some overscan cards outside the first screenful");
+        QTRY_VERIFY_WITH_TIMEOUT(!deck->property("dealActive").toBool(), 6000);
+        QCOMPARE(deck->property("dealProgress").toReal(), 1.0);
+        for (int i = 0; ; ++i) {
+            auto *card = findVisual(harness.window->contentItem(),
+                                    QString("artworkCard%1").arg(i));
+            if (!card) break;
+            QCOMPARE(card->property("dealPhase").toReal(), 1.0);
+            const auto position = card->property("position").toMap();
+            QCOMPARE(card->x(), position["x"].toDouble());
+            QCOMPARE(card->y(), position["y"].toDouble());
+        }
+    }
+    void scrollingDuringTheDealSnapsEveryCardToFinalState() {
+        UiHarness harness;
+        fillDeck(harness, 60, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        auto *deck = findVisual(harness.window->contentItem(), "deckLayer");
+        QVERIFY(deck);
+        deck->setProperty("dealDurationOverride", 4000);
+        harness.controller.search("deal");
+        QTRY_VERIFY_WITH_TIMEOUT(harness.controller.inDeck(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(deck->property("dealActive").toBool(), 2000);
+        auto *grid = findVisual(harness.window->contentItem(), "deckGrid");
+        QVERIFY(grid);
+        grid->setProperty("contentY", 80.0);
+        QTRY_VERIFY_WITH_TIMEOUT(!deck->property("dealActive").toBool(), 2000);
+        QVERIFY(deck->property("dealInterrupted").toBool());
+        QCOMPARE(deck->property("dealProgress").toReal(), 1.0);
+        for (int i = 0; ; ++i) {
+            auto *card = findVisual(harness.window->contentItem(),
+                                    QString("artworkCard%1").arg(i));
+            if (!card) break;
+            QCOMPARE(card->property("dealPhase").toReal(), 1.0);
+        }
+    }
+    void lateralPassKeepsTheZoomFrameFixed() {
+        UiHarness harness;
+        fillDeck(harness, 3, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        auto *deck = findVisual(harness.window->contentItem(), "deckLayer");
+        QVERIFY(deck);
+        harness.controller.search("pass");
+        QTRY_VERIFY_WITH_TIMEOUT(harness.controller.inDeck(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!deck->property("dealActive").toBool(), 4000);
+        auto *card = findVisual(harness.window->contentItem(), "artworkCard0");
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() / 2));
+        QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        QTRY_COMPARE(harness.window->property("selected").toInt(), 0);
+        QTRY_VERIFY(harness.window->property("zoomExpanded").toBool());
+        auto *frame = harness.window->findChild<QQuickItem *>("zoomFrame");
+        auto *title = harness.window->findChild<QQuickItem *>("zoomTitle");
+        QVERIFY(frame && title);
+        const QRectF frameRect(frame->x(), frame->y(), frame->width(), frame->height());
+        harness.window->setProperty("passDurationOverride", 2500);
+        QTest::keyClick(harness.window, Qt::Key_Right);
+        QCOMPARE(harness.window->property("selected").toInt(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(harness.window->property("passActive").toBool(), 2000);
+        QCOMPARE(QRectF(frame->x(), frame->y(), frame->width(), frame->height()), frameRect);
+        QTRY_VERIFY_WITH_TIMEOUT(!harness.window->property("passActive").toBool(), 5000);
+        QCOMPARE(QRectF(frame->x(), frame->y(), frame->width(), frame->height()), frameRect);
+        QCOMPARE(title->property("text").toString(), QString("Work 101"));
+        QCOMPARE(harness.window->property("passProgress").toReal(), 1.0);
+    }
+    void liveArrivalsSettleWithoutRedealing() {
+        UiHarness harness;
+        fillDeck(harness, 6, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        auto *deck = findVisual(harness.window->contentItem(), "deckLayer");
+        QVERIFY(deck);
+        harness.controller.search("live");
+        QTRY_VERIFY_WITH_TIMEOUT(harness.controller.inDeck(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!deck->property("dealActive").toBool(), 4000);
+        // Two more works arrive through the normal refresh path.
+        const QByteArray image = pngBytes(Qt::red);
+        QJsonArray rows;
+        for (int i = 0; i < 8; ++i) {
+            auto row = makeWork(100 + i, i < 6 ? 1000 - i : 10 - i, 600, 900);
+            harness.transport.images[row["image_urls"].toObject()["medium"].toString()] = image;
+            rows << row;
+        }
+        harness.transport.page = QJsonDocument(QJsonObject{{"illusts", rows}}).toJson();
+        harness.controller.search("live");
+        QTRY_COMPARE_WITH_TIMEOUT(harness.controller.artworks().size(), 8, 5000);
+        // A live arrival settles quietly; the grid is not dealt again.
+        QVERIFY(!deck->property("dealActive").toBool());
+        QCOMPARE(deck->property("dealProgress").toReal(), 1.0);
+        QTRY_VERIFY_WITH_TIMEOUT(deck->property("liveActive").toBool(), 2000);
+    }
+    void reducedMotionDealsAndPassesInstantly() {
+        EnvGuard guard("DEKKI_MOTION", "off");
+        UiHarness harness;
+        fillDeck(harness, 12, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        QVERIFY(harness.controller.reducedMotion());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        auto *deck = findVisual(harness.window->contentItem(), "deckLayer");
+        QVERIFY(deck);
+        harness.controller.search("instant");
+        QTRY_VERIFY_WITH_TIMEOUT(harness.controller.inDeck(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        QCOMPARE(deck->property("dealActive").toBool(), false);
+        QCOMPARE(deck->property("dealProgress").toReal(), 1.0);
+        for (int i = 0; ; ++i) {
+            auto *card = findVisual(harness.window->contentItem(),
+                                    QString("artworkCard%1").arg(i));
+            if (!card) break;
+            QCOMPARE(card->property("dealPhase").toReal(), 1.0);
+            QCOMPARE(card->opacity(), 1.0);
+        }
+        auto *card = findVisual(harness.window->contentItem(), "artworkCard0");
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() / 2));
+        QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        QTRY_COMPARE(harness.window->property("selected").toInt(), 0);
+        QVERIFY(harness.window->property("zoomExpanded").toBool());
+        QTest::keyClick(harness.window, Qt::Key_Right);
+        QCOMPARE(harness.window->property("selected").toInt(), 1);
+        QCOMPARE(harness.window->property("passActive").toBool(), false);
     }
 };
 int main(int argc, char **argv) {
