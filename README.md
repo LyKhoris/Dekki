@@ -19,9 +19,10 @@ uses PKCE and the system keyring; embedded login requires Qt WebEngine.
 
 This build fetches **one search page**, ranks that page by bookmarks, and labels
 it **First page**. Full-history indexing and the remaining product features below
-are planned work. Embedded login, a live search, and keyring-backed session
-restoration have passed a live smoke check. Real Japanese IME composition still
-needs manual validation; #2 remains open.
+are planned work. Embedded login (including a Google 2FA approval), live search,
+keyring-backed session restoration, and real IBus/Anthy composition have passed
+manual checks. Intel UHD hardware-floor performance and the manual two-tag UI
+path remain unverified; #2 remains open.
 
 The stack was decided in issue #1. Spike findings:
 `.scratch/dekki-build/spike-findings.md`.

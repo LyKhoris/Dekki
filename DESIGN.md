@@ -86,6 +86,8 @@ to anything that reads as "better sorting."
 - **Novels are out of scope.** Image-centric only: illustrations and manga.
 - Filters: **Date range · R-18 · AI-generated · Type · Min bookmarks ·
   Orientation · Multi-page.**
+- **SFW by default.** R-18 content is opt-in; inclusion or exclusion is a filter
+  *inside a Deck*, not a global app-wide mode.
 - Sorts: **Popular (default) · Newest · Oldest · Views · Random · Trending ·
   Hidden Gems · Custom (manual order)**, with **secondary sort** support.
 - **"Popular of all time" (bookmarks desc) is the default view.**
@@ -246,16 +248,18 @@ to anything that reads as "better sorting."
   disappears only where there is no art at all.
 - **Source:** reactive to the artworks **visible on screen**, blended slowly and
   subtly so it never flickers (performance design below).
-- **Base:** a **true neutral** (no warm/cool tint), dark by default, following
-  the system. Never flat — depth comes from subtle elevation, hairlines, and
-  typography. Empty states are **designed**, not blank.
+- **Base:** a **true neutral** (no warm/cool tint). **Dark mode comes first** —
+  dark is the default, with light following the system when chosen. Never flat —
+  depth comes from subtle elevation, hairlines, and typography. Empty states are
+  **designed**, not blank.
 - **Typography:** one **bundled neutral grotesque** (Inter-class) with tabular
   figures. No display face.
 - **Window chrome:** **custom client-side chrome** — the header is part of the
   themed surface, not a stock GNOME bar.
 - **Home:** a calm, **library-first** grid of **cover-art-first Deck tiles**
-  (cover · name · quiet work-count + completeness dot), with a slim persistent
-  search field; ⌘K for power.
+  (cover · name · quiet work-count + completeness dot), **floating in the
+  centre** of an otherwise quiet surface, with a slim persistent search field;
+  ⌘K for power. Minimal chrome beyond the Decks themselves.
 - **Card physicality:** softly dimensional and restrained — soft shadow, subtle
   hover lift, faint edge highlight. No paper texture, no thickness, no fanned
   stacks.
@@ -308,6 +312,10 @@ to anything that reads as "better sorting."
 
 - **No sidebar.** Home *is* the navigation. Return home via a back control /
   `Esc` / `H`; jump anywhere via ⌘K. *(A sidebar is generic.)*
+- **Deck view is full-bleed:** artwork fills the entire window. The header,
+  sort/filter chips, and every other control are **overlay/auto-hide** — no
+  reserved chrome area, ever. Showing the art takes priority over showing the
+  interface.
 - **Deck view chrome:** a slim sticky header (Deck name · tag combo · work count
   · completeness/progress) with a **sort + filter chip row** beneath. Both
   **float above the artwork grid and consume none of its space** — auto-hiding on

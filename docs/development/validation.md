@@ -25,7 +25,12 @@ composition. No test needs a Pixiv account or writes to the user's index/keyring
 - Embedded Pixiv login: the account owner completed login in the app and searched a tag.
 - Live search/persistence: one Deck and 30 linked works were saved in SQLite.
 - Restart: the app was relaunched; its library restored the Deck and cover, and the header returned to **Pixiv connected** without another login. This exercises keyring-backed token refresh without inspecting token values.
-- Real IBus composition and challenge-specific 2FA/captcha/passkey behavior remain unverified. Intel UHD is unavailable on this machine; the proxy/software measurements above are not direct hardware-floor certification.
+- The initial desktop run left real IBus composition unverified; the Framework 13
+  revalidation below records a passing single-tag IBus/Anthy composition test.
+  Challenge-specific captcha/passkey behavior, the browser/code-paste fallback,
+  and multi-tag UI entry still need manual confirmation. Intel UHD is unavailable
+  on both machines; the proxy/software measurements above are not direct
+  hardware-floor certification.
 
 ## Manual acceptance checks
 
@@ -109,6 +114,66 @@ run stayed below that threshold for every sampled frame interval.
 These are development probes, not a completed hardware-floor acceptance test.
 The Wayland software attempt during a missing-output interval rendered no frames
 and is excluded.
+
+## Framework 13 revalidation (2026-10-19)
+
+Fresh workstation, no build directory or assets copied. Hardware and session were
+read from the machine, not inferred from the product name:
+
+- Fedora Linux 44 Workstation, kernel 7.2.11.
+- Framework Laptop 13 (AMD Ryzen AI 300 Series), board `FRANMGCP09`.
+- AMD Ryzen AI 9 HX 370, 12 cores / 24 threads.
+- AMD Radeon 890M (`1002:150e`, `radeonsi`, Mesa 26.2.4, OpenGL 4.6); one
+  integrated GPU, so no `DRI_PRIME` selector was used.
+- GNOME on Wayland (`wayland-0`).
+- eDP-1 BOE NE135A1M-NY1, 2880x1920 at 120.000 Hz, VRR-capable, scale 2.0
+  (logical 1440x960).
+- Power: `tuned` profile `balanced-battery`, ACPI `platform_profile` `balanced`,
+  AC offline, battery discharging. `powerprofilesctl` is not installed.
+
+The missing development packages were `ninja-build`, `qt6-qtbase-devel`,
+`qt6-qtdeclarative-devel`, and `qt6-qtwebengine-devel`; the machine already had
+the Qt SQLite driver, Secret Service/gnome-keyring, IBus + Anthy, Noto CJK fonts,
+and Python 3 + Pillow. Qt was 6.11.2. Release configure had no WebEngine warning.
+Both CTest targets (`core`, `ui`) passed.
+
+Live checks performed here:
+
+- Embedded login used Google OAuth inside the app. Google's mobile 2FA approval
+  completed without leaving the embedded browser. A captcha or passkey challenge
+  was not presented.
+- A live tag search created Deck `cat` with 30 works. Bookmark values descend
+  from 1767, and the header reports **First page**, not Complete.
+- Restarting the app restored the Deck and the Pixiv session without another
+  login. The index file contains no credential material.
+- Real IBus/Anthy composition passed for a single Japanese tag: entering romaji,
+  converting with Space, and pressing Enter committed the composition without
+  starting a search; a second Enter searched. The resulting Deck (`レゼ`) has 30
+  works.
+- A manual two-tag search (`レゼ + チェンソーマン`) was not confirmed during this
+  session: no combined Deck appeared, and the UI does not make the `+` syntax
+  discoverable. Canonical tag-combination behaviour remains covered by
+  `core_test`, but the manual UI path is still unverified.
+- The **Trouble logging in?** browser/code-paste fallback was not re-run here.
+  The earlier live smoke check and automated callback/code tests still apply.
+
+Performance runs used the committed probes, the default GPU, a visible window and
+an awake display. Both used the 5,000-image corpus regenerated on this machine.
+
+| Run | Frames | Mean | p50 | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Changing backdrop, 30 works, 30 s, battery | 3399 | 8.366 ms | 8.324 ms | 8.805 ms | 9.601 ms | 23.783 ms |
+| 5,000-image scripted scroll, 30 s, battery | 3396 | 8.390 ms | 8.334 ms | 9.324 ms | 11.183 ms | 41.302 ms |
+
+Renderer for both: `AMD Radeon 890M Graphics (radeonsi, strix1, ACO, DRM 3.64,
+7.2.11-200.fc44.x86_64)`. The display budget is 8.33 ms at 120 Hz and 16.67 ms at
+60 Hz; mean frame-swap intervals sat at the 120 Hz vsync interval, and p99 stayed
+inside the 60 Hz budget. These are frame-swap intervals, not GPU execution times.
+
+The plugged-in run was requested but skipped by the owner, so there is no AC
+result on this workstation. The Radeon 890M is stronger than the Intel UHD
+hardware floor; this is useful additional low-power evidence, not direct
+hardware-floor certification.
 
 ## Scope of this build
 
