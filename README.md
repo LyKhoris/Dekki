@@ -17,9 +17,10 @@ The app has a search field, an art-first masonry view, a saved Deck library, and
 SQLite persistence. Its headless core is tested with fake Pixiv responses. Login
 uses PKCE and the system keyring; embedded login requires Qt WebEngine.
 
-This build fetches **one search page**, ranks that page by bookmarks, and labels
-it **First page**. Full-history indexing and the remaining product features below
-are planned work. Embedded login (including a Google 2FA approval), live search,
+This build crawls a tag through resumable **date windows**, past Pixiv's
+5,000-offset cap, de-duplicating by `illust_id` and reporting **Indexing**,
+**Complete**, or **Partial** honestly. The remaining product features below are
+planned work. Embedded login (including a Google 2FA approval), live search,
 keyring-backed session restoration, real IBus/Anthy composition, a two-tag Deck,
 and non-destructive fallback rejection have passed manual checks. Direct Intel
 UHD certification, a plugged-in performance run, and a real expired-callback

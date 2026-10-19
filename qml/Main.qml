@@ -28,6 +28,12 @@ ApplicationWindow {
     readonly property color ink: light ? "#202020" : "#efefef"
     readonly property color muted: light ? "#626262" : "#929292"
     color: base
+    function deckStatusLabel(status) {
+        if (status === "complete") return "Complete"
+        if (status === "partial") return "Partial"
+        if (status === "indexing") return "Indexing"
+        return "First page"
+    }
 
     component QuietButton: Button {
         id: button
@@ -108,7 +114,7 @@ ApplicationWindow {
                 spacing: 7
                 Text { textFormat: Text.PlainText; text: appController.inDeck ? appController.deckName : "Your Decks"; font.pixelSize: 26; font.weight: Font.Medium; color: win.ink }
                 Text {
-                    text: appController.inDeck ? appController.artworks.length + " works · First page · Popular" : "A place for the tags you keep coming back to."
+                    text: appController.inDeck ? appController.indexedCount + " works · " + win.deckStatusLabel(appController.deckStatus) + " · Popular" : "A place for the tags you keep coming back to."
                     font.pixelSize: 13; color: win.muted
                 }
             }
@@ -144,7 +150,7 @@ ApplicationWindow {
                             spacing: 10
                             Image { width: 240; height: 260; source: tile.modelData.cover || ""; fillMode: Image.PreserveAspectFit; asynchronous: true; sourceSize.width: 480 }
                             Text { x: 14; width: 212; textFormat: Text.PlainText; text: tile.modelData.name; elide: Text.ElideRight; color: win.ink; font.pixelSize: 16 }
-                            Text { x: 14; text: tile.modelData.count + " works · First page"; color: win.muted; font.pixelSize: 12 }
+                            Text { x: 14; text: tile.modelData.count + " works · " + win.deckStatusLabel(tile.modelData.status); color: win.muted; font.pixelSize: 12 }
                         }
                     }
                 }

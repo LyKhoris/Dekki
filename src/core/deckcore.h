@@ -1,5 +1,6 @@
 #pragma once
 #include "transport.h"
+#include <QDate>
 #include <QObject>
 #include <QSqlDatabase>
 #include <QVariantList>
@@ -11,16 +12,47 @@ public:
     DeckCore(QString databasePath, Transport &transport, QObject *parent = nullptr);
     ~DeckCore() override;
     void search(QString tags, QByteArray accessToken);
+    void resume(QByteArray accessToken);
+    void setPacingMs(int ms) { m_pacingMs = ms; }
+    void setBackoffMs(int ms) { m_backoffMs = ms; }
     QVariantList decks() const;
     QVariantList works(qint64 deckId) const;
     QString storageError() const { return m_storageError; }
 signals:
     void deckReady(qint64 deckId);
+    void deckProgress(qint64 deckId, int indexed, QString status);
+    void deckFinished(qint64 deckId, QString status);
     void failed(QString message);
 private:
+    struct Window {
+        qint64 id = 0;
+        QDate start, end;
+        int nextOffset = 0;
+        bool gap = false;
+    };
+    qint64 findDeck(const QString &canonical) const;
+    void resetWindows(qint64 deckId);
+    void beginResume(qint64 deckId, const QString &canonical, const QByteArray &token);
+    void pump();
+    void requestPage(const Window &window);
+    void handlePage(const Window &window, const Response &response);
+    bool savePage(const Window &window, const QVariantList &works, const QString &canonical,
+                  int nextOffset, const QString &state, bool gap, bool createDeck,
+                  qint64 *deckId, qint64 *windowId);
+    void splitWindow(qint64 deckId, const Window &window);
+    void finishCrawl();
+    void failCrawl(const QString &message);
+    int deckCount(qint64 deckId) const;
+    QString deckStatus(qint64 deckId) const;
+
     Transport &m_transport;
     QSqlDatabase m_db;
     QString m_connection, m_storageError;
-    bool m_searching = false;
+    bool m_crawling = false;
+    qint64 m_activeDeck = 0;
+    QByteArray m_token;
+    QString m_canonical;
+    int m_pacingMs = 1000;
+    int m_backoffMs = 5 * 60 * 1000;
 };
-}
+} // namespace dekki

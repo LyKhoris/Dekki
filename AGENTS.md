@@ -26,8 +26,9 @@ closed). **Issue #2, the walking skeleton, is closed**: `src/` contains the
 headless core and Linux adapters, `qml/` the shell, and `tests/` the fake-transport
 checks. Build with CMake; commands are in `README.md`.
 
-The skeleton fetches one page, ranks it by bookmarks, and persists a Deck in
-SQLite. It does not claim a complete index. Validation is recorded in
+The core crawls a tag through resumable date windows, past Pixiv's offset cap,
+de-duplicates by `illust_id`, and persists ranked works in SQLite. Decks report
+**Indexing**, **Complete**, or **Partial** honestly. Validation is recorded in
 `docs/development/validation.md`. Direct Intel UHD certification, an AC
 performance run, and a real expired-callback case were explicitly waived by the
 owner to close #2. The shell is still a prototype; downstream features and the

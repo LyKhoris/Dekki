@@ -193,13 +193,44 @@ login, ranked first-page Deck, persistence across restart, real IBus/Anthy
 composition, two-tag Deck, and non-destructive fallback rejection have all been
 exercised on this workstation.
 
+## Crawler validation (2026-10-19)
+
+`core_test` now covers the crawler through the public transport seam:
+
+- **Past the offset cap:** a scripted tag with 5,000 works in the initial window
+  splits into date windows and enumerates 5,600 unique works. Overlapping child
+  pages are de-duplicated by `illust_id`; the test asserts the shared work count,
+  not the sum of pages.
+- **Known hole:** a page whose `next_url` skips an offset produces an explicit
+  gap and the Deck finishes as **Partial**, never Complete.
+- **Resume:** a crawl is destroyed after two saved pages, reopened against the
+  same SQLite file, and `resume()` continues from the persisted `next_offset`
+  rather than page zero.
+- **Rate limit:** a 429 on a later page pauses the same window and retries it
+  after the configured backoff without losing the already-saved page.
+- **No per-work calls:** every request in the large-tag test is
+  `/v1/search/illust`; no detail or AJAX endpoint is used, and bookmarks ride
+  along with each listing.
+
+Live resume check on the Framework 13: Deck `チェンソーマン + レゼ` was indexing
+at 331 works with `next_offset=330`. The app was killed and restarted; it resumed
+at the same window and reached 391 works (`next_offset=390`) without duplicating
+the first 330. It later reached 601 works (`next_offset=600`). The app was then
+stopped, leaving the Deck honestly **Indexing**; no completion is claimed for
+that tag yet.
+
 ## Scope of this build
 
-Only the first search page is fetched. A Deck's stored works are shared by ID
-and joined to the Deck; reopening a tag refreshes/merges the first page without
-creating a duplicate. There is no full crawler, completeness proof, queue,
-autocomplete, full-resolution reader, page navigation, Keep actions, palette
-extraction, deal animation, or packaging yet. The reader is explicitly labelled
+Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by
+splitting windows, de-dupes by `illust_id`, records detected gaps as **Partial**,
+and commits each window's `next_offset` before requesting the next page. A
+Deck's stored works are shared by ID and joined to the Deck; searching the same
+tag refreshes/merges without creating a duplicate. The header reports
+**Indexing**, **Complete**, or **Partial** with the live work count.
+
+There is no multi-Deck crawl queue, shallow freshness refresh, autocomplete,
+full-resolution reader, page navigation, Keep actions, palette extraction, deal
+animation, or packaging yet. The reader is explicitly labelled
 **Thumbnail preview**. Those features remain in the downstream tickets.
 
 ## Moving to another workstation / Framework 13
