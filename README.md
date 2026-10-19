@@ -13,9 +13,14 @@ collection of cards. Local-first. No server, ever.
 
 **Design is settled end to end; the build has not started.**
 
-The stack is leaning **Qt 6 + QML (6.8/6.12 LTS)**, but the final commitment is
-gated on a measured spike against **iced 0.14 + libcosmic** (ticket 01). That
-spike is the only blocker — everything else in the build spec is
+The stack is **decided**: **Qt 6 + QML**, after a measured spike (issue #1,
+closed). The spike cleared its frame budget with wide margin on the discrete GPU,
+on the low-end iGPU, **and under software rendering** — so performance does not
+discriminate between toolkits. Findings:
+`.scratch/dekki-build/spike-findings.md`, spike code: `.scratch/dekki-build/spike-qml/`.
+
+Nothing structural remains before the build starts: **issue #2** (the walking
+skeleton) is the frontier, and every ticket downstream of it is
 stack-independent.
 
 ## What it does
@@ -45,11 +50,11 @@ stack-independent.
 multi-window, rarity/grading/game mechanics, 3D animation, any server-side
 component.
 
-## Planned stack
+## Stack
 
 | Concern | Choice |
 |---|---|
-| UI | Qt 6 + QML (6.8/6.12 LTS), pending the spike vs iced/libcosmic |
+| UI | **Qt 6 + QML** (6.8/6.12 LTS) — decided in issue #1 |
 | Storage | SQLite — shared work store keyed by `illust_id`, Decks linked via a join table |
 | Pixiv data | `GET app-api.pixiv.net/v1/search/illust`, date-bucket crawl, ~1 req/s |
 | Auth | Embedded Pixiv login; refresh token in the system keyring |

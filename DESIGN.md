@@ -372,11 +372,21 @@ to anything that reads as "better sorting."
 - **Hardware floor: Intel UHD integrated graphics** — Vulkan/GL-capable but
   modest. The ambient blur layer stays low-res and throttled, and **degrades to
   accent-only** below the floor.
-- **De-risking prototype before final commitment:** build the two riskiest flows
-  — a **5,000-item variable-aspect virtualized grid** with async decode, and a
-  **scrolling blurred-artwork backdrop** with one interruptible spring transition
-  — in **Qt6/QML** *and* in **iced 0.14 + libcosmic**, measured on Intel UHD.
-  Ship whichever holds frame budget without a renderer fork.
+- **De-risking spike: DONE — decided in favour of Qt 6 + QML** (issue #1, closed).
+  Measured on a shared 5,000-image corpus with per-frame scroll: mean ≈ **5.6 ms**
+  (vsync-locked at ~180 Hz) on the discrete GPU, on the low-end **iGPU**, *and*
+  under **software rendering (llvmpipe)**. A live full-window `MultiEffect` blur
+  changed nothing (5.57 ms) because `layer.enabled` caches the effect. So
+  **performance does not discriminate between toolkits** — and the real costs are
+  honest and small: Qt has **no masonry container** (the grid needed ~250 lines of
+  custom C++, largely portable) and no built-in spring primitive.
+- **Not exercised, carried into #2 as acceptance criteria:** IME *composition*
+  (environment-blocked — the portal refuses to inject CJK literal text and Wayland
+  forbids a client raising its own window — not a Qt finding), and a blur that
+  changes *every frame* (nothing in the design needs one).
+- **Intel UHD could not be measured directly** — the dev machine is an RX 9070 XT
+  plus a Ryzen iGPU. The iGPU is the low-end proxy; llvmpipe is the pessimistic
+  bound. Full detail: `.scratch/dekki-build/spike-findings.md`.
 
 ### Stack research — corrected conventional wisdom
 
