@@ -21,8 +21,9 @@ This build fetches **one search page**, ranks that page by bookmarks, and labels
 it **First page**. Full-history indexing and the remaining product features below
 are planned work. Embedded login (including a Google 2FA approval), live search,
 keyring-backed session restoration, and real IBus/Anthy composition have passed
-manual checks, as has a two-tag Deck. Intel UHD hardware-floor performance and
-the full browser-login fallback round trip remain unverified; #2 remains open.
+manual checks, as has a two-tag Deck and the browser-login fallback with an
+invalid code. Intel UHD hardware-floor performance and a real expired fallback
+callback remain unverified; #2 remains open.
 
 The stack was decided in issue #1. Spike findings:
 `.scratch/dekki-build/spike-findings.md`.

@@ -151,15 +151,16 @@ Live checks performed here:
   starting a search; a second Enter searched. The resulting Deck (`レゼ`) has 30
   works.
 - The two-tag UI path is confirmed: `レゼ + チェンソーマン` produced Deck
-  `チェンソーマン + レゼ` with 30 works. The earlier attempt had left the
-  combined text in the search field without submitting it. The core sorts the
-  tags into canonical order. This was driven through the app's accessible
-  controls; the `+` syntax still needs discoverable UI.
-- The **Trouble logging in?** fallback's code field was exercised with a
-  deliberately invalid code. It was rejected, all Decks remained intact, and
-  restarting the app restored the keyring session. Opening the system browser and
-  pasting a real expired callback was not performed, so the full fallback round
-  trip is still unverified.
+  `チェンソーマン + レゼ` with 30 works. The core sorts the tags into canonical
+  order. A second attempt, `cat + reze`, was submitted with a real Wayland
+  Return keypress and correctly reported "No works found for these tags. No
+  empty Deck was saved." The earlier failed attempt had left the combined text
+  in the field without submitting it; the `+` syntax still needs discoverable UI.
+- The **Trouble logging in?** fallback was exercised end to end with a
+  deliberately invalid code: **Open Pixiv login** opened Pixiv's login page in
+  the system browser (BrowserOS), the code was rejected, all Decks remained
+  intact, and restarting restored the keyring session. A real expired callback
+  code was not used, so that last network-specific case remains unverified.
 - Observed while testing that path: a failed code submission clears the
   in-memory access token, so the header shows **Log in** until the next restart
   even though the refresh token remains and the Decks are untouched. This is
