@@ -214,7 +214,7 @@ ApplicationWindow {
         Text {
             Layout.leftMargin: 28; Layout.bottomMargin: 16; Layout.topMargin: 12
             visible: appController.inDeck
-            text: "First-page preview. Full-history indexing is not available yet."
+            text: "Ranked by bookmarks · Thumbnail preview"
             color: win.muted; font.pixelSize: 12
         }
     }
