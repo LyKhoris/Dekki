@@ -65,4 +65,31 @@ QVariantList extractPalette(const QImage &image, int maxColors) {
     }
     return colours;
 }
+QVariantList blendPalettes(const QVariantList &palettes, int maxColors) {
+    if (maxColors <= 0) return {};
+    QList<qint64> red, green, blue;
+    QList<int> counts;
+    for (const auto &value : palettes) {
+        const auto palette = value.toList();
+        const int slotCount = std::min<int>(palette.size(), maxColors);
+        for (int slot = 0; slot < slotCount; ++slot) {
+            const QColor colour(palette.at(slot).toString());
+            if (!colour.isValid()) continue;
+            while (red.size() <= slot) { red << 0; green << 0; blue << 0; counts << 0; }
+            red[slot] += colour.red();
+            green[slot] += colour.green();
+            blue[slot] += colour.blue();
+            ++counts[slot];
+        }
+    }
+    QVariantList blended;
+    for (int slot = 0; slot < counts.size(); ++slot) {
+        if (counts.at(slot) == 0) continue;
+        const QColor colour(int((red.at(slot) + counts.at(slot) / 2) / counts.at(slot)),
+                            int((green.at(slot) + counts.at(slot) / 2) / counts.at(slot)),
+                            int((blue.at(slot) + counts.at(slot) / 2) / counts.at(slot)));
+        blended << colour.name(QColor::HexRgb);
+    }
+    return blended;
+}
 } // namespace dekki

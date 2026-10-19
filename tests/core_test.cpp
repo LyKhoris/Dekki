@@ -627,6 +627,21 @@ private slots:
         // Avatars are not artwork and never grow the palette store.
         QCOMPARE(palette.size(), 1);
     }
+    void blendedPalettesAverageTheVisibleArt() {
+        const QVariantList first{QString("#ff0000"), QString("#0000ff")};
+        const QVariantList second{QString("#00ff00"), QString("#0000ff")};
+        const auto blended = dekki::blendPalettes({first, second});
+        QCOMPARE(blended.size(), 2);
+        QCOMPARE(blended[0].toString(), QString("#808000"));
+        QCOMPARE(blended[1].toString(), QString("#0000ff"));
+        QVariantList single;
+        single.append(QVariant::fromValue(first));
+        QCOMPARE(single.size(), 1);
+        QCOMPARE(single.first().toList().size(), 2);
+        QCOMPARE(dekki::blendPalettes(single), first);
+        QVERIFY(dekki::blendPalettes({}).isEmpty());
+        QVERIFY(dekki::blendPalettes({QVariantList{}}).isEmpty());
+    }
     void paletteExtractionIsDeterministicAndIgnoresTransparency() {
         QImage image(40, 40, QImage::Format_ARGB32);
         image.fill(Qt::transparent);

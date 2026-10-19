@@ -43,6 +43,7 @@ public:
     Q_INVOKABLE void search(QString tags);
     Q_INVOKABLE void openDeck(qint64 id);
     Q_INVOKABLE void home();
+    Q_INVOKABLE QVariantList blendPalettes(QVariantList palettes) const;
 private:
     struct Sources { QString thumbnail, full, avatar; };
     void reloadLibrary();

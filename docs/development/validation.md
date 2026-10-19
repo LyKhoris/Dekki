@@ -307,6 +307,48 @@ The shell binds the result: an open Deck reloads its works on every refresh,
 *"N new since your last visit"* with a small `NEW` badge on the cards. A
 brand-new Deck has no previous visit, so it shows no badges.
 
+## Ambient theming validation (2026-10-19)
+
+The ambient never touches an image at render time. It reads the palettes already
+stored by the image pipeline and blends them:
+
+- **Core:** `blendPalettes` averages the i-th colour of every visible palette,
+  so dominant colours dominate. `core_test` checks two palettes averaging to a
+  known colour, a single palette passing through unchanged, and empty input
+  returning nothing.
+- **Which art:** Home uses the cover palettes of its Deck tiles; Deck view uses
+  the palettes of the cards currently intersecting the viewport (found by
+  binary search over the packed positions); the zoom uses the opened work's
+  palette. Updates are scheduled by a single 250 ms settle timer, never on a
+  frame, and colours crossfade over 1.4 s.
+- **Compositing:** three gradient stops on a 128×128 `layer.textureSize`, at 30%
+  opacity, with a radial vignette, above the true-neutral base. When there is no
+  art the layer is invisible.
+- **Accent fallback:** `DEKKI_AMBIENT=accent` / `off` / `full` overrides the
+  mode. In `auto`, a `FrameAnimation` samples 120 frames; if the mean exceeds
+  16.67 ms the gradient drops out and the art-derived colour remains as the
+  focus accent. This is one-way for the session.
+- **UI test:** after the three-work Deck renders, `ambientColors` is non-empty
+  and `ambientMode` is `full`. Opening the blue work makes the ambient bluer
+  than it is red; moving to the red work reverses that, proving the bloom
+  follows the opened artwork.
+
+Renderer probe on Xvfb + llvmpipe, 8 s each, with the probe changing artwork
+four times per second:
+
+| Run | Frames | Mean | p95 | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ambient full | 830 | 7.182 ms | 10.192 ms | 11.787 ms | 50.443 ms |
+| Ambient off | 701 | 8.283 ms | 9.551 ms | 11.627 ms | 43.738 ms |
+| Accent forced | 453 | 8.353 ms | 9.329 ms | 11.610 ms | 45.181 ms |
+
+The full run was not slower than the off run; the differences are run-to-run
+noise on software rendering, and all p99 values stayed inside the 60 Hz budget.
+This is a pessimistic proxy, **not** Intel UHD certification (no Intel UHD
+machine is available). Automatic degradation is implemented but was verified
+only through the forced modes, not by deterministically overrunning the detector
+in a test.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by
@@ -319,8 +361,8 @@ and avatars are fetched at render size and cached under an LRU cap; palettes are
 extracted once and stored with the work.
 
 There is no multi-Deck crawl queue, autocomplete,
-full-resolution reader, page navigation, Keep actions, ambient theming, deal
-animation, or packaging yet. The reader is explicitly labelled
+full-resolution reader, page navigation, Keep actions, deal animation, or
+packaging yet. The reader is explicitly labelled
 **Thumbnail preview**. Those features remain in the downstream tickets.
 
 ## Moving to another workstation / Framework 13

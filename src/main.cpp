@@ -54,6 +54,7 @@ int main(int argc, char **argv) {
 #else
     engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
 #endif
+    engine.rootContext()->setContextProperty("ambientOverride", qEnvironmentVariable("DEKKI_AMBIENT"));
     engine.load(QUrl("qrc:/qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
     QTimer::singleShot(0, &session, &dekki::Session::restore);

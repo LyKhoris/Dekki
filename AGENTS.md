@@ -33,10 +33,11 @@ work; the QML shell requests them through `image://dekki/<kind>/<id>`. The shell
 now follows the art-first frame: floating Home cover tiles, full-bleed Deck view
 with auto-hiding overlay chrome, dark-first colour, and an in-Deck R-18 filter.
 Settled Decks catch up shallowly on open and on launch, new arrivals carry a NEW
-badge, and cards stream into ranked order while indexing. Remaining tickets fill
-in the grid, zoom, theming and motion. Test and measurement evidence lives in
-`docs/development/validation.md`; issue state, assignees, and blockers live only
-on GitHub.
+badge, and cards stream into ranked order while indexing. Ambient colour is
+blended from cached artwork palettes on a settle timer and degrades to an
+accent-only fallback. Remaining tickets fill in the grid, zoom and motion. Test
+and measurement evidence lives in `docs/development/validation.md`; issue state,
+assignees, and blockers live only on GitHub.
 
 ## Starting work
 

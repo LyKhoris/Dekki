@@ -65,6 +65,7 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("appController", &controller);
     engine.rootContext()->setContextProperty("session", &session);
     engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+    engine.rootContext()->setContextProperty("ambientOverride", qEnvironmentVariable("DEKKI_AMBIENT"));
     engine.load(QUrl("qrc:/qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());

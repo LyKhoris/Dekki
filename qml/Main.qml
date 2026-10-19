@@ -40,6 +40,38 @@ ApplicationWindow {
         if (status === "partial") return light ? "#a4822e" : "#d9b25a"
         return light ? "#8a8a8a" : "#777777"
     }
+    property var ambientColors: []
+    property bool ambientDegraded: false
+    readonly property string ambientPreference: ambientOverride.length > 0 ? ambientOverride : "auto"
+    readonly property string ambientMode: ambientPreference === "auto"
+        ? (ambientDegraded ? "accent" : "full") : ambientPreference
+    readonly property color ambientPrimary: ambientColors.length > 0 ? ambientColors[0] : ink
+    function refreshAmbient() {
+        let palettes = []
+        if (selectedWork) {
+            if (selectedWork.palette && selectedWork.palette.length > 0) palettes.push(selectedWork.palette)
+        } else if (appController.inDeck) {
+            const positions = grid.arrangement.positions
+            const works = appController.artworks
+            let lo = 0, hi = positions.length
+            while (lo < hi) {
+                const mid = (lo + hi) >> 1
+                if (positions[mid].y + positions[mid].h < grid.contentY) lo = mid + 1
+                else hi = mid
+            }
+            for (let i = lo; i < positions.length && palettes.length < 30; ++i) {
+                if (positions[i].y > grid.contentY + grid.height) break
+                const palette = works[i] ? works[i].palette : undefined
+                if (palette && palette.length > 0) palettes.push(palette)
+            }
+        } else {
+            for (let i = 0; i < appController.library.length && palettes.length < 24; ++i) {
+                const palette = appController.library[i].palette
+                if (palette && palette.length > 0) palettes.push(palette)
+            }
+        }
+        ambientColors = palettes.length > 0 ? appController.blendPalettes(palettes) : []
+    }
 
     component QuietButton: Button {
         id: button
@@ -94,6 +126,33 @@ ApplicationWindow {
     Shortcut { sequence: "Left"; enabled: selected >= 0; onActivated: selected = Math.max(0, selected - 1) }
     Shortcut { sequence: "Right"; enabled: selected >= 0; onActivated: selected = Math.min(appController.artworks.length - 1, selected + 1) }
     Shortcut { sequence: "H"; enabled: selected >= 0; onActivated: selected = Math.max(0, selected - 1) }
+
+    Timer { id: ambientSettle; interval: 250; repeat: false; onTriggered: win.refreshAmbient() }
+    Connections {
+        target: appController
+        function onChanged() { ambientSettle.restart() }
+    }
+    // Auto-degradation: if the ambient path cannot hold the frame budget, keep
+    // the art-derived accent but drop the animated gradient.
+    FrameAnimation {
+        id: ambientProbe
+        running: win.ambientMode === "full" && win.ambientPreference === "auto"
+        property int frames: 0
+        property real total: 0
+        onTriggered: {
+            frames++
+            total += frameTime
+            if (frames >= 120) {
+                if (total / frames > 16.67) win.ambientDegraded = true
+                frames = 0; total = 0
+            }
+        }
+    }
+    Component.onCompleted: ambientSettle.restart()
+    onSelectedWorkChanged: {
+        if (selectedWork) win.refreshAmbient()
+        else ambientSettle.restart()
+    }
     Shortcut { sequence: "L"; enabled: selected >= 0; onActivated: selected = Math.min(appController.artworks.length - 1, selected + 1) }
 
     // A thin drag strip keeps the frameless window movable without permanent chrome.
@@ -106,6 +165,53 @@ ApplicationWindow {
             height: 44
             onPressed: win.startSystemMove()
             onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
+        }
+    }
+
+    Item {
+        id: ambient
+        anchors.fill: parent
+        readonly property color c1: win.ambientColors.length > 0 ? win.ambientColors[0] : win.base
+        readonly property color c2: win.ambientColors.length > 1 ? win.ambientColors[1] : c1
+        readonly property color c3: win.ambientColors.length > 2 ? win.ambientColors[2] : c2
+        visible: win.ambientMode === "full" && win.ambientColors.length > 0
+        opacity: visible ? 0.30 : 0
+        Behavior on opacity { NumberAnimation { duration: 900; easing.type: Easing.InOutQuad } }
+        layer.enabled: visible
+        layer.textureSize: Qt.size(128, 128)
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop {
+                    position: 0.0; color: ambient.c1
+                    Behavior on color { ColorAnimation { duration: 1400; easing.type: Easing.InOutQuad } }
+                }
+                GradientStop {
+                    position: 0.55; color: ambient.c2
+                    Behavior on color { ColorAnimation { duration: 1400; easing.type: Easing.InOutQuad } }
+                }
+                GradientStop {
+                    position: 1.0; color: ambient.c3
+                    Behavior on color { ColorAnimation { duration: 1400; easing.type: Easing.InOutQuad } }
+                }
+            }
+        }
+        Canvas {
+            anchors.fill: parent
+            opacity: 0.5
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                const gradient = ctx.createRadialGradient(width / 2, height / 2,
+                    Math.min(width, height) * 0.28, width / 2, height / 2,
+                    Math.max(width, height) * 0.78)
+                gradient.addColorStop(0, "rgba(0,0,0,0)")
+                gradient.addColorStop(1, "rgba(0,0,0,0.85)")
+                ctx.fillStyle = gradient
+                ctx.fillRect(0, 0, width, height)
+            }
         }
     }
 
@@ -198,6 +304,7 @@ ApplicationWindow {
             contentWidth: width
             contentHeight: Math.max(height, tiles.y + tiles.height + 48)
             boundsBehavior: Flickable.StopAtBounds
+            onContentYChanged: ambientSettle.restart()
             ScrollBar.vertical: ScrollBar { }
 
             Flow {
@@ -231,7 +338,7 @@ ApplicationWindow {
                                 }
                                 Rectangle {
                                     anchors.fill: parent; radius: 12
-                                    color: "transparent"; border.color: tile.visualFocus ? win.ink : win.hairline; border.width: 1
+                                    color: "transparent"; border.color: tile.visualFocus ? win.ambientPrimary : win.hairline; border.width: 1
                                 }
                             }
                             Text {
@@ -304,7 +411,7 @@ ApplicationWindow {
                     onClicked: win.selected = index
                     background: Rectangle {
                         radius: 6; color: win.light ? "#e6e6e6" : "#181818"
-                        border.color: card.visualFocus ? win.ink : "transparent"; border.width: 1
+                        border.color: card.visualFocus ? win.ambientPrimary : "transparent"; border.width: 1
                     }
                     contentItem: Item {
                         Loader {
