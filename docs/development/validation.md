@@ -160,7 +160,8 @@ Live checks performed here:
   deliberately invalid code: **Open Pixiv login** opened Pixiv's login page in
   the system browser (BrowserOS), the code was rejected, all Decks remained
   intact, and restarting restored the keyring session. A real expired callback
-  code was not used, so that last network-specific case remains unverified.
+  code was not used: Pixiv's account chooser bounced back to `/login` behind
+  reCAPTCHA, and the owner chose to skip that last case for #2.
 - Observed while testing that path: a failed code submission clears the
   in-memory access token, so the header shows **Log in** until the next restart
   even though the refresh token remains and the Decks are untouched. This is
@@ -182,7 +183,15 @@ inside the 60 Hz budget. These are frame-swap intervals, not GPU execution times
 The plugged-in run was requested but skipped by the owner, so there is no AC
 result on this workstation. The Radeon 890M is stronger than the Intel UHD
 hardware floor; this is useful additional low-power evidence, not direct
-hardware-floor certification.
+hardware-floor certification. On 2026-10-19 the owner waived both direct Intel
+UHD certification and the AC run for issue #2, and chose to skip the real
+expired-callback case. Those three gaps are therefore explicit acceptance
+waivers, not passing results.
+
+With those waivers recorded, issue #2's walking-skeleton acceptance is complete:
+login, ranked first-page Deck, persistence across restart, real IBus/Anthy
+composition, two-tag Deck, and non-destructive fallback rejection have all been
+exercised on this workstation.
 
 ## Scope of this build
 

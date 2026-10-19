@@ -11,7 +11,7 @@ collection of cards. Local-first. No server, ever.
 
 ## Status
 
-**The Qt 6 + QML walking skeleton is in progress (issue #2).**
+**The Qt 6 + QML walking skeleton is complete (issue #2, closed).**
 
 The app has a search field, an art-first masonry view, a saved Deck library, and
 SQLite persistence. Its headless core is tested with fake Pixiv responses. Login
@@ -20,10 +20,11 @@ uses PKCE and the system keyring; embedded login requires Qt WebEngine.
 This build fetches **one search page**, ranks that page by bookmarks, and labels
 it **First page**. Full-history indexing and the remaining product features below
 are planned work. Embedded login (including a Google 2FA approval), live search,
-keyring-backed session restoration, and real IBus/Anthy composition have passed
-manual checks, as has a two-tag Deck and the browser-login fallback with an
-invalid code. Intel UHD hardware-floor performance and a real expired fallback
-callback remain unverified; #2 remains open.
+keyring-backed session restoration, real IBus/Anthy composition, a two-tag Deck,
+and non-destructive fallback rejection have passed manual checks. Direct Intel
+UHD certification, a plugged-in performance run, and a real expired-callback
+case were explicitly waived by the owner to close #2; the shell is still a
+prototype, not the final art-first UI.
 
 The stack was decided in issue #1. Spike findings:
 `.scratch/dekki-build/spike-findings.md`.

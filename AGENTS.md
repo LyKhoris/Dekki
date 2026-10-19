@@ -22,16 +22,16 @@ a summary, not a source.
 ## Current state
 
 The design is settled end to end. **Qt 6 + QML is decided** (issue #1,
-closed). **Issue #2, the walking skeleton, is in progress**: `src/` contains the
+closed). **Issue #2, the walking skeleton, is closed**: `src/` contains the
 headless core and Linux adapters, `qml/` the shell, and `tests/` the fake-transport
 checks. Build with CMake; commands are in `README.md`.
 
 The skeleton fetches one page, ranks it by bookmarks, and persists a Deck in
-SQLite. It does not claim a complete index. Live login and real IBus/Anthy
-composition, a two-tag Deck, and the browser-login fallback with an invalid code
-are recorded in `docs/development/validation.md`; Intel UHD hardware-floor
-validation and a real expired fallback callback remain before #2 closes.
-Everything downstream remains gated by #2.
+SQLite. It does not claim a complete index. Validation is recorded in
+`docs/development/validation.md`. Direct Intel UHD certification, an AC
+performance run, and a real expired-callback case were explicitly waived by the
+owner to close #2. The shell is still a prototype; downstream features and the
+final art-first UI are now unblocked.
 
 ## Spikes
 
