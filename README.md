@@ -65,8 +65,9 @@ ambient theming and motion degrade gracefully on weak hardware.
   behind every decision.
 - `.scratch/dekki-build/spec.md` — the build spec: the *what*, with user stories,
   implementation decisions, and testing decisions.
-- `.scratch/dekki-build/issues/` — the 15 original build tickets. **Frozen
-  history:** read them, but don't edit them or add new files there.
+- `.scratch/dekki-build/issues/` — the 15 original build tickets, **migrated to
+  GitHub issues #1–#15** (see `migrated-to-github.md`). Read-only archive: the
+  GitHub issue is authoritative.
 - `.scratch/dekki-build/spike-iced/`, `spike-qml/` — stack de-risking spikes, and
   `gen_assets.py` to regenerate the spike corpus.
 - `docs/agents/` — workflow docs (issue tracker, triage labels, domain).
