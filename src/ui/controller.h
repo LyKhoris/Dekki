@@ -19,6 +19,7 @@ class Controller : public QObject {
     Q_PROPERTY(int indexedCount READ indexedCount NOTIFY changed)
     Q_PROPERTY(QString deckStatus READ deckStatus NOTIFY changed)
     Q_PROPERTY(bool showR18 READ showR18 WRITE setShowR18 NOTIFY changed)
+    Q_PROPERTY(int newCount READ newCount NOTIFY changed)
     Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
 public:
@@ -33,6 +34,7 @@ public:
     bool inDeck() const { return m_deckId != 0; }
     bool showR18() const { return m_showR18; }
     void setShowR18(bool show);
+    int newCount() const { return m_newCount; }
     qint64 cacheCapacityBytes() const;
     qint64 cacheUsedBytes() const;
     void setCacheCapacityBytes(qint64 bytes);
@@ -45,6 +47,7 @@ private:
     struct Sources { QString thumbnail, full, avatar; };
     void reloadLibrary();
     void indexWorks(const QVariantList &works);
+    void annotateNew(QVariantList &works);
 signals:
     void changed();
 private:
@@ -57,6 +60,9 @@ private:
     int m_indexedCount = 0;
     bool m_busy = false;
     bool m_showR18 = false;
+    bool m_caughtUp = false;
+    int m_newCount = 0;
+    QString m_newSince;
     QHash<qint64, Sources> m_sources;
     mutable QReadWriteLock m_sourceLock;
 };

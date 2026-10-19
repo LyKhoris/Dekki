@@ -2,6 +2,7 @@
 #include "transport.h"
 #include <QDate>
 #include <QObject>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QVariantList>
 
@@ -13,6 +14,11 @@ public:
     ~DeckCore() override;
     void search(QString tags, QByteArray accessToken);
     void resume(QByteArray accessToken);
+    void refresh(qint64 deckId, QByteArray accessToken);
+    void refreshAll(QByteArray accessToken);
+    int newCount(qint64 deckId) const;
+    QString lastViewedAt(qint64 deckId) const;
+    void markDeckViewed(qint64 deckId);
     void setPacingMs(int ms) { m_pacingMs = ms; }
     void setBackoffMs(int ms) { m_backoffMs = ms; }
     QVariantList decks() const;
@@ -23,6 +29,7 @@ signals:
     void deckReady(qint64 deckId);
     void deckProgress(qint64 deckId, int indexed, QString status);
     void deckFinished(qint64 deckId, QString status);
+    void deckRefreshed(qint64 deckId, int newWorks);
     void paletteUpdated(qint64 workId, QVariantList colours);
     void failed(QString message);
 private:
@@ -44,8 +51,23 @@ private:
     void splitWindow(qint64 deckId, const Window &window);
     void finishCrawl();
     void failCrawl(const QString &message);
+    void pumpRefresh();
+    void requestRefreshPage();
+    void handleRefreshPage(const Response &response);
+    void finishRefresh();
     int deckCount(qint64 deckId) const;
     QString deckStatus(qint64 deckId) const;
+    QString nextTimestamp();
+
+    struct Refresh {
+        qint64 deckId = 0;
+        QString canonical;
+        QDate start;
+        int nextOffset = 0;
+        int pages = 0;
+        int inserted = 0;
+        QSet<qint64> known;
+    };
 
     Transport &m_transport;
     QSqlDatabase m_db;
@@ -56,5 +78,10 @@ private:
     QString m_canonical;
     int m_pacingMs = 1000;
     int m_backoffMs = 5 * 60 * 1000;
+    QList<qint64> m_refreshQueue;
+    QByteArray m_refreshToken;
+    Refresh m_refresh;
+    bool m_refreshing = false;
+    qint64 m_timestampClock = 0;
 };
 } // namespace dekki

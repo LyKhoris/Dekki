@@ -13,6 +13,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         m_busy = false; m_message.clear(); reloadLibrary();
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18);
+            annotateNew(m_artworks);
             indexWorks(m_artworks);
             m_indexedCount = indexed;
             m_deckStatus = status;
@@ -23,9 +24,19 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         m_busy = false; reloadLibrary();
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18);
+            annotateNew(m_artworks);
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             m_deckStatus = status;
+        }
+        emit changed();
+    });
+    connect(&core, &DeckCore::deckRefreshed, this, [this](qint64 id, int) {
+        reloadLibrary();
+        if (id == m_deckId) {
+            m_artworks = m_core.works(id, m_showR18);
+            annotateNew(m_artworks);
+            indexWorks(m_artworks);
         }
         emit changed();
     });
@@ -44,8 +55,13 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         m_busy = false; m_message = message; emit changed();
     });
     connect(&session, &Session::changed, this, [this] {
-        if (m_session.signedIn() && !m_session.busy() && !m_busy)
-            m_core.resume(m_session.accessToken());
+        if (!m_session.signedIn()) { m_caughtUp = false; return; }
+        if (m_session.busy() || m_busy) return;
+        m_core.resume(m_session.accessToken());
+        if (!m_caughtUp) {
+            m_caughtUp = true;
+            m_core.refreshAll(m_session.accessToken());
+        }
     });
 }
 void Controller::reloadLibrary() {
@@ -67,6 +83,17 @@ void Controller::indexWorks(const QVariantList &works) {
         sources.full = work["full"].toString();
         sources.avatar = work["avatar"].toString();
     }
+}
+void Controller::annotateNew(QVariantList &works) {
+    int count = 0;
+    for (auto &value : works) {
+        auto work = value.toMap();
+        const bool isNew = !m_newSince.isEmpty() && work["firstSeen"].toString() > m_newSince;
+        work["isNew"] = isNew;
+        if (isNew) ++count;
+        value = work;
+    }
+    m_newCount = count;
 }
 QUrl Controller::artworkSource(qint64 workId, const QString &kind) const {
     QReadLocker lock(&m_sourceLock);
@@ -99,9 +126,14 @@ void Controller::openDeck(qint64 id) {
             m_deckId = id; m_deckName = deck["name"].toString();
             m_deckStatus = deck["status"].toString();
             m_showR18 = false;
+            m_newSince = m_core.lastViewedAt(id);
             m_artworks = m_core.works(id, m_showR18);
+            annotateNew(m_artworks);
+            m_core.markDeckViewed(id);
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
+            if (m_session.signedIn() && deck["status"].toString() != "indexing")
+                m_core.refresh(id, m_session.accessToken());
             emit changed(); return;
         }
     }
@@ -111,12 +143,13 @@ void Controller::setShowR18(bool show) {
     m_showR18 = show;
     if (m_deckId != 0) {
         m_artworks = m_core.works(m_deckId, m_showR18);
+        annotateNew(m_artworks);
         indexWorks(m_artworks);
     }
     emit changed();
 }
 void Controller::home() {
     m_deckId = 0; m_artworks.clear(); m_deckName.clear();
-    m_deckStatus.clear(); m_indexedCount = 0; emit changed();
+    m_deckStatus.clear(); m_indexedCount = 0; m_newCount = 0; emit changed();
 }
 } // namespace dekki

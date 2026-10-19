@@ -1,4 +1,5 @@
 #include "deckcore.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -16,7 +17,30 @@ namespace dekki {
 namespace {
 constexpr int kPageCap = 5000;
 constexpr int kPageSize = 30;
+constexpr int kRefreshPageLimit = 10;
 const char *kInitialStart = "2007-09-30";
+
+bool parseWorks(const QJsonArray &rows, QVariantList *works) {
+    works->reserve(rows.size());
+    for (const auto &value : rows) {
+        const auto row = value.toObject();
+        const auto images = row["image_urls"].toObject();
+        if (row["id"].toInteger() <= 0 || !row["total_bookmarks"].isDouble() ||
+            row["width"].toInt() <= 0 || row["height"].toInt() <= 0 || !images["medium"].isString()) {
+            return false;
+        }
+        *works << QVariantMap{{"id", row["id"].toInteger()}, {"title",row["title"].toString()},
+            {"artist",row["user"].toObject()["name"].toString()}, {"bookmarks",row["total_bookmarks"].toInteger()},
+            {"width",row["width"].toInt()}, {"height",row["height"].toInt()},
+            {"pages",row["page_count"].toInt(1)},
+            {"created",row["create_date"].toString().left(10)},
+            {"r18",row["x_restrict"].toInt(0) >= 1 || row["sanity_level"].toInt(0) >= 6},
+            {"thumbnail",images["medium"].toString()},
+            {"full",images["large"].toString(images["medium"].toString())},
+            {"avatar",row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString()}};
+    }
+    return true;
+}
 } // namespace
 
 DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
@@ -29,12 +53,12 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     const QStringList schema = {
         "PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 3000",
         "CREATE TABLE IF NOT EXISTS decks (id INTEGER PRIMARY KEY, tags TEXT NOT NULL UNIQUE, "
-        "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing')",
+        "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT)",
         "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, "
-        "metadata TEXT NOT NULL, palette TEXT)",
+        "metadata TEXT NOT NULL, created TEXT, palette TEXT)",
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
-        "work_id INTEGER REFERENCES works(id), first_seen TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-        "PRIMARY KEY(deck_id, work_id))",
+        "work_id INTEGER REFERENCES works(id), first_seen TEXT NOT NULL DEFAULT "
+        "(strftime('%Y-%m-%d %H:%M:%f','now')), PRIMARY KEY(deck_id, work_id))",
         "CREATE TABLE IF NOT EXISTS crawl_windows (id INTEGER PRIMARY KEY, deck_id INTEGER NOT NULL "
         "REFERENCES decks(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL, "
         "next_offset INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', "
@@ -44,32 +68,25 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         QSqlQuery query(m_db);
         if (!query.exec(sql)) { m_storageError = "Cannot initialize the local index."; return; }
     }
-    // Existing walking-skeleton databases predate the status and palette columns.
-    bool hasStatus = false, hasPalette = false;
-    QSqlQuery columns(m_db);
-    if (columns.exec("PRAGMA table_info(decks)")) {
-        while (columns.next()) if (columns.value(1).toString() == "status") hasStatus = true;
-    }
-    columns.finish();
-    if (!hasStatus) {
+    // Existing walking-skeleton databases predate the later columns.
+    auto hasColumn = [this](const QString &table, const QString &column) {
+        QSqlQuery query(m_db);
+        if (!query.exec("PRAGMA table_info(" + table + ")")) return false;
+        while (query.next()) if (query.value(1).toString() == column) return true;
+        return false;
+    };
+    auto addColumn = [this](const QString &table, const QString &column, const QString &type) {
         QSqlQuery alter(m_db);
-        if (!alter.exec("ALTER TABLE decks ADD COLUMN status TEXT NOT NULL DEFAULT 'indexing'")) {
+        if (!alter.exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + type)) {
             m_storageError = "Cannot migrate the local index.";
-            return;
+            return false;
         }
-    }
-    QSqlQuery workColumns(m_db);
-    if (workColumns.exec("PRAGMA table_info(works)")) {
-        while (workColumns.next()) if (workColumns.value(1).toString() == "palette") hasPalette = true;
-    }
-    workColumns.finish();
-    if (!hasPalette) {
-        QSqlQuery alter(m_db);
-        if (!alter.exec("ALTER TABLE works ADD COLUMN palette TEXT")) {
-            m_storageError = "Cannot migrate the local index.";
-            return;
-        }
-    }
+        return true;
+    };
+    if (!hasColumn("decks", "status") && !addColumn("decks", "status", "TEXT NOT NULL DEFAULT 'indexing'")) return;
+    if (!hasColumn("decks", "last_viewed_at") && !addColumn("decks", "last_viewed_at", "TEXT")) return;
+    if (!hasColumn("works", "palette") && !addColumn("works", "palette", "TEXT")) return;
+    if (!hasColumn("works", "created") && !addColumn("works", "created", "TEXT")) return;
 }
 
 DeckCore::~DeckCore() {
@@ -103,7 +120,8 @@ QVariantList DeckCore::works(qint64 id, bool includeR18) const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
-    query.prepare("SELECT w.metadata,w.palette FROM works w JOIN deck_works dw ON dw.work_id=w.id "
+    query.prepare("SELECT w.metadata,w.palette,dw.first_seen FROM works w "
+                  "JOIN deck_works dw ON dw.work_id=w.id "
                   "WHERE dw.deck_id=? ORDER BY w.bookmarks DESC,w.id DESC");
     query.addBindValue(id);
     if (!query.exec()) return result;
@@ -113,6 +131,7 @@ QVariantList DeckCore::works(qint64 id, bool includeR18) const {
         const QString palette = query.value(1).toString();
         work["palette"] = palette.isEmpty() ? QVariantList{}
                                             : QJsonDocument::fromJson(palette.toUtf8()).toVariant().toList();
+        work["firstSeen"] = query.value(2).toString();
         result << work;
     }
     return result;
@@ -143,6 +162,15 @@ QString DeckCore::deckStatus(qint64 deckId) const {
     query.addBindValue(deckId);
     if (!query.exec() || !query.next()) return {};
     return query.value(0).toString();
+}
+
+QString DeckCore::nextTimestamp() {
+    // Strictly monotonic even when a view and a refresh land in the same
+    // millisecond, so "new since last visit" is never ambiguous.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    m_timestampClock = std::max(now, m_timestampClock + 1);
+    return QDateTime::fromMSecsSinceEpoch(m_timestampClock, QTimeZone::UTC)
+        .toString("yyyy-MM-dd HH:mm:ss.zzz");
 }
 
 void DeckCore::resetWindows(qint64 deckId) {
@@ -324,23 +352,9 @@ void DeckCore::handlePage(const Window &window, const Response &response) {
         return;
     }
     QVariantList works;
-    works.reserve(rows.size());
-    for (const auto &value : rows) {
-        const auto row = value.toObject();
-        const auto images = row["image_urls"].toObject();
-        if (row["id"].toInteger() <= 0 || !row["total_bookmarks"].isDouble() ||
-            row["width"].toInt() <= 0 || row["height"].toInt() <= 0 || !images["medium"].isString()) {
-            failCrawl("Pixiv returned an incomplete artwork record. Saved Decks are unchanged.");
-            return;
-        }
-        works << QVariantMap{{"id", row["id"].toInteger()}, {"title",row["title"].toString()},
-            {"artist",row["user"].toObject()["name"].toString()}, {"bookmarks",row["total_bookmarks"].toInteger()},
-            {"width",row["width"].toInt()}, {"height",row["height"].toInt()},
-            {"pages",row["page_count"].toInt(1)},
-            {"r18",row["x_restrict"].toInt(0) >= 1 || row["sanity_level"].toInt(0) >= 6},
-            {"thumbnail",images["medium"].toString()},
-            {"full",images["large"].toString(images["medium"].toString())},
-            {"avatar",row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString()}};
+    if (!parseWorks(rows, &works)) {
+        failCrawl("Pixiv returned an incomplete artwork record. Saved Decks are unchanged.");
+        return;
     }
 
     bool gap = window.gap;
@@ -403,10 +417,13 @@ bool DeckCore::savePage(const Window &window, const QVariantList &works, const Q
     }
     for (const auto &value : works) {
         const auto work = value.toMap();
-        ok = ok && exec("INSERT INTO works(id,bookmarks,metadata) VALUES(?,?,?) "
-                        "ON CONFLICT(id) DO UPDATE SET bookmarks=excluded.bookmarks,metadata=excluded.metadata",
-                        {work["id"],work["bookmarks"],QJsonDocument::fromVariant(work).toJson(QJsonDocument::Compact)});
-        ok = ok && exec("INSERT OR IGNORE INTO deck_works(deck_id,work_id) VALUES(?,?)", {id,work["id"]});
+        ok = ok && exec("INSERT INTO works(id,bookmarks,metadata,created) VALUES(?,?,?,?) "
+                        "ON CONFLICT(id) DO UPDATE SET bookmarks=excluded.bookmarks,"
+                        "metadata=excluded.metadata,created=excluded.created",
+                        {work["id"],work["bookmarks"],QJsonDocument::fromVariant(work).toJson(QJsonDocument::Compact),
+                         work["created"]});
+        ok = ok && exec("INSERT OR IGNORE INTO deck_works(deck_id,work_id,first_seen) VALUES(?,?,?)",
+                        {id,work["id"],nextTimestamp()});
     }
     if (window.id == 0) {
         ok = ok && exec("INSERT INTO crawl_windows(deck_id,start_date,end_date,next_offset,state,gap) "
@@ -491,5 +508,190 @@ void DeckCore::failCrawl(const QString &message) {
     m_crawling = false;
     m_activeDeck = 0;
     emit failed(message);
+}
+
+int DeckCore::newCount(qint64 deckId) const {
+    if (!m_db.isOpen()) return 0;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT COUNT(*) FROM deck_works dw JOIN decks d ON d.id=dw.deck_id "
+                  "WHERE d.id=? AND d.last_viewed_at IS NOT NULL AND dw.first_seen > d.last_viewed_at");
+    query.addBindValue(deckId);
+    if (!query.exec() || !query.next()) return 0;
+    return query.value(0).toInt();
+}
+
+QString DeckCore::lastViewedAt(qint64 deckId) const {
+    if (!m_db.isOpen()) return {};
+    QSqlQuery query(m_db);
+    query.prepare("SELECT last_viewed_at FROM decks WHERE id=?");
+    query.addBindValue(deckId);
+    if (!query.exec() || !query.next()) return {};
+    return query.value(0).toString();
+}
+
+void DeckCore::markDeckViewed(qint64 deckId) {
+    if (!m_db.isOpen() || deckId <= 0) return;
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE decks SET last_viewed_at=? WHERE id=?");
+    query.addBindValue(nextTimestamp());
+    query.addBindValue(deckId);
+    query.exec();
+}
+
+void DeckCore::refresh(qint64 deckId, QByteArray accessToken) {
+    if (!m_storageError.isEmpty() || deckId <= 0 || accessToken.isEmpty()) return;
+    if (m_refreshQueue.contains(deckId) || (m_refreshing && m_refresh.deckId == deckId)) return;
+    m_refreshToken = accessToken;
+    m_refreshQueue << deckId;
+    pumpRefresh();
+}
+
+void DeckCore::refreshAll(QByteArray accessToken) {
+    if (!m_storageError.isEmpty() || accessToken.isEmpty()) return;
+    m_refreshToken = accessToken;
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT id FROM decks WHERE status!='indexing' ORDER BY id DESC")) return;
+    QList<qint64> ids;
+    while (query.next()) ids << query.value(0).toLongLong();
+    query.finish();
+    for (const qint64 id : ids) {
+        if (!m_refreshQueue.contains(id) && !(m_refreshing && m_refresh.deckId == id)) m_refreshQueue << id;
+    }
+    pumpRefresh();
+}
+
+void DeckCore::pumpRefresh() {
+    if (m_refreshing || m_refreshQueue.isEmpty()) return;
+    const qint64 deckId = m_refreshQueue.takeFirst();
+    QSqlQuery deck(m_db);
+    deck.prepare("SELECT tags FROM decks WHERE id=?");
+    deck.addBindValue(deckId);
+    if (!deck.exec() || !deck.next()) {
+        QTimer::singleShot(0, this, [this] { pumpRefresh(); });
+        return;
+    }
+    QString canonical = deck.value(0).toString();
+    deck.finish();
+    QSqlQuery newest(m_db);
+    newest.prepare("SELECT MAX(w.created) FROM works w JOIN deck_works dw ON dw.work_id=w.id "
+                   "WHERE dw.deck_id=?");
+    newest.addBindValue(deckId);
+    const QDate start = newest.exec() && newest.next()
+        ? QDate::fromString(newest.value(0).toString().left(10), Qt::ISODate) : QDate();
+    newest.finish();
+    if (!start.isValid()) {
+        QTimer::singleShot(0, this, [this] { pumpRefresh(); });
+        return;
+    }
+    QSqlQuery knownQuery(m_db);
+    knownQuery.prepare("SELECT work_id FROM deck_works WHERE deck_id=?");
+    knownQuery.addBindValue(deckId);
+    QSet<qint64> known;
+    if (knownQuery.exec()) while (knownQuery.next()) known.insert(knownQuery.value(0).toLongLong());
+    knownQuery.finish();
+
+    m_refresh = Refresh{};
+    m_refresh.deckId = deckId;
+    m_refresh.canonical = canonical;
+    m_refresh.start = start;
+    m_refresh.known = known;
+    m_refreshing = true;
+    requestRefreshPage();
+}
+
+void DeckCore::requestRefreshPage() {
+    QUrl url("https://app-api.pixiv.net/v1/search/illust");
+    QUrlQuery query;
+    query.addQueryItem("word", m_refresh.canonical.split(" + ").join(' '));
+    query.addQueryItem("search_target", "exact_match_for_tags");
+    query.addQueryItem("sort", "date_desc");
+    query.addQueryItem("filter", "for_ios");
+    query.addQueryItem("start_date", m_refresh.start.toString(Qt::ISODate));
+    query.addQueryItem("end_date", QDate::currentDate().toString(Qt::ISODate));
+    query.addQueryItem("offset", QString::number(m_refresh.nextOffset));
+    url.setQuery(query);
+    const QPointer<DeckCore> guard(this);
+    m_transport.send({url, "GET", {}, {{"Authorization", "Bearer " + m_refreshToken}}},
+        [guard](Response response) {
+            if (!guard) return;
+            guard->handleRefreshPage(response);
+        });
+}
+
+void DeckCore::handleRefreshPage(const Response &response) {
+    if (!m_refreshing) return;
+    if (response.status != 200 || response.networkError) {
+        // Catch-up is quiet and non-destructive: keep the index and try next time.
+        finishRefresh();
+        return;
+    }
+    const auto doc = QJsonDocument::fromJson(response.body);
+    if (!doc.isObject() || !doc.object()["illusts"].isArray()) { finishRefresh(); return; }
+    const auto rows = doc.object()["illusts"].toArray();
+    if (rows.isEmpty()) { finishRefresh(); return; }
+    QVariantList works;
+    if (!parseWorks(rows, &works)) { finishRefresh(); return; }
+
+    int fresh = 0;
+    bool ok = m_db.transaction();
+    for (const auto &value : works) {
+        const auto work = value.toMap();
+        const qint64 id = work["id"].toLongLong();
+        ok = ok && [&] {
+            QSqlQuery insert(m_db);
+            insert.prepare("INSERT INTO works(id,bookmarks,metadata,created) VALUES(?,?,?,?) "
+                           "ON CONFLICT(id) DO UPDATE SET bookmarks=excluded.bookmarks,"
+                           "metadata=excluded.metadata,created=excluded.created");
+            insert.addBindValue(id);
+            insert.addBindValue(work["bookmarks"]);
+            insert.addBindValue(QJsonDocument::fromVariant(work).toJson(QJsonDocument::Compact));
+            insert.addBindValue(work["created"]);
+            if (!insert.exec()) return false;
+            QSqlQuery link(m_db);
+            link.prepare("INSERT OR IGNORE INTO deck_works(deck_id,work_id,first_seen) VALUES(?,?,?)");
+            link.addBindValue(m_refresh.deckId);
+            link.addBindValue(id);
+            link.addBindValue(nextTimestamp());
+            return link.exec();
+        }();
+        if (!ok) break;
+        if (!m_refresh.known.contains(id)) {
+            m_refresh.known.insert(id);
+            ++fresh;
+            ++m_refresh.inserted;
+        }
+    }
+    if (!ok || !m_db.commit()) {
+        m_db.rollback();
+        m_storageError = "Could not save new works. Check available disk space.";
+        finishRefresh();
+        return;
+    }
+
+    int nextOffset = -1;
+    const QString nextUrl = doc.object()["next_url"].toString();
+    if (!nextUrl.isEmpty()) {
+        const QUrl next(nextUrl);
+        const QUrlQuery nextQuery(next);
+        bool valid = false;
+        nextOffset = nextQuery.queryItemValue("offset").toInt(&valid);
+        if (!valid) nextOffset = -1;
+    }
+    const bool more = fresh > 0 && nextOffset > m_refresh.nextOffset &&
+                      m_refresh.pages + 1 < kRefreshPageLimit;
+    if (!more) { finishRefresh(); return; }
+    m_refresh.nextOffset = nextOffset;
+    ++m_refresh.pages;
+    requestRefreshPage();
+}
+
+void DeckCore::finishRefresh() {
+    if (!m_refreshing) return;
+    const qint64 deckId = m_refresh.deckId;
+    const int inserted = m_refresh.inserted;
+    m_refreshing = false;
+    m_refresh = Refresh{};
+    emit deckRefreshed(deckId, inserted);
+    QTimer::singleShot(0, this, [this] { pumpRefresh(); });
 }
 } // namespace dekki

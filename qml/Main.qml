@@ -321,6 +321,18 @@ ApplicationWindow {
                             }
                         }
                         Rectangle {
+                            anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 8
+                            visible: card.modelData.isNew === true
+                            width: newLabel.implicitWidth + 14; height: 18; radius: 9
+                            color: win.light ? "#e6ffffff" : "#e60c0c0c"
+                            border.color: win.hairline; border.width: 1
+                            Text {
+                                id: newLabel
+                                anchors.centerIn: parent; text: "NEW"
+                                color: win.ink; font.pixelSize: 9; font.letterSpacing: 0.8
+                            }
+                        }
+                        Rectangle {
                             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                             height: 36; radius: 6
                             color: win.light ? "#ccf4f4f4" : "#cc0c0c0c"
@@ -390,6 +402,11 @@ ApplicationWindow {
                         }
                         Text {
                             text: appController.artworks.length + " works · " + win.deckStatusLabel(appController.deckStatus)
+                            color: win.muted; font.pixelSize: 12
+                        }
+                        Text {
+                            visible: appController.newCount > 0
+                            text: appController.newCount + " new since your last visit"
                             color: win.muted; font.pixelSize: 12
                         }
                     }

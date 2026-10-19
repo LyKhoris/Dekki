@@ -47,11 +47,12 @@ public:
     }
 };
 
-static QJsonObject work(qint64 id, int bookmarks, bool r18 = false)
+static QJsonObject work(qint64 id, int bookmarks, bool r18 = false,
+                        const QString &created = QStringLiteral("2026-01-01"))
 {
     return QJsonObject{{"id", id}, {"title", QString("Work %1").arg(id)},
         {"total_bookmarks", bookmarks}, {"width", 600}, {"height", 900}, {"page_count", 1},
-        {"x_restrict", r18 ? 1 : 0}, {"sanity_level", r18 ? 6 : 2},
+        {"create_date", created}, {"x_restrict", r18 ? 1 : 0}, {"sanity_level", r18 ? 6 : 2},
         {"user", QJsonObject{{"name", "Artist"},
             {"profile_image_urls", QJsonObject{{"px_170x170", "https://i.pximg.net/user/artist_170.jpg"}}}}},
         {"image_urls", QJsonObject{
@@ -358,6 +359,114 @@ private slots:
         QCOMPARE(record["thumbnail"].toString(), QString("https://i.pximg.net/c/540x540_70/img-master/x.jpg"));
         QCOMPARE(record["full"].toString(), QString("https://i.pximg.net/img-master/x_master1200.jpg"));
         QCOMPARE(record["avatar"].toString(), QString("https://i.pximg.net/user/artist_170.jpg"));
+    }
+    void cardsStreamIntoRankedOrderWhileIndexing() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const int offset = QUrlQuery(request.url).queryItemValue("offset").toInt();
+            if (offset == 0) return page(0, 2, 2);
+            return page(2, 2, -1);
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(10);
+        QSignalSpy progress(&core, &dekki::DeckCore::deckProgress);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("streaming", "test-access");
+        QTRY_VERIFY(progress.size() >= 1);
+        const qint64 id = progress.first().first().toLongLong();
+        QVERIFY(core.works(id).size() >= 1);
+        QTRY_COMPARE(finished.size(), 1);
+        const auto works = core.works(id);
+        QCOMPARE(works.size(), 4);
+        for (int i = 1; i < works.size(); ++i) {
+            QVERIFY(works[i - 1].toMap()["bookmarks"].toInt() >= works[i].toMap()["bookmarks"].toInt());
+        }
+    }
+    void shallowRefreshAddsNewWorksAndCountsThemSinceLastVisit() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const QUrlQuery query(request.url);
+            if (query.queryItemValue("start_date") == "2026-01-02") {
+                if (query.queryItemValue("offset") == "0") {
+                    const QJsonArray rows{work(3, 2000, false, "2026-03-01"),
+                                          work(2, 500, false, "2026-01-02")};
+                    QJsonObject object{{"illusts", rows}};
+                    object["next_url"] = "https://app-api.pixiv.net/v1/search/illust?offset=2";
+                    return dekki::Response{200, QJsonDocument(object).toJson()};
+                }
+                const QJsonArray known{work(1, 100, false, "2026-01-01")};
+                return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", known}}).toJson()};
+            }
+            const QJsonArray rows{work(1, 100, false, "2026-01-01"),
+                                  work(2, 500, false, "2026-01-02")};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("fresh", "test-access");
+        QTRY_COMPARE(finished.size(), 1);
+        const qint64 id = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.works(id).size(), 2);
+        QCOMPARE(core.newCount(id), 0);
+        QVERIFY(core.lastViewedAt(id).isEmpty());
+        core.markDeckViewed(id);
+        QVERIFY(!core.lastViewedAt(id).isEmpty());
+        const auto viewedAt = core.lastViewedAt(id);
+        transport.requests.clear();
+        QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+        core.refresh(id, "test-access");
+        QTRY_COMPARE(refreshed.size(), 1);
+        QCOMPARE(refreshed[0][0].toLongLong(), id);
+        QCOMPARE(refreshed[0][1].toInt(), 1);
+        QCOMPARE(core.works(id).size(), 3);
+        QCOMPARE(core.works(id).first().toMap()["id"].toLongLong(), qint64(3));
+        QVERIFY(core.works(id).first().toMap()["firstSeen"].toString() > viewedAt);
+        QCOMPARE(core.newCount(id), 1);
+        QCOMPARE(transport.requests.size(), 2);
+        for (const auto &request : transport.requests) {
+            const QUrlQuery query(request.url);
+            QCOMPARE(query.queryItemValue("start_date"), QString("2026-01-02"));
+            QVERIFY(!request.url.path().contains("ajax"));
+        }
+        QCOMPARE(QUrlQuery(transport.requests.at(1).url).queryItemValue("offset"), QString("2"));
+        // A second catch-up immediately after the first finds nothing new.
+        refreshed.clear();
+        transport.requests.clear();
+        core.refresh(id, "test-access");
+        QTRY_COMPARE(refreshed.size(), 1);
+        QCOMPARE(refreshed[0][1].toInt(), 0);
+        QCOMPARE(transport.requests.size(), 1);
+    }
+    void refreshAllCatchesUpEverySettledDeck() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const QUrlQuery query(request.url);
+            const QString word = query.queryItemValue("word");
+            const bool initial = query.queryItemValue("start_date") == "2007-09-30";
+            const qint64 first = word == "a" ? 1 : 101;
+            const QJsonArray rows{work(first, 100), work(first + 1, 90)};
+            if (initial) return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("a", "test-access");
+        QTRY_COMPARE(finished.size(), 1);
+        core.search("b", "test-access");
+        QTRY_COMPARE(finished.size(), 2);
+        QCOMPARE(core.decks().size(), 2);
+        transport.requests.clear();
+        QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+        core.refreshAll("test-access");
+        QTRY_COMPARE(refreshed.size(), 2);
+        QCOMPARE(transport.requests.size(), 2);
+        QCOMPARE(core.works(core.decks().at(0).toMap()["id"].toLongLong()).size(), 2);
+        QCOMPARE(core.works(core.decks().at(1).toMap()["id"].toLongLong()).size(), 2);
     }
     void paletteIsStoredOnceAndSurvivesRestart() {
         QTemporaryDir dir;

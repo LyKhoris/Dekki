@@ -281,6 +281,32 @@ placeholder until #6, actions are still hover/count only until #12, the overlay
 hides on scroll direction rather than an idle timer, and the zoom still reads
 the thumbnail tier until #10 adds the progressive full-resolution swap.
 
+## Freshness validation (2026-10-19)
+
+`core_test` covers the streaming and catch-up behaviour through the transport
+seam:
+
+- **Streaming:** a two-page crawl with a small pacing delay emits progress after
+  the first page while the Deck is still indexing. Works are present before the
+  crawl finishes, and the final list is ordered by bookmark count.
+- **Shallow refresh:** after a completed Deck is viewed, a refresh queries with
+  `start_date` equal to the newest stored `create_date`. It inserts one new
+  work, updates the known work that also appears, continues to the next page
+  while new IDs are found, and stops on the first page containing only known
+  IDs. The recorded request offsets are `0` then `2`; no detail/AJAX endpoint is
+  used.
+- **New since last visit:** `markDeckViewed` records a strictly monotonic
+  timestamp, so a work inserted immediately afterwards is counted. `newCount`
+  reports 1, and the new work's `firstSeen` is later than `lastViewedAt`. A
+  second catch-up makes one request, inserts nothing, and emits `new` = 0.
+- **Launch catch-up:** two settled Decks are queued through `refreshAll`; each
+  makes exactly one shallow request and both keep their stored works.
+
+The shell binds the result: an open Deck reloads its works on every refresh,
+`isNew` is derived per work from `firstSeen > lastViewedAt`, and the header shows
+*"N new since your last visit"* with a small `NEW` badge on the cards. A
+brand-new Deck has no previous visit, so it shows no badges.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by
@@ -292,7 +318,7 @@ tag refreshes/merges without creating a duplicate. The header reports
 and avatars are fetched at render size and cached under an LRU cap; palettes are
 extracted once and stored with the work.
 
-There is no multi-Deck crawl queue, shallow freshness refresh, autocomplete,
+There is no multi-Deck crawl queue, autocomplete,
 full-resolution reader, page navigation, Keep actions, ambient theming, deal
 animation, or packaging yet. The reader is explicitly labelled
 **Thumbnail preview**. Those features remain in the downstream tickets.

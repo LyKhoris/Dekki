@@ -45,6 +45,10 @@ The stack was decided in issue #1. Spike findings:
   found later — it never claims completeness it can't prove.
 - **Bookmark counts come free.** Pixiv's tag-search response includes
   `total_bookmarks`, so ranking never needs a second, ban-prone per-work pass.
+- **Live and current.** Cards stream into their ranked positions as pages land.
+  Opening a Deck or launching the app quietly catches up each settled Deck with
+  a shallow `start_date` query; arrivals carry a `NEW` badge and the header
+  reports *"N new since your last visit"*.
 - **Cards, not a gallery.** Borderless full-art cards at true aspect ratio in a
   masonry grid. Clicking a card lifts it to the centre and zooms it — no card
   back, no flip, no 3D.
