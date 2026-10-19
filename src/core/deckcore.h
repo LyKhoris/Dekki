@@ -33,7 +33,8 @@ public:
     QString homeSort() const;
     void setHomeSort(const QString &sort);
     void setDeckPinned(qint64 deckId, bool pinned);
-    QVariantList works(qint64 deckId, bool includeR18 = false) const;
+    QVariantList works(qint64 deckId, bool includeR18 = false, bool keptOnly = false) const;
+    void setKept(qint64 workId, bool kept);
     void savePalette(qint64 workId, QVariantList colours);
     QString storageError() const { return m_storageError; }
 signals:

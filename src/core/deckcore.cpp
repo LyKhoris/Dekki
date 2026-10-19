@@ -82,7 +82,7 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT, "
         "sort TEXT NOT NULL DEFAULT 'popular', pinned INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, "
-        "metadata TEXT NOT NULL, created TEXT, palette TEXT)",
+        "metadata TEXT NOT NULL, created TEXT, palette TEXT, kept INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
         "work_id INTEGER REFERENCES works(id), first_seen TEXT NOT NULL DEFAULT "
         "(strftime('%Y-%m-%d %H:%M:%f','now')), position INTEGER NOT NULL DEFAULT 0, "
@@ -119,6 +119,7 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     if (!hasColumn("deck_works", "position") && !addColumn("deck_works", "position", "INTEGER NOT NULL DEFAULT 0")) return;
     if (!hasColumn("works", "palette") && !addColumn("works", "palette", "TEXT")) return;
     if (!hasColumn("works", "created") && !addColumn("works", "created", "TEXT")) return;
+    if (!hasColumn("works", "kept") && !addColumn("works", "kept", "INTEGER NOT NULL DEFAULT 0")) return;
 }
 
 DeckCore::~DeckCore() {
@@ -188,15 +189,15 @@ void DeckCore::setDeckPinned(qint64 deckId, bool pinned) {
     query.exec();
 }
 
-QVariantList DeckCore::works(qint64 id, bool includeR18) const {
+QVariantList DeckCore::works(qint64 id, bool includeR18, bool keptOnly) const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
     query.prepare(deckSort(id) == "custom"
-        ? "SELECT w.metadata,w.palette,dw.first_seen FROM works w "
+        ? "SELECT w.metadata,w.palette,dw.first_seen,w.kept FROM works w "
           "JOIN deck_works dw ON dw.work_id=w.id WHERE dw.deck_id=? "
           "ORDER BY dw.position ASC,w.id ASC"
-        : "SELECT w.metadata,w.palette,dw.first_seen FROM works w "
+        : "SELECT w.metadata,w.palette,dw.first_seen,w.kept FROM works w "
           "JOIN deck_works dw ON dw.work_id=w.id WHERE dw.deck_id=? "
           "ORDER BY w.bookmarks DESC,w.id DESC");
     query.addBindValue(id);
@@ -204,13 +205,25 @@ QVariantList DeckCore::works(qint64 id, bool includeR18) const {
     while (query.next()) {
         auto work = QJsonDocument::fromJson(query.value(0).toByteArray()).object().toVariantMap();
         if (!includeR18 && work["r18"].toBool()) continue;
+        const bool kept = query.value(3).toBool();
+        if (keptOnly && !kept) continue;
         const QString palette = query.value(1).toString();
         work["palette"] = palette.isEmpty() ? QVariantList{}
                                             : QJsonDocument::fromJson(palette.toUtf8()).toVariant().toList();
         work["firstSeen"] = query.value(2).toString();
+        work["kept"] = kept;
         result << work;
     }
     return result;
+}
+
+void DeckCore::setKept(qint64 workId, bool kept) {
+    if (!m_db.isOpen() || workId <= 0) return;
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE works SET kept=? WHERE id=?");
+    query.addBindValue(kept ? 1 : 0);
+    query.addBindValue(workId);
+    query.exec();
 }
 
 void DeckCore::savePalette(qint64 workId, QVariantList colours) {

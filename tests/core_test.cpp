@@ -699,6 +699,53 @@ private slots:
         dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
         QCOMPARE(reopened.works(deckId).first().toMap()["palette"].toList().size(), 2);
     }
+    void keptFlagIsSharedAcrossDecksAndFiltersEachDeck() {
+        QTemporaryDir dir;
+        qint64 firstDeck = 0;
+        qint64 secondDeck = 0;
+        {
+            ScriptedTransport transport;
+            transport.handler = [](const dekki::Request &request) {
+                const QString word = QUrlQuery(request.url).queryItemValue("word");
+                QJsonArray rows;
+                if (word == "a") rows << work(1, 300) << work(2, 200);
+                else rows << work(1, 300) << work(3, 100);
+                return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+            };
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            core.search("a", "test-access");
+            QTRY_COMPARE(finished.size(), 1);
+            firstDeck = core.decks().first().toMap()["id"].toLongLong();
+            core.search("b", "test-access");
+            QTRY_COMPARE(finished.size(), 2);
+            secondDeck = core.decks().first().toMap()["id"].toLongLong();
+            QCOMPARE(core.works(firstDeck).size(), 2);
+            QCOMPARE(core.works(secondDeck).size(), 2);
+            core.setKept(1, true);
+            const auto first = core.works(firstDeck);
+            QCOMPARE(first.size(), 2);
+            QVERIFY(first.at(0).toMap()["id"].toLongLong() == 1 ? first.at(0).toMap()["kept"].toBool()
+                                                               : first.at(1).toMap()["kept"].toBool());
+            QCOMPARE(core.works(firstDeck, false, true).size(), 1);
+            QCOMPARE(core.works(firstDeck, false, true).first().toMap()["id"].toLongLong(), qint64(1));
+            // Shared work store: the same work is kept in the other Deck too.
+            const auto second = core.works(secondDeck);
+            QCOMPARE(second.size(), 2);
+            QVERIFY(second.at(0).toMap()["id"].toLongLong() == 1 ? second.at(0).toMap()["kept"].toBool()
+                                                                 : second.at(1).toMap()["kept"].toBool());
+            QCOMPARE(core.works(secondDeck, false, true).size(), 1);
+        }
+        FakeTransport transport;
+        dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
+        QCOMPARE(reopened.works(firstDeck, false, true).size(), 1);
+        QCOMPARE(reopened.works(secondDeck, false, true).size(), 1);
+        QCOMPARE(reopened.works(firstDeck).size(), 2);
+        reopened.setKept(1, false);
+        QVERIFY(reopened.works(firstDeck, false, true).isEmpty());
+        QCOMPARE(reopened.works(firstDeck).size(), 2);
+    }
     void imageCacheFetchesEachAssetOnceAndExtractsItsPaletteOnce() {
         QTemporaryDir dir;
         ScriptedTransport transport;
