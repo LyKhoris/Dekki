@@ -6,12 +6,14 @@
 #include <QObject>
 #include <QReadWriteLock>
 #include <QUrl>
+#include <QTimer>
 
 namespace dekki {
 class ImageCache;
 class Controller : public QObject {
     Q_OBJECT
     Q_PROPERTY(dekki::Settings *settings READ settings CONSTANT)
+    Q_PROPERTY(QVariantList searchSuggestions READ searchSuggestions NOTIFY suggestionsChanged)
     Q_PROPERTY(QVariantList library READ library NOTIFY changed)
     Q_PROPERTY(QVariantList artworks READ artworks NOTIFY changed)
     Q_PROPERTY(QString deckName READ deckName NOTIFY changed)
@@ -26,6 +28,9 @@ class Controller : public QObject {
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
 public:
     Controller(DeckCore &core, Session &session, ImageCache *images = nullptr, QObject *parent = nullptr);
+    QVariantList searchSuggestions() const { return m_suggestions; }
+    Q_INVOKABLE void suggest(QString text);
+    Q_INVOKABLE void refresh();
     Settings *settings() { return &m_settings; }
     QVariantList library() const { return m_library; }
     QVariantList artworks() const { return m_artworks; }
@@ -54,7 +59,12 @@ private:
     void annotateNew(QVariantList &works);
 signals:
     void changed();
+    void suggestionsChanged();
 private:
+    void updateSuggestions();
+    QString m_searchText, m_tagQuery;
+    QVariantList m_suggestions, m_remoteTags;
+    QTimer m_suggestTimer;
     Settings m_settings;
     DeckCore &m_core;
     Session &m_session;

@@ -11,6 +11,16 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
         sortArtworks(); emit changed();
     });
+    m_suggestTimer.setSingleShot(true);
+    m_suggestTimer.setInterval(350);
+    connect(&m_suggestTimer, &QTimer::timeout, this, [this] {
+        m_core.suggestTags(m_tagQuery, m_session.accessToken());
+    });
+    connect(&core, &DeckCore::tagsSuggested, this, [this](QString query, QVariantList rows) {
+        if (query != m_tagQuery) return;
+        m_remoteTags = rows;
+        updateSuggestions();
+    });
     m_message = core.storageError();
     reloadLibrary();
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
@@ -64,8 +74,18 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     connect(&core, &DeckCore::failed, this, [this](QString message) {
         m_busy = false; m_message = message; emit changed();
     });
+    connect(&core, &DeckCore::sessionRequired, &session, &Session::requireLogin);
     connect(&session, &Session::changed, this, [this] {
-        if (!m_session.signedIn()) { m_caughtUp = false; return; }
+        if (!m_session.signedIn()) {
+            m_caughtUp = false;
+            m_core.pause();
+            m_busy = false;
+            m_suggestTimer.stop();
+            m_remoteTags.clear();
+            updateSuggestions();
+            emit changed();
+            return;
+        }
         if (m_session.busy() || m_busy) return;
         m_core.resume(m_session.accessToken());
         if (!m_caughtUp) {
@@ -179,5 +199,41 @@ void Controller::setShowR18(bool show) {
 void Controller::home() {
     m_deckId = 0; m_artworks.clear(); m_deckName.clear();
     m_deckStatus.clear(); m_indexedCount = 0; m_newCount = 0; emit changed();
+}
+void Controller::suggest(QString text) {
+    m_searchText = text;
+    m_tagQuery = text.section('+', -1).trimmed();
+    m_remoteTags.clear();
+    m_core.suggestTags({}, {}); // Invalidate responses to the previous edit immediately.
+    updateSuggestions();
+    m_suggestTimer.start();
+}
+void Controller::updateSuggestions() {
+    m_suggestions.clear();
+    for (const auto &value : m_library) {
+        const auto deck = value.toMap();
+        if (!m_searchText.trimmed().isEmpty() &&
+            !deck["name"].toString().contains(m_searchText.trimmed(), Qt::CaseInsensitive) &&
+            !deck["tags"].toString().contains(m_searchText.trimmed(), Qt::CaseInsensitive)) continue;
+        m_suggestions << QVariantMap{{"kind", "Deck"}, {"label", deck["name"]},
+            {"tags", deck["tags"]}, {"deckId", deck["id"]}, {"count", deck["count"]}};
+    }
+    for (const auto &tags : m_core.recentSearches()) {
+        if (!m_searchText.trimmed().isEmpty() && !tags.contains(m_searchText.trimmed(), Qt::CaseInsensitive)) continue;
+        m_suggestions << QVariantMap{{"kind", "Recent"}, {"label", tags}, {"tags", tags}, {"count", -1}};
+    }
+    const auto plus = m_searchText.lastIndexOf('+');
+    const auto prefix = plus < 0 ? QString() : m_searchText.left(plus + 1) + " ";
+    for (const auto &value : m_remoteTags) {
+        auto row = value.toMap();
+        row["kind"] = "Pixiv";
+        row["label"] = row["tag"];
+        row["tags"] = prefix + row["tag"].toString();
+        m_suggestions << row;
+    }
+    emit suggestionsChanged();
+}
+void Controller::refresh() {
+    if (m_deckId) m_core.refresh(m_deckId, m_session.accessToken());
 }
 } // namespace dekki
