@@ -865,6 +865,54 @@ private slots:
         QCOMPARE(core.works(core.decks().at(0).toMap()["id"].toLongLong()).size(), 2);
         QCOMPARE(core.works(core.decks().at(1).toMap()["id"].toLongLong()).size(), 2);
     }
+    void draggingSwitchesToCustomOrderAndStoresIt() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const QUrlQuery query(request.url);
+            if (query.queryItemValue("start_date") == "2026-01-03") {
+                const QJsonArray rows{work(4, 400, false, "2026-03-01"),
+                                      work(3, 100, false, "2026-01-03")};
+                return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+            }
+            const QJsonArray rows{work(1, 300, false, "2026-01-01"),
+                                  work(2, 200, false, "2026-01-02"),
+                                  work(3, 100, false, "2026-01-03")};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        qint64 id = 0;
+        {
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            core.search("custom", "test-access");
+            QTRY_COMPARE(finished.size(), 1);
+            id = core.decks().first().toMap()["id"].toLongLong();
+            QCOMPARE(core.deckSort(id), QString("popular"));
+            QCOMPARE(core.works(id).size(), 3);
+            // Dropping the oldest card in front of the top-ranked one wins.
+            core.moveWork(id, 3, 1);
+            QCOMPARE(core.deckSort(id), QString("custom"));
+            auto works = core.works(id);
+            QCOMPARE(works.size(), 3);
+            QCOMPARE(works[0].toMap()["id"].toLongLong(), qint64(3));
+            QCOMPARE(works[1].toMap()["id"].toLongLong(), qint64(1));
+            QCOMPARE(works[2].toMap()["id"].toLongLong(), qint64(2));
+            // New arrivals append after the manual order, never re-sort it.
+            QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+            core.refresh(id, "test-access");
+            QTRY_COMPARE(refreshed.size(), 1);
+            works = core.works(id);
+            QCOMPARE(works.size(), 4);
+            QCOMPARE(works[0].toMap()["id"].toLongLong(), qint64(3));
+            QCOMPARE(works[3].toMap()["id"].toLongLong(), qint64(4));
+        }
+        dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
+        QCOMPARE(reopened.deckSort(id), QString("custom"));
+        const auto works = reopened.works(id);
+        QCOMPARE(works.first().toMap()["id"].toLongLong(), qint64(3));
+        QCOMPARE(works.last().toMap()["id"].toLongLong(), qint64(4));
+    }
     void paletteIsStoredOnceAndSurvivesRestart() {
         QTemporaryDir dir;
         FakeTransport transport;

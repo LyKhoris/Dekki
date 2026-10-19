@@ -54,12 +54,14 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     const QStringList schema = {
         "PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 3000",
         "CREATE TABLE IF NOT EXISTS decks (id INTEGER PRIMARY KEY, tags TEXT NOT NULL UNIQUE, "
-        "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT)",
+        "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT, "
+        "sort TEXT NOT NULL DEFAULT 'popular')",
         "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, "
         "metadata TEXT NOT NULL, created TEXT, palette TEXT)",
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
         "work_id INTEGER REFERENCES works(id), first_seen TEXT NOT NULL DEFAULT "
-        "(strftime('%Y-%m-%d %H:%M:%f','now')), PRIMARY KEY(deck_id, work_id))",
+        "(strftime('%Y-%m-%d %H:%M:%f','now')), position INTEGER NOT NULL DEFAULT 0, "
+        "PRIMARY KEY(deck_id, work_id))",
         "CREATE TABLE IF NOT EXISTS recent_searches (tags TEXT PRIMARY KEY, searched_at INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS crawl_windows (id INTEGER PRIMARY KEY, deck_id INTEGER NOT NULL "
         "REFERENCES decks(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL, "
@@ -87,6 +89,8 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     };
     if (!hasColumn("decks", "status") && !addColumn("decks", "status", "TEXT NOT NULL DEFAULT 'indexing'")) return;
     if (!hasColumn("decks", "last_viewed_at") && !addColumn("decks", "last_viewed_at", "TEXT")) return;
+    if (!hasColumn("decks", "sort") && !addColumn("decks", "sort", "TEXT NOT NULL DEFAULT 'popular'")) return;
+    if (!hasColumn("deck_works", "position") && !addColumn("deck_works", "position", "INTEGER NOT NULL DEFAULT 0")) return;
     if (!hasColumn("works", "palette") && !addColumn("works", "palette", "TEXT")) return;
     if (!hasColumn("works", "created") && !addColumn("works", "created", "TEXT")) return;
 }
@@ -122,9 +126,13 @@ QVariantList DeckCore::works(qint64 id, bool includeR18) const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
-    query.prepare("SELECT w.metadata,w.palette,dw.first_seen FROM works w "
-                  "JOIN deck_works dw ON dw.work_id=w.id "
-                  "WHERE dw.deck_id=? ORDER BY w.bookmarks DESC,w.id DESC");
+    query.prepare(deckSort(id) == "custom"
+        ? "SELECT w.metadata,w.palette,dw.first_seen FROM works w "
+          "JOIN deck_works dw ON dw.work_id=w.id WHERE dw.deck_id=? "
+          "ORDER BY dw.position ASC,w.id ASC"
+        : "SELECT w.metadata,w.palette,dw.first_seen FROM works w "
+          "JOIN deck_works dw ON dw.work_id=w.id WHERE dw.deck_id=? "
+          "ORDER BY w.bookmarks DESC,w.id DESC");
     query.addBindValue(id);
     if (!query.exec()) return result;
     while (query.next()) {
@@ -450,8 +458,9 @@ bool DeckCore::savePage(const Window &window, const QVariantList &works, const Q
                         "metadata=excluded.metadata,created=excluded.created",
                         {work["id"],work["bookmarks"],QJsonDocument::fromVariant(work).toJson(QJsonDocument::Compact),
                          work["created"]});
-        ok = ok && exec("INSERT OR IGNORE INTO deck_works(deck_id,work_id,first_seen) VALUES(?,?,?)",
-                        {id,work["id"],nextTimestamp()});
+        ok = ok && exec("INSERT OR IGNORE INTO deck_works(deck_id,work_id,first_seen,position) "
+                        "VALUES(?,?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM deck_works WHERE deck_id=?))",
+                        {id,work["id"],nextTimestamp(),id});
     }
     if (window.id == 0) {
         ok = ok && exec("INSERT INTO crawl_windows(deck_id,start_date,end_date,next_offset,state,gap) "
@@ -594,6 +603,48 @@ void DeckCore::markDeckViewed(qint64 deckId) {
     query.exec();
 }
 
+QString DeckCore::deckSort(qint64 deckId) const {
+    QSqlQuery query(m_db);
+    query.prepare("SELECT sort FROM decks WHERE id=?");
+    query.addBindValue(deckId);
+    if (!query.exec() || !query.next()) return "popular";
+    return query.value(0).toString();
+}
+
+void DeckCore::moveWork(qint64 deckId, qint64 workId, qint64 anchorWorkId) {
+    if (m_storageError.isEmpty() == false || deckId <= 0 || workId <= 0) return;
+    if (!m_db.transaction()) { m_storageError = "Could not reorder the Deck."; return; }
+    const bool custom = deckSort(deckId) == "custom";
+    QSqlQuery order(m_db);
+    order.prepare(custom
+        ? "SELECT work_id FROM deck_works WHERE deck_id=? ORDER BY position ASC,work_id ASC"
+        : "SELECT dw.work_id FROM deck_works dw JOIN works w ON w.id=dw.work_id "
+          "WHERE dw.deck_id=? ORDER BY w.bookmarks DESC,w.id DESC");
+    order.addBindValue(deckId);
+    QList<qint64> ids;
+    if (order.exec()) while (order.next()) ids << order.value(0).toLongLong();
+    order.finish();
+    if (!ids.contains(workId)) { m_db.rollback(); return; }
+    ids.removeAll(workId);
+    const int anchor = anchorWorkId == 0 ? -1 : ids.indexOf(anchorWorkId);
+    const int target = anchor < 0 ? ids.size() : anchor;
+    ids.insert(target, workId);
+    bool ok = true;
+    for (int i = 0; i < ids.size() && ok; ++i) {
+        QSqlQuery update(m_db);
+        update.prepare("UPDATE deck_works SET position=? WHERE deck_id=? AND work_id=?");
+        update.addBindValue(i);
+        update.addBindValue(deckId);
+        update.addBindValue(ids.at(i));
+        ok = update.exec();
+    }
+    QSqlQuery sort(m_db);
+    sort.prepare("UPDATE decks SET sort='custom' WHERE id=?");
+    sort.addBindValue(deckId);
+    ok = ok && sort.exec() && m_db.commit();
+    if (!ok) { m_db.rollback(); m_storageError = "Could not reorder the Deck."; }
+}
+
 void DeckCore::refresh(qint64 deckId, QByteArray accessToken) {
     if (!m_storageError.isEmpty() || deckId <= 0 || accessToken.isEmpty()) return;
     if (m_refreshQueue.contains(deckId) || (m_refreshing && m_refresh.deckId == deckId)) return;
@@ -715,10 +766,12 @@ void DeckCore::handleRefreshPage(const Response &response) {
             insert.addBindValue(work["created"]);
             if (!insert.exec()) return false;
             QSqlQuery link(m_db);
-            link.prepare("INSERT OR IGNORE INTO deck_works(deck_id,work_id,first_seen) VALUES(?,?,?)");
+            link.prepare("INSERT OR IGNORE INTO deck_works(deck_id,work_id,first_seen,position) "
+                         "VALUES(?,?,?,(SELECT COALESCE(MAX(position),-1)+1 FROM deck_works WHERE deck_id=?))");
             link.addBindValue(m_refresh.deckId);
             link.addBindValue(id);
             link.addBindValue(nextTimestamp());
+            link.addBindValue(m_refresh.deckId);
             return link.exec();
         }();
         if (!ok) break;

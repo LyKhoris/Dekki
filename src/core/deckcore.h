@@ -22,6 +22,9 @@ public:
     int newCount(qint64 deckId) const;
     QString lastViewedAt(qint64 deckId) const;
     void markDeckViewed(qint64 deckId);
+    QString deckSort(qint64 deckId) const;
+    // Moves a work before anchorWorkId (0 appends), switching the Deck to Custom.
+    void moveWork(qint64 deckId, qint64 workId, qint64 anchorWorkId);
     void setPacingMs(int ms) { m_pacingMs = ms; }
     void setBackoffMs(int ms) { m_backoffMs = ms; }
     QVariantList decks() const;

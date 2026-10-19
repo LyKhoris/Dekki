@@ -453,38 +453,121 @@ ApplicationWindow {
             clip: true; contentWidth: width; contentHeight: arrangement.total
             boundsBehavior: Flickable.StopAtBounds
             property var arrangement: pack(appController.artworks, width)
+            property var visibleModel: []
+            property int windowStart: -1
+            property int windowEnd: -1
             property real lastContentY: 0
             onContentYChanged: {
                 if (contentY > lastContentY + 6 && contentY > 32) deckLayer.chromeVisible = false
                 else if (contentY < lastContentY - 6) deckLayer.chromeVisible = true
                 lastContentY = contentY
+                updateWindow()
             }
+            onHeightChanged: updateWindow()
+            onArrangementChanged: updateWindow()
+            Component.onCompleted: updateWindow()
             function pack(works, viewWidth) {
                 const cols = Math.max(2, Math.floor((viewWidth - 24) / 250))
-                const gap = 8, margin = 12
+                const gap = 8, margin = 12, maxHeight = 580
                 const cw = Math.max(1, (viewWidth - margin * 2 - gap * (cols - 1)) / cols)
                 let heights = [], positions = []
                 for (let c = 0; c < cols; c++) heights.push(0)
                 for (let i = 0; i < works.length; i++) {
-                    let col = heights.indexOf(Math.min.apply(null, heights))
-                    let h = Math.min(580, Math.max(60, cw * works[i].height / works[i].width))
-                    positions.push({x: margin + col * (cw + gap), y: margin + heights[col], w: cw, h: h})
+                    const col = heights.indexOf(Math.min.apply(null, heights))
+                    const natural = cw * works[i].height / works[i].width
+                    const h = Math.min(maxHeight, Math.max(60, natural))
+                    const w = natural > maxHeight ? Math.max(1, h * works[i].width / works[i].height) : cw
+                    positions.push({x: margin + col * (cw + gap) + (cw - w) / 2,
+                                    y: margin + heights[col], w: w, h: h, tall: natural > maxHeight})
                     heights[col] += h + gap
                 }
                 return {positions: positions, total: Math.max.apply(null, heights) + margin}
             }
+            function lowerBound(y) {
+                const positions = arrangement.positions
+                let lo = 0, hi = positions.length
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1
+                    if (positions[mid].y + positions[mid].h < y) lo = mid + 1
+                    else hi = mid
+                }
+                return lo
+            }
+            function upperBound(y) {
+                const positions = arrangement.positions
+                let lo = 0, hi = positions.length
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1
+                    if (positions[mid].y > y) hi = mid
+                    else lo = mid + 1
+                }
+                return lo
+            }
+            function updateWindow() {
+                const positions = arrangement.positions
+                if (positions.length === 0) {
+                    windowStart = 0; windowEnd = 0; visibleModel = []; return
+                }
+                const lo = lowerBound(Math.max(0, contentY - 700))
+                const hi = upperBound(contentY + height + 700)
+                if (lo === windowStart && hi === windowEnd) return
+                windowStart = lo; windowEnd = hi
+                let indices = []
+                for (let i = lo; i < hi; i++) indices.push(i)
+                visibleModel = indices
+            }
+            function anchorAt(px, py) {
+                const positions = arrangement.positions
+                const lo = lowerBound(py - 320), hi = upperBound(py + 320)
+                let best = -1, bestDistance = Infinity
+                for (let i = lo; i < hi; i++) {
+                    const p = positions[i]
+                    const dx = px - (p.x + p.w / 2), dy = py - (p.y + p.h / 2)
+                    const distance = dx * dx + dy * dy
+                    if (distance < bestDistance) { bestDistance = distance; best = i }
+                }
+                return best >= 0 && best < appController.artworks.length ? appController.artworks[best].id : 0
+            }
             ScrollBar.vertical: ScrollBar { }
             Repeater {
-                model: appController.artworks
+                model: grid.visibleModel
                 delegate: AbstractButton {
                     id: card
-                    objectName: "artworkCard" + index
                     required property var modelData
-                    required property int index
-                    property var position: grid.arrangement.positions[index] || {x: 0, y: 0, w: 1, h: 1}
-                    x: position.x; y: position.y; width: position.w; height: position.h
-                    Accessible.name: modelData.title + " by " + modelData.artist + ", " + modelData.bookmarks + " bookmarks"
-                    onClicked: win.selected = index
+                    readonly property int artIndex: modelData
+                    readonly property var work: appController.artworks[artIndex] || ({ id: 0, title: "", artist: "", bookmarks: 0, palette: [], isNew: false })
+                    objectName: "artworkCard" + artIndex
+                    property var position: grid.arrangement.positions[artIndex] || {x: 0, y: 0, w: 1, h: 1}
+                    property bool suppressClick: false
+                    property bool dragging: false
+                    property real dragX: 0
+                    property real dragY: 0
+                    x: position.x + (dragHandler.active ? dragX : 0)
+                    y: position.y + (dragHandler.active ? dragY : 0)
+                    width: position.w; height: position.h
+                    z: dragHandler.active ? 10 : 0
+                    Accessible.name: work.title + " by " + work.artist + ", " + work.bookmarks + " bookmarks"
+                    onClicked: if (!suppressClick) win.selected = artIndex
+                    DragHandler {
+                        id: dragHandler
+                        target: null
+                        onActiveChanged: {
+                            if (active) {
+                                card.dragging = true; card.suppressClick = true
+                                card.dragX = 0; card.dragY = 0
+                            } else if (card.dragging) {
+                                card.dragging = false
+                                const px = card.position.x + card.dragX + card.width / 2
+                                const py = card.position.y + card.dragY + card.height / 2
+                                const anchor = grid.anchorAt(px, py)
+                                if (anchor !== card.work.id) appController.moveWork(card.work.id, anchor)
+                                Qt.callLater(function() { card.suppressClick = false })
+                            }
+                        }
+                        onTranslationChanged: {
+                            if (active) { card.dragX = translation.x; card.dragY = translation.y }
+                        }
+                    }
                     background: Rectangle {
                         radius: 6; color: win.light ? "#e6e6e6" : "#181818"
                         border.color: card.visualFocus ? win.ambientPrimary : "transparent"; border.width: 1
@@ -494,7 +577,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: card.y + card.height >= grid.contentY - 300 && card.y <= grid.contentY + grid.height + 300
                             sourceComponent: Image {
-                                source: "image://dekki/thumb/" + card.modelData.id
+                                source: "image://dekki/thumb/" + card.work.id
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true; sourceSize.width: Math.ceil(card.width * win.screen.devicePixelRatio)
                                 Text {
@@ -505,8 +588,8 @@ ApplicationWindow {
                         }
                         Rectangle {
                             anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 8
-                            objectName: "newRibbon" + card.index
-                            visible: card.modelData.isNew === true
+                            objectName: "newRibbon" + card.workIndex
+                            visible: card.work.isNew === true
                             width: newLabel.implicitWidth + 14; height: 18; radius: 9
                             color: win.light ? "#e6ffffff" : "#e60c0c0c"
                             border.color: win.hairline; border.width: 1
@@ -517,13 +600,25 @@ ApplicationWindow {
                             }
                         }
                         Rectangle {
+                            anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 8
+                            visible: card.position.tall === true
+                            width: 22; height: 18; radius: 9
+                            color: win.light ? "#e6ffffff" : "#e60c0c0c"
+                            border.color: win.hairline; border.width: 1
+                            Text {
+                                anchors.centerIn: parent; text: "↕"
+                                color: win.muted; font.pixelSize: 10
+                            }
+                            Accessible.name: "Very tall artwork, shown smaller"
+                        }
+                        Rectangle {
                             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                             height: 36; radius: 6
                             color: win.light ? "#ccf4f4f4" : "#cc0c0c0c"
                             visible: card.hovered || card.visualFocus
                             Text {
                                 anchors.centerIn: parent
-                                text: card.modelData.bookmarks.toLocaleString() + " bookmarks"
+                                text: card.work.bookmarks.toLocaleString() + " bookmarks"
                                 color: win.ink; font.pixelSize: 12
                             }
                             Behavior on opacity { NumberAnimation { duration: 120 } }
@@ -601,7 +696,7 @@ ApplicationWindow {
                     spacing: 8
                     Chip {
                         id: sortChip
-                        text: appController.settings.defaultSort[0].toUpperCase() + appController.settings.defaultSort.slice(1); checked: true
+                        text: appController.deckSort === "custom" ? "Custom" : appController.settings.defaultSort[0].toUpperCase() + appController.settings.defaultSort.slice(1); checked: true
                         Accessible.name: "Sort: " + text
                         onClicked: settingsDialog.open()
                     }

@@ -106,6 +106,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     });
 }
 void Controller::sortArtworks() {
+    if (m_deckSort == "custom") return;
     const auto sort = m_settings.defaultSort();
     std::stable_sort(m_artworks.begin(), m_artworks.end(), [sort](const QVariant &a, const QVariant &b) {
         const auto left = a.toMap(), right = b.toMap();
@@ -189,6 +190,7 @@ void Controller::openDeck(qint64 id) {
         if (deck["id"].toLongLong() == id) {
             m_deckId = id; m_deckName = deck["name"].toString();
             m_deckStatus = deck["status"].toString();
+            m_deckSort = m_core.deckSort(id);
             m_showR18 = false;
             m_newSince = m_core.lastViewedAt(id);
             m_artworks = m_core.works(id, m_showR18);
@@ -203,6 +205,15 @@ void Controller::openDeck(qint64 id) {
         }
     }
 }
+void Controller::moveWork(qint64 workId, qint64 anchorWorkId) {
+    if (m_deckId == 0 || workId == anchorWorkId) return;
+    m_core.moveWork(m_deckId, workId, anchorWorkId);
+    m_artworks = m_core.works(m_deckId, m_showR18);
+    annotateNew(m_artworks);
+    indexWorks(m_artworks);
+    m_deckSort = m_core.deckSort(m_deckId);
+    emit changed();
+}
 void Controller::setShowR18(bool show) {
     if (m_showR18 == show) return;
     m_showR18 = show;
@@ -216,7 +227,7 @@ void Controller::setShowR18(bool show) {
 }
 void Controller::home() {
     m_deckId = 0; m_artworks.clear(); m_deckName.clear();
-    m_deckStatus.clear(); m_indexedCount = 0; m_newCount = 0; emit changed();
+    m_deckStatus.clear(); m_indexedCount = 0; m_newCount = 0; m_deckSort = "popular"; emit changed();
 }
 void Controller::suggest(QString text) {
     m_searchText = text;
