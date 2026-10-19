@@ -223,7 +223,16 @@ void DeckCore::setKept(qint64 workId, bool kept) {
     query.prepare("UPDATE works SET kept=? WHERE id=?");
     query.addBindValue(kept ? 1 : 0);
     query.addBindValue(workId);
-    query.exec();
+    if (query.exec()) emit keptChanged(workId, kept);
+}
+
+QSet<qint64> DeckCore::keptWorkIds() const {
+    QSet<qint64> ids;
+    if (!m_db.isOpen() || !m_storageError.isEmpty()) return ids;
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT id FROM works WHERE kept=1")) return ids;
+    while (query.next()) ids.insert(query.value(0).toLongLong());
+    return ids;
 }
 
 void DeckCore::savePalette(qint64 workId, QVariantList colours) {

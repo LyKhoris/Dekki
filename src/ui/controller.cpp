@@ -21,6 +21,14 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     m_message = core.storageError();
     m_homeSort = core.homeSort();
     reloadLibrary();
+    if (m_images) {
+        // Kept art is exempt from LRU eviction. Seed the cache from the index at
+        // startup and refresh protection whenever Keep changes.
+        m_images->setProtectedWorkIds(m_core.keptWorkIds());
+        connect(&core, &DeckCore::keptChanged, this, [this](qint64, bool) {
+            if (m_images) m_images->setProtectedWorkIds(m_core.keptWorkIds());
+        });
+    }
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
         m_busy = false; m_message.clear(); reloadLibrary(); openDeck(id);
     });

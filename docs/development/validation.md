@@ -648,3 +648,45 @@ UI in this build, so "Keep survives Deck deletion" is not exercised here; the
 shared `works` row already holds the flag independently of `deck_works`. Custom
 manual order and grid virtualization remain issue #6, and the zoom was not
 rewritten.
+
+# #15 cache protection validation
+
+Cache eviction now consults the Keep set. `ImageCache` stores the owning
+`work_id` on every metadata row (avatars use `0`, meaning no owner), and
+`DeckCore::keptWorkIds()` supplies the protected set. `Controller` seeds it at
+construction and refreshes it from the `DeckCore::keptChanged` signal, so
+startup and every Keep toggle stay in sync. Existing cache databases are
+upgraded in place with `ALTER TABLE entries ADD COLUMN work_id INTEGER NOT NULL
+DEFAULT 0`; rows written before this change have no known owner, so they remain
+evictable until a later request touches them with a work id.
+
+**Cap-versus-Keep trade-off.** The LRU pass skips protected rows and keeps
+walking to unprotected ones. If protected files alone exceed the byte cap, the
+eviction loop runs out of eligible rows and the cache deliberately stays over
+budget. Kept art is never purged to honour the cap; the owner can clear Keep or
+delete the Deck to make the files evictable again. Unkeeping triggers an
+immediate eviction pass, so the store returns under budget as soon as enough
+unprotected rows exist.
+
+**Core evidence.** `core_test::imageCacheNeverEvictsKeptWorks` caches two works
+and an avatar, protects the oldest work, then shrinks the cap and inserts newer
+images. It asserts the protected file survives while the unprotected
+least-recently-used rows are evicted, that unkeeping it makes it the next
+victim, and that a cap smaller than the protected file is exceeded rather than
+purging it. `core_test::imageCacheMigratesMetadataWithoutWorkId` builds a
+pre-`work_id` cache database, reopens it through `ImageCache`, confirms the
+legacy row still counts toward usage, stores a new image, and verifies the
+`work_id` column was added. The existing Keep test also checks
+`DeckCore::keptWorkIds()` across a reopen and after unkeeping.
+
+**Integration evidence.**
+`ui_test::controllerKeepsKeptArtOutOfCacheEviction` indexes a Deck, caches three
+thumbnails, keeps work `100` through `Controller::setKept`, shrinks the cap, and
+inserts more art. The oldest Kept file survives; unkeeping through the
+Controller makes it the next eviction. This exercises the Core → Controller →
+ImageCache wiring without loading QML.
+
+**Not covered here.** Deck deletion/purge UX (no UI in this build), explicit
+"download this Deck", and settings packaging (#14) are untouched. Old cache rows
+cannot be retroactively attributed to works until they are requested again.
+

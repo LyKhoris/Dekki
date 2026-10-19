@@ -601,6 +601,57 @@ private slots:
         QVERIFY(QFileInfo::exists(destination + ".jpg"));
         QVERIFY(QFileInfo(destination + ".jpg").size() > 0);
     }
+    void controllerKeepsKeptArtOutOfCacheEviction() {
+        UiHarness harness;
+        fillDeck(harness, 5, pngBytes(Qt::gray));
+        QSignalSpy finished(&harness.core, &dekki::DeckCore::deckFinished);
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        harness.controller.search(QStringLiteral("tag"));
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(harness.controller.inDeck());
+        QCOMPARE(harness.controller.artworks().size(), 5);
+
+        auto source = [&](qint64 id) {
+            return harness.controller.artworkSource(id, QStringLiteral("thumbnail"));
+        };
+        auto fetch = [&](qint64 id, QString *out) {
+            const QUrl url = source(id);
+            QVERIFY2(url.isValid(), qPrintable(QString("no source for work %1").arg(id)));
+            int done = 0;
+            harness.images.request(url, dekki::ImageCache::Tier::Thumbnail, id, [&](QString ready) {
+                *out = ready;
+                ++done;
+            });
+            QTRY_COMPARE(done, 1);
+        };
+        QString first, second, third, fourth, fifth;
+        fetch(100, &first);
+        fetch(101, &second);
+        fetch(102, &third);
+        QVERIFY(!first.isEmpty() && !second.isEmpty() && !third.isEmpty());
+        const qint64 oneFile = harness.images.usedBytes() / 3;
+        QCOMPARE(oneFile * 3, harness.images.usedBytes());
+
+        // Controller::setKept must update the cache's protected set before the
+        // cap shrinks; the Kept work is oldest and would otherwise go first.
+        harness.controller.setKept(100, true);
+        harness.images.setCapacityBytes(oneFile * 2);
+        QVERIFY(!harness.images.cachedPath(source(100)).isEmpty());
+        QVERIFY(harness.images.cachedPath(source(101)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(102)).isEmpty());
+
+        fetch(103, &fourth);
+        QVERIFY(!harness.images.cachedPath(source(100)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(103)).isEmpty());
+
+        // Unkeeping through the Controller makes it evictable again.
+        harness.controller.setKept(100, false);
+        fetch(104, &fifth);
+        QVERIFY(harness.images.cachedPath(source(100)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(103)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(104)).isEmpty());
+    }
     void actionsKeepPaletteAndCheatSheet() {
         QTemporaryDir dir;
         QFile file(QStringLiteral(FIXTURE_DIR "/search.json"));

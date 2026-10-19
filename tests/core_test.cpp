@@ -4,12 +4,14 @@
 #include "core/session.h"
 #include <QBuffer>
 #include <QDate>
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
@@ -724,6 +726,7 @@ private slots:
             QCOMPARE(core.works(firstDeck).size(), 2);
             QCOMPARE(core.works(secondDeck).size(), 2);
             core.setKept(1, true);
+            QCOMPARE(core.keptWorkIds(), QSet<qint64>{1});
             const auto first = core.works(firstDeck);
             QCOMPARE(first.size(), 2);
             QVERIFY(first.at(0).toMap()["id"].toLongLong() == 1 ? first.at(0).toMap()["kept"].toBool()
@@ -742,7 +745,9 @@ private slots:
         QCOMPARE(reopened.works(firstDeck, false, true).size(), 1);
         QCOMPARE(reopened.works(secondDeck, false, true).size(), 1);
         QCOMPARE(reopened.works(firstDeck).size(), 2);
+        QCOMPARE(reopened.keptWorkIds(), QSet<qint64>{1});
         reopened.setKept(1, false);
+        QVERIFY(reopened.keptWorkIds().isEmpty());
         QVERIFY(reopened.works(firstDeck, false, true).isEmpty());
         QCOMPARE(reopened.works(firstDeck).size(), 2);
     }
@@ -839,6 +844,124 @@ private slots:
         QVERIFY(!cache.cachedPath(sources[3]).isEmpty());
         QVERIFY(!cache.cachedPath(sources[4]).isEmpty());
         QCOMPARE(transport.requests.size(), 5);
+    }
+    void imageCacheNeverEvictsKeptWorks() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            return dekki::Response{200, imageBytes(Qt::gray, "BMP", 64, 64)};
+        };
+        dekki::ImageCache cache(dir.filePath("cache"), transport);
+        const QList<QUrl> sources{
+            QUrl("https://i.pximg.net/img-master/kept.bmp"),
+            QUrl("https://i.pximg.net/img-master/unprotected.bmp"),
+            QUrl("https://i.pximg.net/user/avatar.bmp"),
+            QUrl("https://i.pximg.net/img-master/newer.bmp"),
+            QUrl("https://i.pximg.net/img-master/newest.bmp")};
+        auto fetch = [&](const QUrl &source, qint64 workId, QString *out) {
+            int done = 0;
+            cache.request(source, dekki::ImageCache::Tier::Thumbnail, workId, [&](QString ready) {
+                *out = ready;
+                ++done;
+            });
+            QTRY_COMPARE(done, 1);
+        };
+        QString kept, unprotected, avatar, newer, newest;
+        fetch(sources[0], 1, &kept);
+        fetch(sources[1], 2, &unprotected);
+        fetch(sources[2], 0, &avatar);
+        QVERIFY(!kept.isEmpty() && !unprotected.isEmpty() && !avatar.isEmpty());
+        const qint64 oneFile = cache.usedBytes() / 3;
+        QCOMPARE(oneFile * 3, cache.usedBytes());
+
+        // The Kept work is the oldest entry, yet it survives while the next
+        // unprotected row is evicted to meet the cap.
+        cache.setProtectedWorkIds({1});
+        cache.setCapacityBytes(oneFile * 2);
+        QVERIFY(!cache.cachedPath(sources[0]).isEmpty());
+        QVERIFY(cache.cachedPath(sources[1]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[2]).isEmpty());
+        QVERIFY(cache.usedBytes() <= cache.capacityBytes());
+
+        // A new arrival keeps skipping the protected oldest row.
+        fetch(sources[3], 3, &newer);
+        QVERIFY(!cache.cachedPath(sources[0]).isEmpty());
+        QVERIFY(cache.cachedPath(sources[2]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[3]).isEmpty());
+
+        // Unkeeping it makes it evictable again.
+        cache.setProtectedWorkIds({});
+        fetch(sources[4], 4, &newest);
+        QVERIFY(cache.cachedPath(sources[0]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[3]).isEmpty());
+        QVERIFY(!cache.cachedPath(sources[4]).isEmpty());
+
+        // If only protected rows remain above the cap, the cap is exceeded on
+        // purpose rather than purging Kept art.
+        fetch(sources[0], 1, &kept);
+        cache.setProtectedWorkIds({1});
+        cache.setCapacityBytes(1);
+        QVERIFY(!cache.cachedPath(sources[0]).isEmpty());
+        QVERIFY(cache.usedBytes() > cache.capacityBytes());
+    }
+    void imageCacheMigratesMetadataWithoutWorkId() {
+        QTemporaryDir dir;
+        const QString cacheDir = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(cacheDir));
+        const QString legacyPath = cacheDir + "/legacy-entry";
+        const QByteArray legacy = imageBytes(Qt::gray, "BMP", 64, 64);
+        {
+            QFile file(legacyPath);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(legacy), qint64(legacy.size()));
+        }
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "legacy-cache");
+            db.setDatabaseName(cacheDir + "/cache.sqlite");
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("CREATE TABLE entries (key TEXT PRIMARY KEY, path TEXT NOT NULL, "
+                               "bytes INTEGER NOT NULL, tier TEXT NOT NULL, last_used INTEGER NOT NULL, "
+                               "palette_done INTEGER NOT NULL DEFAULT 0)"));
+            QVERIFY(query.exec(QString("INSERT INTO entries(key,path,bytes,tier,last_used,palette_done) "
+                                       "VALUES('legacy','%1',%2,'thumb',1,0)")
+                                   .arg(legacyPath).arg(legacy.size())));
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("legacy-cache");
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            return dekki::Response{200, imageBytes(Qt::gray, "BMP", 64, 64)};
+        };
+        {
+            dekki::ImageCache cache(cacheDir, transport);
+            QVERIFY2(cache.storageError().isEmpty(), qPrintable(cache.storageError()));
+            QCOMPARE(cache.usedBytes(), qint64(legacy.size()));
+            QString path;
+            int done = 0;
+            cache.request(QUrl("https://i.pximg.net/img-master/fresh.bmp"),
+                          dekki::ImageCache::Tier::Thumbnail, 7, [&](QString ready) {
+                path = ready;
+                ++done;
+            });
+            QTRY_COMPARE(done, 1);
+            QVERIFY(!path.isEmpty());
+            QCOMPARE(cache.usedBytes(), qint64(legacy.size() + QFileInfo(path).size()));
+        }
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", "migrated-cache");
+            db.setDatabaseName(cacheDir + "/cache.sqlite");
+            QVERIFY(db.open());
+            QSqlQuery info(db);
+            QVERIFY(info.exec("PRAGMA table_info(entries)"));
+            bool found = false;
+            while (info.next()) {
+                if (info.value(1).toString() == "work_id") found = true;
+            }
+            QVERIFY(found);
+            db.close();
+        }
+        QSqlDatabase::removeDatabase("migrated-cache");
     }
     void imageCacheSeparatesTiersAndSharesInFlightDownloads() {
         QTemporaryDir dir;

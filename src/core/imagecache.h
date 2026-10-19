@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QUrl>
 #include <QVariantList>
@@ -11,7 +12,8 @@
 namespace dekki {
 // Disk-backed image store for everything Dekki renders: grid thumbnails, artist
 // avatars and on-demand full-resolution art. Entries are capped by a byte
-// budget and evicted least-recently-used first. Thumbnails also yield a palette
+// budget and evicted least-recently-used first, except for files belonging to
+// Kept works, which are never evicted. Thumbnails also yield a palette
 // the first time they are decoded; the palette is reported once and never
 // recomputed for that cached file.
 class ImageCache : public QObject {
@@ -25,6 +27,11 @@ public:
     void setCapacityBytes(qint64 bytes);
     qint64 capacityBytes() const { return m_capacity; }
     qint64 usedBytes() const;
+    // Works whose cached files must never be evicted (the DeckCore "Keep" set).
+    // Eviction skips them and keeps looking for unprotected rows. If only
+    // protected rows push the store over capacity, the cap is exceeded on
+    // purpose: Kept art is never purged by LRU.
+    void setProtectedWorkIds(QSet<qint64> ids);
     // Empty when the source is not cached (or was evicted).
     QString cachedPath(const QUrl &source, Tier tier = Tier::Thumbnail) const;
     // Delivers a local file path once the image is on disk; empty on failure.
@@ -49,7 +56,7 @@ private:
 
     QString keyFor(const QUrl &source, Tier tier) const;
     QString pathFor(const QString &key) const;
-    void touch(const QString &key);
+    void touch(const QString &key, qint64 workId = 0);
     void store(const QString &key, Tier tier, qint64 workId, const QByteArray &bytes);
     void deliver(const QString &path, const QList<std::function<void(QString)>> &waiters);
     void evict();
@@ -60,6 +67,7 @@ private:
     QString m_connection, m_directory, m_error;
     qint64 m_capacity = 2LL * 1024 * 1024 * 1024;
     qint64 m_clock = 0;
+    QSet<qint64> m_protected;
     QHash<QString, Download> m_downloads;
 };
 } // namespace dekki
