@@ -375,6 +375,50 @@ Frame-budget certification on Intel UHD is not available on this machine. The
 and ≈5.6 ms in the original stack spike; this implementation additionally bounds
 the live delegate count. Treat those as proxies, not target-hardware proof.
 
+## Card zoom validation (2026-10-19)
+
+The zoom is now a card-shaped frame that lifts from the clicked slot to the
+centred almost-full-view rectangle, with the ambient bloom following the opened
+work. `Esc` and click-outside reverse the same animation to the stored slot;
+`→` / `←` / `l` / `h` change works and `↓` / `↑` / `j` / `k` change pages. The
+frame stays fixed while works or pages change.
+
+Automated evidence (Release build; `core_test` 24 cases and `ui_test` passing):
+
+- **Tag metadata:** `core_test` drives a response containing
+  `tags[].name` / `translated_name` and asserts both survive into the stored
+  work JSON alongside `page_count`, without any schema change or extra request.
+- **Page URL derivation:** `core_test` checks `_p0` → `_p1` / `_p12` for both the
+  thumbnail and full URL forms, that page zero and pattern-less URLs are
+  unchanged, and that an empty source stays empty.
+- **Progressive tiers:** `ui_test` delays the full-resolution fixture response by
+  1200 ms. Immediately after the click the thumbnail layer is `Ready` and the
+  full layer is still loading; it then reaches `Ready` in the same fixed frame.
+  The QML sources are `image://dekki/thumb/303` and
+  `image://dekki/full/303` on the first page.
+- **Pages in place:** the two-page work opens on `1 / 2`; `↓` changes both image
+  sources to `_p1` and the indicator to `2 / 2` while the frame geometry is
+  unchanged; `k` returns to page 0. The indicator is hidden for single-page
+  works.
+- **Works and return:** `→`, `h`, and `l` move the selection, resetting the page
+  to zero. `Esc` sets the selection to `-1` immediately and the overlay hides
+  only after the reverse animation has returned the frame to the slot; a click
+  outside does the same, and a second `Esc` returns to the library.
+
+Motion degrades to an instant change when `DEKKI_REDUCED_MOTION=1`/`true`/
+`yes`/`on` or `DEKKI_MOTION=off`/`instant` is set, and automatically when the
+existing ambient `FrameAnimation` probe has marked the hardware as weak. Qt
+6.11 has no portable reduced-motion property in QML, so the environment
+override is the explicit signal; the automatic path reuses the ambient
+degradation flag.
+
+Limitations: the reverse animation returns to the slot of the card that opened
+the zoom even if `←`/`→` moved to another work first. Tag metadata only covers
+newly crawled or refreshed works; existing databases keep their stored JSON
+until the Deck next catches up. The transition was exercised under the offscreen
+software backend, not measured on Intel UHD. Work navigation is an instant swap
+rather than the later lateral-pass choreography.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by
@@ -386,10 +430,10 @@ tag refreshes/merges without creating a duplicate. The header reports
 and avatars are fetched at render size and cached under an LRU cap; palettes are
 extracted once and stored with the work.
 
-There is no multi-Deck crawl queue, autocomplete,
-full-resolution reader, page navigation, Keep actions, deal animation, or
-packaging yet. The reader is explicitly labelled
-**Thumbnail preview**. Those features remain in the downstream tickets.
+There is no multi-Deck crawl queue, autocomplete, Keep actions, deal animation,
+same-artist rail, or packaging yet. The zoom now reads the full-resolution tier
+progressively and walks pages in place; lateral card choreography, custom
+ordering, and the hover/context actions remain in the downstream tickets.
 
 ## Moving to another workstation / Framework 13
 

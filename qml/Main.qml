@@ -21,7 +21,32 @@ ApplicationWindow {
     palette.highlightedText: base
     font.pixelSize: 14
     property int selected: -1
-    property var selectedWork: selected >= 0 && selected < appController.artworks.length ? appController.artworks[selected] : null
+    property int zoomPage: 0
+    property var zoomWork: null
+    property bool zoomActive: false
+    property bool zoomExpanded: false
+    property real slotX: 0
+    property real slotY: 0
+    property real slotW: 1
+    property real slotH: 1
+    property real frameX: 0
+    property real frameY: 0
+    property real frameW: 1
+    property real frameH: 1
+    property real targetX: 0
+    property real targetY: 0
+    property real targetW: 1
+    property real targetH: 1
+    // Reduced motion, or hardware that already failed the ambient frame budget,
+    // gets an instant open/close instead of the lift.
+    readonly property bool motionInstant: appController.reducedMotion || ambientDegraded
+    readonly property int motionDuration: motionInstant ? 0 : 260
+    property var selectedWork: selected >= 0 && selected < appController.artworks.length
+        ? appController.artworks[selected] : (zoomActive ? zoomWork : null)
+    readonly property string zoomThumbSource: zoomActive && selectedWork
+        ? "image://dekki/thumb/" + selectedWork.id + (zoomPage > 0 ? "/" + zoomPage : "") : ""
+    readonly property string zoomFullSource: zoomActive && selectedWork
+        ? "image://dekki/full/" + selectedWork.id + (zoomPage > 0 ? "/" + zoomPage : "") : ""
     property bool fallback: !embeddedLoginAvailable
     property bool light: Qt.styleHints.colorScheme === Qt.Light
     readonly property color base: light ? "#f4f4f4" : "#0c0c0c"
@@ -73,6 +98,72 @@ ApplicationWindow {
         }
         ambientColors = palettes.length > 0 ? appController.blendPalettes(palettes) : []
     }
+    function frameTarget(work) {
+        if (!work) return {x: 0, y: 0, w: 1, h: 1}
+        const marginX = Math.max(24, Math.min(88, win.width * 0.06))
+        const top = Math.max(28, Math.min(64, win.height * 0.06))
+        const bottom = 128
+        const maxW = Math.max(1, win.width - marginX * 2)
+        const maxH = Math.max(1, win.height - top - bottom)
+        const scale = Math.min(maxW / Math.max(1, work.width), maxH / Math.max(1, work.height))
+        const w = Math.max(1, work.width * scale)
+        const h = Math.max(1, work.height * scale)
+        return {x: (win.width - w) / 2, y: top + (maxH - h) / 2, w: w, h: h}
+    }
+    function openZoom(index, cardItem) {
+        if (index < 0 || index >= appController.artworks.length || !cardItem) return
+        const work = appController.artworks[index]
+        const origin = cardItem.mapToItem(zoom, 0, 0)
+        slotX = origin.x; slotY = origin.y; slotW = cardItem.width; slotH = cardItem.height
+        const target = frameTarget(work)
+        targetX = target.x; targetY = target.y; targetW = target.w; targetH = target.h
+        zoomWork = work
+        zoomPage = 0
+        selected = index
+        zoomExpanded = false
+        openAnim.stop(); closeAnim.stop()
+        if (motionInstant) {
+            frameX = target.x; frameY = target.y; frameW = target.w; frameH = target.h
+            zoomActive = true; zoomExpanded = true
+            return
+        }
+        frameX = origin.x; frameY = origin.y; frameW = cardItem.width; frameH = cardItem.height
+        zoomActive = true
+        openAnim.start()
+    }
+    function closeZoom() {
+        if (selected < 0 && !zoomActive) return
+        selected = -1
+        if (!zoomActive) return
+        zoomExpanded = false
+        if (motionInstant) {
+            zoomActive = false; zoomWork = null
+            return
+        }
+        openAnim.stop(); closeAnim.stop()
+        closeAnim.start()
+    }
+    function movePage(delta) {
+        if (!selectedWork) return
+        const pages = Math.max(1, selectedWork.pages || 1)
+        zoomPage = Math.max(0, Math.min(pages - 1, zoomPage + delta))
+    }
+    function moveWork(delta) {
+        if (selected < 0) return
+        selected = Math.max(0, Math.min(appController.artworks.length - 1, selected + delta))
+        zoomWork = appController.artworks[selected]
+    }
+    function tagLabel(work) {
+        if (!work || !work.tags) return ""
+        let names = []
+        for (let i = 0; i < work.tags.length; ++i) {
+            const tag = work.tags[i]
+            if (!tag) continue
+            const name = tag.translated || tag.name
+            if (name) names.push("#" + name)
+        }
+        return names.join("   ")
+    }
 
     component QuietButton: Button {
         id: button
@@ -123,14 +214,19 @@ ApplicationWindow {
     } }
     Shortcut { sequence: "Escape"; onActivated: {
         if (suggestionPopup.visible) search.suggestionsDismissed = true
-        else if (selected >= 0) selected = -1
+        else if (selected >= 0 || zoomActive) win.closeZoom()
         else if (loginOverlay.visible) session.cancelLogin()
         else if (appController.inDeck) appController.home()
     } }
     Shortcut { sequence: "H"; enabled: !search.activeFocus && !loginOverlay.visible && appController.inDeck && selected < 0; onActivated: appController.home() }
-    Shortcut { sequence: "Left"; enabled: selected >= 0; onActivated: selected = Math.max(0, selected - 1) }
-    Shortcut { sequence: "Right"; enabled: selected >= 0; onActivated: selected = Math.min(appController.artworks.length - 1, selected + 1) }
-    Shortcut { sequence: "H"; enabled: selected >= 0; onActivated: selected = Math.max(0, selected - 1) }
+    Shortcut { sequence: "Left"; enabled: selected >= 0; onActivated: win.moveWork(-1) }
+    Shortcut { sequence: "Right"; enabled: selected >= 0; onActivated: win.moveWork(1) }
+    Shortcut { sequence: "H"; enabled: selected >= 0; onActivated: win.moveWork(-1) }
+    Shortcut { sequence: "L"; enabled: selected >= 0; onActivated: win.moveWork(1) }
+    Shortcut { sequence: "Up"; enabled: selected >= 0; onActivated: win.movePage(-1) }
+    Shortcut { sequence: "Down"; enabled: selected >= 0; onActivated: win.movePage(1) }
+    Shortcut { sequence: "K"; enabled: selected >= 0; onActivated: win.movePage(-1) }
+    Shortcut { sequence: "J"; enabled: selected >= 0; onActivated: win.movePage(1) }
 
     Timer { id: ambientSettle; interval: 250; repeat: false; onTriggered: win.refreshAmbient() }
     Connections {
@@ -154,11 +250,27 @@ ApplicationWindow {
         }
     }
     Component.onCompleted: ambientSettle.restart()
+    onSelectedChanged: if (selected >= 0) zoomPage = 0
     onSelectedWorkChanged: {
         if (selectedWork) win.refreshAmbient()
         else ambientSettle.restart()
     }
-    Shortcut { sequence: "L"; enabled: selected >= 0; onActivated: selected = Math.min(appController.artworks.length - 1, selected + 1) }
+    ParallelAnimation {
+        id: openAnim
+        NumberAnimation { target: zoomFrame; property: "x"; to: win.targetX; duration: win.motionDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { target: zoomFrame; property: "y"; to: win.targetY; duration: win.motionDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { target: zoomFrame; property: "width"; to: win.targetW; duration: win.motionDuration; easing.type: Easing.OutCubic }
+        NumberAnimation { target: zoomFrame; property: "height"; to: win.targetH; duration: win.motionDuration; easing.type: Easing.OutCubic }
+        onFinished: win.zoomExpanded = true
+    }
+    ParallelAnimation {
+        id: closeAnim
+        NumberAnimation { target: zoomFrame; property: "x"; to: win.slotX; duration: win.motionDuration; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: zoomFrame; property: "y"; to: win.slotY; duration: win.motionDuration; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: zoomFrame; property: "width"; to: win.slotW; duration: win.motionDuration; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: zoomFrame; property: "height"; to: win.slotH; duration: win.motionDuration; easing.type: Easing.InOutQuad }
+        onFinished: { win.zoomActive = false; win.zoomWork = null }
+    }
 
     // A thin drag strip keeps the frameless window movable without permanent chrome.
     Item {
@@ -547,7 +659,7 @@ ApplicationWindow {
                     width: position.w; height: position.h
                     z: dragHandler.active ? 10 : 0
                     Accessible.name: work.title + " by " + work.artist + ", " + work.bookmarks + " bookmarks"
-                    onClicked: if (!suppressClick) win.selected = artIndex
+                    onClicked: if (!suppressClick) win.openZoom(artIndex, card)
                     DragHandler {
                         id: dragHandler
                         target: null
@@ -717,49 +829,103 @@ ApplicationWindow {
     Rectangle {
         id: zoom
         objectName: "artworkPreview"
-        anchors.fill: parent; visible: win.selectedWork !== null; color: win.base
+        anchors.fill: parent; visible: win.zoomActive; color: "transparent"
+        z: 5
+        // The deck stays visible while the card lifts; the scrim fades in as the
+        // frame settles and fades out on the reverse trip.
+        Rectangle {
+            anchors.fill: parent
+            color: win.base
+            opacity: win.zoomExpanded ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: win.motionDuration } }
+        }
         Image {
             id: backdrop
             anchors.fill: parent
-            source: zoom.visible && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id : ""
+            source: win.zoomActive && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id + "/0" : ""
             sourceSize: Qt.size(320, 240)
-            fillMode: Image.PreserveAspectCrop; asynchronous: true; opacity: 0.35
+            fillMode: Image.PreserveAspectCrop; asynchronous: true
+            opacity: win.zoomExpanded ? 0.32 : 0
+            Behavior on opacity { NumberAnimation { duration: win.motionDuration } }
             visible: win.ambientMode === "full"
             layer.enabled: zoom.visible && visible
             layer.textureSize: Qt.size(320, Math.max(1, Math.round(height * 320 / Math.max(1, width))))
             retainWhileLoading: true
             layer.effect: MultiEffect { blurEnabled: true; blur: 1; blurMax: 48; autoPaddingEnabled: false }
         }
-        MouseArea { anchors.fill: parent; onClicked: win.selected = -1 }
-        Image {
-            anchors.fill: parent; anchors.margins: 64
-            source: zoom.visible && win.selectedWork ? "image://dekki/thumb/" + win.selectedWork.id : ""
-            asynchronous: true; fillMode: Image.PreserveAspectFit
+        MouseArea { anchors.fill: parent; onClicked: win.closeZoom() }
+        // The same shape as the card, lifted from its slot to the centre.
+        Item {
+            id: zoomFrame
+            objectName: "zoomFrame"
+            x: win.frameX; y: win.frameY
+            width: win.frameW; height: win.frameH
+            visible: win.zoomActive
+            Rectangle {
+                anchors.fill: parent; radius: 8; clip: true
+                color: win.light ? "#ededed" : "#101010"
+                border.color: win.hairline; border.width: 1
+                // Thumbnail first: the cached render is on screen before any
+                // network request for the full-resolution page completes.
+                Image {
+                    id: zoomThumb
+                    objectName: "zoomThumb"
+                    anchors.fill: parent
+                    source: win.zoomThumbSource
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true; retainWhileLoading: true
+                    sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
+                    Text {
+                        anchors.centerIn: parent; visible: parent.status === Image.Error
+                        text: "Preview unavailable"; color: win.muted; font.pixelSize: 12
+                    }
+                }
+                Image {
+                    id: zoomFull
+                    objectName: "zoomFull"
+                    anchors.fill: parent
+                    source: win.zoomFullSource
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true; retainWhileLoading: true
+                    sourceSize.width: Math.ceil(width * win.screen.devicePixelRatio)
+                    opacity: status === Image.Ready ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: win.motionInstant ? 0 : 180 } }
+                }
+                MouseArea { anchors.fill: parent }
+            }
         }
         QuietButton {
             anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 18
             text: "Close ×"; Accessible.name: "Close artwork"
-            onClicked: win.selected = -1
+            onClicked: win.closeZoom()
         }
         WindowButtons { anchors.top: parent.top; anchors.right: parent.right; anchors.topMargin: 10; anchors.rightMargin: 10 }
         QuietButton {
             anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; anchors.leftMargin: 10
             text: "‹"; Accessible.name: "Previous artwork"
-            enabled: win.selected > 0; onClicked: win.selected--
+            enabled: win.selected > 0; onClicked: win.moveWork(-1)
         }
         QuietButton {
             anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.rightMargin: 10
             text: "›"; Accessible.name: "Next artwork"
-            enabled: win.selected < appController.artworks.length - 1; onClicked: win.selected++
+            enabled: win.selected >= 0 && win.selected < appController.artworks.length - 1
+            onClicked: win.moveWork(1)
         }
         Rectangle {
+            id: zoomScrim
+            objectName: "zoomScrim"
             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-            height: 76
+            height: 96
             color: win.light ? "#dff4f4f4" : "#d90c0c0c"
-            Row {
-                anchors.centerIn: parent; spacing: 14
+            opacity: win.zoomExpanded ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: win.motionDuration } }
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 24; anchors.rightMargin: 24
+                spacing: 14
                 Rectangle {
-                    width: 34; height: 34; radius: 17; anchors.verticalCenter: parent.verticalCenter
+                    Layout.alignment: Qt.AlignVCenter
+                    width: 34; height: 34; radius: 17
                     color: win.light ? "#dcdcdc" : "#242424"
                     clip: true
                     Image {
@@ -774,16 +940,35 @@ ApplicationWindow {
                         color: win.muted; font.pixelSize: 14
                     }
                 }
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter; spacing: 3
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 1
                     Text {
+                        objectName: "zoomTitle"
+                        Layout.fillWidth: true
                         textFormat: Text.PlainText; text: win.selectedWork ? win.selectedWork.title : ""
-                        color: win.ink; font.pixelSize: 16
+                        color: win.ink; font.pixelSize: 16; elide: Text.ElideRight
                     }
                     Text {
+                        Layout.fillWidth: true
                         textFormat: Text.PlainText; text: win.selectedWork ? win.selectedWork.artist : ""
-                        color: win.muted; font.pixelSize: 12
+                        color: win.muted; font.pixelSize: 12; elide: Text.ElideRight
                     }
+                    Text {
+                        objectName: "zoomTags"
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: win.tagLabel(win.selectedWork)
+                        color: win.muted; font.pixelSize: 11; elide: Text.ElideRight
+                    }
+                }
+                Text {
+                    objectName: "zoomPageIndicator"
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: win.selectedWork && win.selectedWork.pages > 1
+                    text: win.selectedWork ? (win.zoomPage + 1) + " / " + win.selectedWork.pages : ""
+                    color: win.muted; font.pixelSize: 12
                 }
             }
         }

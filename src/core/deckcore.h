@@ -7,6 +7,11 @@
 #include <QVariantList>
 
 namespace dekki {
+// Pixiv page images share the first page's URL with a `_p0` filename component.
+// Derive page N by replacing that component; if the pattern is absent the work
+// has no further pages, so the first-page URL is returned unchanged.
+QString pageImageUrl(const QString &firstPageUrl, int page);
+
 class DeckCore : public QObject {
     Q_OBJECT
 public:

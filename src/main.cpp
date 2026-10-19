@@ -50,7 +50,7 @@ int main(int argc, char **argv) {
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&legacyImages);
     engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
-        [&controller](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
+        [&controller](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
     engine.rootContext()->setContextProperty("appController", &controller);
     engine.rootContext()->setContextProperty("session", &session);
 #ifdef DEKKI_WEBENGINE

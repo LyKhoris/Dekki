@@ -29,6 +29,18 @@ bool parseWorks(const QJsonArray &rows, QVariantList *works) {
             row["width"].toInt() <= 0 || row["height"].toInt() <= 0 || !images["medium"].isString()) {
             return false;
         }
+        // Tag names ride along with the listing, just like bookmark counts. They
+        // are JSON metadata, so adding them needs no schema migration.
+        QVariantList tags;
+        for (const auto &tagValue : row["tags"].toArray()) {
+            const auto tag = tagValue.toObject();
+            const QString name = tag["name"].toString();
+            if (name.isEmpty()) continue;
+            QVariantMap entry{{"name", name}};
+            const QString translated = tag["translated_name"].toString();
+            if (!translated.isEmpty()) entry["translated"] = translated;
+            tags << entry;
+        }
         *works << QVariantMap{{"id", row["id"].toInteger()}, {"title",row["title"].toString()},
             {"artist",row["user"].toObject()["name"].toString()}, {"bookmarks",row["total_bookmarks"].toInteger()},
             {"width",row["width"].toInt()}, {"height",row["height"].toInt()},
@@ -38,11 +50,21 @@ bool parseWorks(const QJsonArray &rows, QVariantList *works) {
             {"r18",row["x_restrict"].toInt(0) >= 1 || row["sanity_level"].toInt(0) >= 6},
             {"thumbnail",images["medium"].toString()},
             {"full",images["large"].toString(images["medium"].toString())},
-            {"avatar",row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString()}};
+            {"avatar",row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString()},
+            {"tags",tags}};
     }
     return true;
 }
 } // namespace
+
+QString pageImageUrl(const QString &firstPageUrl, int page) {
+    if (page <= 0 || firstPageUrl.isEmpty()) return firstPageUrl;
+    const int marker = firstPageUrl.indexOf(QLatin1String("_p0"));
+    if (marker < 0) return firstPageUrl;
+    QString result = firstPageUrl;
+    result.replace(marker, 3, QStringLiteral("_p%1").arg(page));
+    return result;
+}
 
 DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     : QObject(parent), m_transport(transport), m_connection(QUuid::createUuid().toString()) {
