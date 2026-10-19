@@ -299,6 +299,12 @@ private slots:
         QVERIFY(settingsDialog);
         QVERIFY(QMetaObject::invokeMethod(settingsDialog, "open"));
         QTRY_VERIFY(settingsDialog->property("visible").toBool());
+        controller.settings()->setPerformance("accent");
+        QTRY_COMPARE(window->property("ambientMode").toString(), QString("accent"));
+        controller.settings()->setPerformance("auto");
+        controller.settings()->setCacheGiB(3);
+        QCOMPARE(images.capacityBytes(), 3221225472LL);
+        controller.settings()->setCacheGiB(2);
         QVERIFY(QMetaObject::invokeMethod(settingsDialog, "close"));
         session.restore();
         QTRY_VERIFY(session.signedIn());

@@ -226,8 +226,8 @@ void DeckCore::search(QString input, QByteArray accessToken) {
     }
     m_refreshToken = accessToken;
     if (existing) {
-        emit deckReady(existing);
         if (deckStatus(existing) == "indexing") {
+            emit deckReady(existing);
             QSqlQuery tagsQuery(m_db);
             tagsQuery.prepare("UPDATE crawl_windows SET state='pending' WHERE deck_id=? AND state='active'");
             tagsQuery.addBindValue(existing);
@@ -236,6 +236,7 @@ void DeckCore::search(QString input, QByteArray accessToken) {
         } else {
             m_refreshQueue.removeAll(existing);
             m_refreshQueue.prepend(existing);
+            emit deckReady(existing);
             pumpRefresh();
         }
         return;

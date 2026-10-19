@@ -108,6 +108,25 @@ static dekki::Response pageWithIds(qint64 first, int count, int nextOffset)
 class CoreTest : public QObject {
     Q_OBJECT
 private slots:
+    void searchingSavedDeckDoesNotRefreshTwiceWhenItOpens() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) { return pageWithIds(1, 1, -1); };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+        core.search("saved", "token");
+        QTRY_COMPARE(finished.size(), 1);
+        connect(&core, &dekki::DeckCore::deckReady, &core, [&](qint64 id) {
+            core.refresh(id, "token");
+        });
+        core.search("saved", "token");
+        QTRY_COMPARE(refreshed.size(), 1);
+        QTest::qWait(10);
+        QCOMPARE(transport.requests.size(), 2);
+    }
+
     void foregroundSearchPreemptsRefreshAndPauseInvalidatesRefreshRetry() {
         QTemporaryDir dir;
         DeferredTransport transport;

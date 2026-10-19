@@ -437,3 +437,61 @@ visual desktop settings inspection, and distributable checks are separate from
 these fake-vault/offscreen checks. New/old date and view sorts use listing metadata;
 older stored records missing those fields retain deterministic ID tie-breaking
 until refreshed. Additional sorts remain the grid ticket's scope.
+
+## Parallel search, failure recovery, settings and packaging (#7, #13, #14)
+
+The parallel branch was reconciled onto the authoritative shallow-freshness
+implementation (`afcb40a`) and cached-palette theming (`24c72d6`). It retains
+`refresh`, `refreshAll`, `deckRefreshed`, monotonic `firstSeen` timestamps and
+SFW filtering. The earlier parallel #5 implementation was discarded rather
+than adding a second freshness engine.
+
+New transport-seam regression checks cover:
+
+- Debounced autocomplete, tag-wide count ordering, stale-response suppression,
+  rate-limit cooldown, persisted canonical recents and offline existing Decks.
+- Foreground new-tag searches interrupt both startup crawl and shallow refresh,
+  reject stale completions, then resume saved work and queued refreshes.
+- Network loss, 5xx and 429 retry the same page; permanent HTTP errors stop.
+  Refresh retries use the same policy. Expiry requests non-destructive login.
+- Pause/logout clears both engines' bearer tokens and queue, preserves saved
+  offsets and invalidates pending replies, retry timers and suggestions.
+- Logout clears the fake vault, expiry retains its refresh token, and an older
+  token exchange cannot recreate a session after expiry.
+
+Critical QML checks cover keyboard completion of combined tags, search/preview
+navigation, an offline restart with cached thumbnails and full art requiring
+zero network calls, logout during indexing, expiry/cancel with the library
+intact, SFW default, full-window grid dimensions, Settings and preference
+persistence, and all four default sort orders. A new Deck has no prior visit
+and therefore no NEW badge, matching the landed #5 behavior. Pointer tests
+click exposed artwork below the overlay header. Settings and the Deck frame
+were visually inspected using offscreen software snapshots at 1220 x 820.
+
+A live, unauthenticated request to the production count endpoint for `cat`
+returned HTTP 200, `error:false`, and `body.illustManga.total:35616` on
+2026-10-19. These counts reflect public visibility; signed-in autocomplete and
+account-specific content visibility have not been manually exercised.
+
+**Offline limit:** indexed metadata and cached images remain available offline.
+Never-fetched or LRU-evicted images require network. Whole-Deck download/pinning
+is still absent; this is not proof that every image in an arbitrary fully
+indexed Deck is present offline. #13 must retain that acceptance gap.
+
+Packaging recipes and exact dependency locks are in `packaging/README.md`.
+Flatpak uses the pinned KDE runtime/SDK and Qt WebEngine BaseApp, includes
+`secret-tool`, and grants Secret Service access. The AppImage bundles Qt QML,
+WebEngine resources/helpers, platform plugins and `secret-tool`; its Fedora 44
+build ABI is explicit. Patchelf 0.19.2 avoids corrupting Fedora RELR relocations.
+Flatpak staging stays on the project filesystem. No real credentials were used
+for bundle launch checks. Interactive packaged login, real-keyring logout,
+GPU performance and cross-distro AppImage ABI compatibility are not certified
+by offscreen tests.
+
+Final reconciled Release build and both CTest suites pass on Qt 6.11.2.
+The Settings interaction also confirms that Low effects selects accent-only
+ambient mode and that a changed cache limit applies immediately to ImageCache.
+A final regression first observed three requests instead of two when a saved
+Deck search opened its view; queuing the refresh before emitting `deckReady`
+now avoids that duplicate request. Full suites pass after the fix. No hardware
+frame-budget run was repeated for these changes.
