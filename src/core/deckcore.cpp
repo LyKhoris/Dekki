@@ -34,6 +34,7 @@ bool parseWorks(const QJsonArray &rows, QVariantList *works) {
             {"width",row["width"].toInt()}, {"height",row["height"].toInt()},
             {"pages",row["page_count"].toInt(1)},
             {"created",row["create_date"].toString().left(10)},
+            {"createdAt",row["create_date"].toString()}, {"views",row["total_view"].toInteger()},
             {"r18",row["x_restrict"].toInt(0) >= 1 || row["sanity_level"].toInt(0) >= 6},
             {"thumbnail",images["medium"].toString()},
             {"full",images["large"].toString(images["medium"].toString())},
@@ -59,6 +60,7 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
         "work_id INTEGER REFERENCES works(id), first_seen TEXT NOT NULL DEFAULT "
         "(strftime('%Y-%m-%d %H:%M:%f','now')), PRIMARY KEY(deck_id, work_id))",
+        "CREATE TABLE IF NOT EXISTS recent_searches (tags TEXT PRIMARY KEY, searched_at INTEGER NOT NULL)",
         "CREATE TABLE IF NOT EXISTS crawl_windows (id INTEGER PRIMARY KEY, deck_id INTEGER NOT NULL "
         "REFERENCES decks(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL, "
         "next_offset INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', "
@@ -193,7 +195,6 @@ void DeckCore::resetWindows(qint64 deckId) {
 
 void DeckCore::search(QString input, QByteArray accessToken) {
     if (!m_storageError.isEmpty()) { emit failed(m_storageError); return; }
-    if (m_crawling) { emit failed("An index is already running. Wait for it to finish."); return; }
     QStringList tags;
     for (auto tag : input.normalized(QString::NormalizationForm_C).split('+')) {
         tag = tag.trimmed();
@@ -201,20 +202,49 @@ void DeckCore::search(QString input, QByteArray accessToken) {
     }
     tags.sort(Qt::CaseSensitive);
     if (tags.isEmpty()) { emit failed("Enter a tag to build a Deck."); return; }
-    if (accessToken.isEmpty()) { emit failed("Log into Pixiv before searching. Your saved Decks are still available."); return; }
     const auto canonical = tags.join(" + ");
+    QSqlQuery recent(m_db);
+    recent.prepare("INSERT INTO recent_searches(tags,searched_at) VALUES(?,?) "
+                   "ON CONFLICT(tags) DO UPDATE SET searched_at=excluded.searched_at");
+    recent.addBindValue(canonical);
+    recent.addBindValue(QDateTime::currentMSecsSinceEpoch());
+    recent.exec();
+    QSqlQuery prune(m_db);
+    prune.exec("DELETE FROM recent_searches WHERE tags NOT IN "
+               "(SELECT tags FROM recent_searches ORDER BY searched_at DESC LIMIT 20)");
     const qint64 existing = findDeck(canonical);
-    m_token = accessToken;
-    m_canonical = canonical;
-    m_activeDeck = existing;
-    m_crawling = true;
-    if (existing) {
-        resetWindows(existing);
-        if (!m_storageError.isEmpty()) { m_crawling = false; emit failed(m_storageError); return; }
-        emit deckReady(existing);
-        pump();
+    if (accessToken.isEmpty()) {
+        if (existing) emit deckReady(existing);
+        else emit failed("Log into Pixiv before searching. Your saved Decks are still available.");
         return;
     }
+    if (m_crawling || m_refreshing) {
+        auto queued = m_refreshQueue;
+        if (m_refreshing && !queued.contains(m_refresh.deckId)) queued.prepend(m_refresh.deckId);
+        pause();
+        m_refreshQueue = queued;
+    }
+    m_refreshToken = accessToken;
+    if (existing) {
+        emit deckReady(existing);
+        if (deckStatus(existing) == "indexing") {
+            QSqlQuery tagsQuery(m_db);
+            tagsQuery.prepare("UPDATE crawl_windows SET state='pending' WHERE deck_id=? AND state='active'");
+            tagsQuery.addBindValue(existing);
+            if (!tagsQuery.exec()) { emit failed("Cannot resume the crawl."); return; }
+            beginResume(existing, canonical, accessToken);
+        } else {
+            m_refreshQueue.removeAll(existing);
+            m_refreshQueue.prepend(existing);
+            pumpRefresh();
+        }
+        return;
+    }
+    m_token = accessToken;
+    m_canonical = canonical;
+    m_activeDeck = 0;
+    ++m_crawlGeneration;
+    m_crawling = true;
     Window window;
     window.start = QDate::fromString(QString::fromLatin1(kInitialStart), Qt::ISODate);
     window.end = QDate::currentDate();
@@ -222,7 +252,7 @@ void DeckCore::search(QString input, QByteArray accessToken) {
 }
 
 void DeckCore::resume(QByteArray accessToken) {
-    if (!m_storageError.isEmpty() || m_crawling || accessToken.isEmpty()) return;
+    if (!m_storageError.isEmpty() || m_crawling || m_refreshing || accessToken.isEmpty()) return;
     QSqlQuery deck(m_db);
     if (!deck.exec("SELECT id,tags FROM decks WHERE status='indexing' ORDER BY id DESC LIMIT 1") || !deck.next()) return;
     const qint64 id = deck.value(0).toLongLong();
@@ -279,7 +309,7 @@ void DeckCore::pump() {
         skip.prepare("UPDATE crawl_windows SET state='partial',gap=1 WHERE id=?");
         skip.addBindValue(window.id);
         skip.exec();
-        QTimer::singleShot(0, this, [this] { pump(); });
+        QTimer::singleShot(0, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pump(); });
         return;
     }
     QSqlQuery active(m_db);
@@ -301,9 +331,10 @@ void DeckCore::requestPage(const Window &window) {
     query.addQueryItem("offset", QString::number(window.nextOffset));
     url.setQuery(query);
     const QPointer<DeckCore> guard(this);
+    const auto generation = m_crawlGeneration;
     m_transport.send({url, "GET", {}, {{"Authorization", "Bearer " + m_token}}},
-        [guard, window](Response response) {
-            if (!guard) return;
+        [guard, window, generation](Response response) {
+            if (!guard || guard->m_crawlGeneration != generation) return;
             guard->handlePage(window, response);
         });
 }
@@ -312,24 +343,19 @@ void DeckCore::handlePage(const Window &window, const Response &response) {
     const bool first = window.id == 0;
     if (response.status == 401 || response.status == 403) {
         failCrawl("Your Pixiv session needs a fresh login. Saved Decks are safe.");
+        emit sessionRequired();
         return;
     }
     if (response.status == 429) {
-        if (first) {
-            m_crawling = false;
-            emit failed("Pixiv is rate-limiting requests. Wait a few minutes before trying again.");
-            return;
-        }
-        QSqlQuery pause(m_db);
-        pause.prepare("UPDATE crawl_windows SET state='pending' WHERE id=?");
-        pause.addBindValue(window.id);
-        pause.exec();
-        emit failed("Pixiv is rate-limiting requests. Indexing will resume automatically.");
-        QTimer::singleShot(m_backoffMs, this, [this] { pump(); });
+        retryPage(window, "Pixiv is rate-limiting requests. Indexing paused; retrying automatically in a few minutes.");
         return;
     }
-    if (response.networkError || response.status != 200) {
-        failCrawl("Could not reach Pixiv. Indexing paused; saved Decks are safe.");
+    if ((response.networkError && response.status == 200) || response.status == 0 || response.status >= 500) {
+        retryPage(window, "Could not reach Pixiv. Indexing paused; retrying automatically. Saved Decks are safe.");
+        return;
+    }
+    if (response.status != 200) {
+        failCrawl("Pixiv could not serve this search. Indexing paused; saved Decks are safe.");
         return;
     }
     QJsonParseError parseError;
@@ -343,6 +369,7 @@ void DeckCore::handlePage(const Window &window, const Response &response) {
         if (first) {
             m_crawling = false;
             emit failed("No works found for these tags. No empty Deck was saved.");
+            QTimer::singleShot(0, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pumpBackground(); });
             return;
         }
         qint64 deckId = m_activeDeck;
@@ -385,11 +412,11 @@ void DeckCore::handlePage(const Window &window, const Response &response) {
     if (split) {
         splitWindow(deckId, window);
         if (!m_storageError.isEmpty()) { failCrawl(m_storageError); return; }
-        QTimer::singleShot(m_pacingMs, this, [this] { pump(); });
+        QTimer::singleShot(m_pacingMs, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pump(); });
     } else if (done) {
-        QTimer::singleShot(m_pacingMs, this, [this] { pump(); });
+        QTimer::singleShot(m_pacingMs, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pump(); });
     } else {
-        QTimer::singleShot(m_pacingMs, this, [this] { pump(); });
+        QTimer::singleShot(m_pacingMs, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pump(); });
     }
 }
 
@@ -496,9 +523,21 @@ void DeckCore::finishCrawl() {
     m_crawling = false;
     m_activeDeck = 0;
     m_token.clear();
+    QTimer::singleShot(0, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pumpBackground(); });
 }
 
-void DeckCore::failCrawl(const QString &message) {
+void DeckCore::retryPage(const Window &window, const QString &message) {
+    // Keep the same page and persisted offset until a successful response commits it.
+    const auto generation = m_crawlGeneration;
+    emit failed(message);
+    QTimer::singleShot(m_backoffMs, this, [this, window, generation] {
+        if (m_crawling && generation == m_crawlGeneration) requestPage(window);
+    });
+}
+
+void DeckCore::pause() {
+    ++m_crawlGeneration;
+    ++m_suggestionGeneration;
     if (m_activeDeck != 0) {
         QSqlQuery pause(m_db);
         pause.prepare("UPDATE crawl_windows SET state='pending' WHERE deck_id=? AND state='active'");
@@ -507,7 +546,23 @@ void DeckCore::failCrawl(const QString &message) {
     }
     m_crawling = false;
     m_activeDeck = 0;
+    m_token.clear();
+    m_refreshToken.clear();
+    m_refreshQueue.clear();
+    m_refresh = Refresh{};
+    m_canonical.clear();
+    m_refreshing = false;
+}
+
+void DeckCore::failCrawl(const QString &message) {
+    pause();
     emit failed(message);
+}
+
+void DeckCore::pumpBackground() {
+    if (m_crawling || m_refreshing) return;
+    resume(m_refreshToken);
+    if (!m_crawling) pumpRefresh();
 }
 
 int DeckCore::newCount(qint64 deckId) const {
@@ -561,13 +616,13 @@ void DeckCore::refreshAll(QByteArray accessToken) {
 }
 
 void DeckCore::pumpRefresh() {
-    if (m_refreshing || m_refreshQueue.isEmpty()) return;
+    if (m_crawling || m_refreshing || m_refreshQueue.isEmpty()) return;
     const qint64 deckId = m_refreshQueue.takeFirst();
     QSqlQuery deck(m_db);
     deck.prepare("SELECT tags FROM decks WHERE id=?");
     deck.addBindValue(deckId);
     if (!deck.exec() || !deck.next()) {
-        QTimer::singleShot(0, this, [this] { pumpRefresh(); });
+        QTimer::singleShot(0, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pumpBackground(); });
         return;
     }
     QString canonical = deck.value(0).toString();
@@ -580,7 +635,7 @@ void DeckCore::pumpRefresh() {
         ? QDate::fromString(newest.value(0).toString().left(10), Qt::ISODate) : QDate();
     newest.finish();
     if (!start.isValid()) {
-        QTimer::singleShot(0, this, [this] { pumpRefresh(); });
+        QTimer::singleShot(0, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pumpBackground(); });
         return;
     }
     QSqlQuery knownQuery(m_db);
@@ -611,20 +666,31 @@ void DeckCore::requestRefreshPage() {
     query.addQueryItem("offset", QString::number(m_refresh.nextOffset));
     url.setQuery(query);
     const QPointer<DeckCore> guard(this);
+    const auto generation = m_crawlGeneration;
     m_transport.send({url, "GET", {}, {{"Authorization", "Bearer " + m_refreshToken}}},
-        [guard](Response response) {
-            if (!guard) return;
+        [guard, generation](Response response) {
+            if (!guard || guard->m_crawlGeneration != generation) return;
             guard->handleRefreshPage(response);
         });
 }
 
 void DeckCore::handleRefreshPage(const Response &response) {
     if (!m_refreshing) return;
-    if (response.status != 200 || response.networkError) {
-        // Catch-up is quiet and non-destructive: keep the index and try next time.
-        finishRefresh();
+    if (response.status == 401 || response.status == 403) {
+        pause();
+        emit failed("Your Pixiv session needs a fresh login. Saved Decks are safe.");
+        emit sessionRequired();
         return;
     }
+    if (response.status == 429 || response.status == 0 || response.status >= 500 ||
+        (response.networkError && response.status == 200)) {
+        emit failed("Could not refresh this Deck. Retrying automatically; saved Decks are safe.");
+        QTimer::singleShot(m_backoffMs, this, [this, generation = m_crawlGeneration] {
+            if (generation == m_crawlGeneration && m_refreshing) requestRefreshPage();
+        });
+        return;
+    }
+    if (response.status != 200) { finishRefresh(); return; }
     const auto doc = QJsonDocument::fromJson(response.body);
     if (!doc.isObject() || !doc.object()["illusts"].isArray()) { finishRefresh(); return; }
     const auto rows = doc.object()["illusts"].toArray();
@@ -682,7 +748,9 @@ void DeckCore::handleRefreshPage(const Response &response) {
     if (!more) { finishRefresh(); return; }
     m_refresh.nextOffset = nextOffset;
     ++m_refresh.pages;
-    requestRefreshPage();
+    QTimer::singleShot(m_pacingMs, this, [this, generation = m_crawlGeneration] {
+        if (generation == m_crawlGeneration && m_refreshing) requestRefreshPage();
+    });
 }
 
 void DeckCore::finishRefresh() {
@@ -692,6 +760,6 @@ void DeckCore::finishRefresh() {
     m_refreshing = false;
     m_refresh = Refresh{};
     emit deckRefreshed(deckId, inserted);
-    QTimer::singleShot(0, this, [this] { pumpRefresh(); });
+    QTimer::singleShot(0, this, [this, generation = m_crawlGeneration] { if (generation == m_crawlGeneration) pumpBackground(); });
 }
 } // namespace dekki
