@@ -360,6 +360,46 @@ private slots:
         QCOMPARE(record["full"].toString(), QString("https://i.pximg.net/img-master/x_master1200.jpg"));
         QCOMPARE(record["avatar"].toString(), QString("https://i.pximg.net/user/artist_170.jpg"));
     }
+    void crawlerStoresTagNamesForTheScrim() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            auto row = work(7, 500);
+            row["page_count"] = 3;
+            row["tags"] = QJsonArray{
+                QJsonObject{{"name", "初音ミク"}, {"translated_name", "Hatsune Miku"}},
+                QJsonObject{{"name", "Vocaloid"}}};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", QJsonArray{row}}}).toJson()};
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("tags", "test-access");
+        QTRY_COMPARE(finished.size(), 1);
+        const auto record = core.works(core.decks().first().toMap()["id"].toLongLong()).first().toMap();
+        QCOMPARE(record["pages"].toInt(), 3);
+        const auto tags = record["tags"].toList();
+        QCOMPARE(tags.size(), 2);
+        const auto first = tags.first().toMap();
+        QCOMPARE(first["name"].toString(), QStringLiteral("初音ミク"));
+        QCOMPARE(first["translated"].toString(), QStringLiteral("Hatsune Miku"));
+        QCOMPARE(tags.at(1).toMap()["name"].toString(), QStringLiteral("Vocaloid"));
+        QVERIFY(!tags.at(1).toMap().contains("translated"));
+    }
+    void pageImageUrlsDeriveFromTheFirstPage() {
+        const QString thumb("https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/123456_p0_master1200.jpg");
+        const QString full("https://i.pximg.net/img-master/img/2026/01/01/00/00/00/123456_p0_master1200.jpg");
+        QCOMPARE(dekki::pageImageUrl(thumb, 0), thumb);
+        QCOMPARE(dekki::pageImageUrl(thumb, 1),
+                 QString("https://i.pximg.net/c/540x540_70/img-master/img/2026/01/01/00/00/00/123456_p1_master1200.jpg"));
+        QCOMPARE(dekki::pageImageUrl(full, 12),
+                 QString("https://i.pximg.net/img-master/img/2026/01/01/00/00/00/123456_p12_master1200.jpg"));
+        // A source without the page component only has a first page.
+        const QString single("https://i.pximg.net/img-master/x.jpg");
+        QCOMPARE(dekki::pageImageUrl(single, 0), single);
+        QCOMPARE(dekki::pageImageUrl(single, 4), single);
+        QCOMPARE(dekki::pageImageUrl(QString(), 2), QString());
+    }
     void cardsStreamIntoRankedOrderWhileIndexing() {
         QTemporaryDir dir;
         ScriptedTransport transport;

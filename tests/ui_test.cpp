@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
+#include <algorithm>
 
 static QByteArray pngBytes(const QColor &colour)
 {
@@ -37,17 +38,21 @@ public:
     QByteArray page;
     QHash<QString, QByteArray> images;
     QList<QUrl> imageRequests;
+    int fullDelayMs = 0;
     void send(dekki::Request request, Completion done) override {
         QByteArray body;
+        int delay = 0;
         if (request.url.host() == "oauth.secure.pixiv.net")
             body = R"({"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600})";
         else if (request.url.host() == "i.pximg.net") {
             imageRequests << request.url;
             body = images.value(request.url.toString());
+            // Full-resolution pages are the slow tier in this fixture.
+            if (request.url.path().startsWith("/img-master/")) delay = fullDelayMs;
         } else {
             body = page;
         }
-        QTimer::singleShot(0, [done, body] { done({200, body}); });
+        QTimer::singleShot(delay, [done, body] { done({200, body}); });
     }
 };
 static QJsonObject makeWork(qint64 id, int bookmarks, int width, int height)
@@ -91,7 +96,7 @@ struct UiHarness {
         core.setPacingMs(0);
         QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
         engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
-            [this](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
+            [this](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
@@ -113,16 +118,25 @@ private slots:
         auto json = QJsonDocument::fromJson(file.readAll()).object();
         auto rows = json["illusts"].toArray();
         FixtureTransport transport;
+        transport.fullDelayMs = 1200;
         for (qsizetype i = 0; i < rows.size(); ++i) {
             auto row = rows[i].toObject();
             const auto id = row["id"].toInteger();
-            const auto medium = QString("https://i.pximg.net/c/540x540_70/img-master/%1.jpg").arg(id);
-            const auto large = QString("https://i.pximg.net/img-master/%1_master1200.jpg").arg(id);
             const auto avatar = QString("https://i.pximg.net/user/%1_170.jpg").arg(id);
-            row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}, {"square", avatar}};
+            const int pages = std::max(1, row["page_count"].toInt(1));
+            for (int page = 0; page < pages; ++page) {
+                const auto medium = QString("https://i.pximg.net/c/540x540_70/img-master/%1_p%2_master1200.jpg")
+                    .arg(id).arg(page);
+                const auto large = QString("https://i.pximg.net/img-master/%1_p%2_master1200.jpg")
+                    .arg(id).arg(page);
+                if (page == 0) {
+                    row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}, {"square", avatar}};
+                }
+                transport.images[medium] = pngBytes(page == 0 && i == 1 ? Qt::blue : Qt::red);
+                transport.images[large] = pngBytes(page == 0 && i == 1 ? Qt::blue : Qt::red);
+            }
             row["user"] = QJsonObject{{"name", "Artist"},
                 {"profile_image_urls", QJsonObject{{"px_170x170", avatar}}}};
-            transport.images[medium] = pngBytes(i == 1 ? Qt::blue : Qt::red);
             transport.images[avatar] = pngBytes(Qt::green);
             rows[i] = row;
         }
@@ -136,7 +150,7 @@ private slots:
         dekki::Controller controller(core, session, &images);
         QQmlApplicationEngine engine;
         engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
-            [&controller](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
+            [&controller](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
@@ -176,7 +190,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(transport.imageRequests.size() >= 3, 5000);
         for (const auto &url : transport.imageRequests) {
             QCOMPARE(url.host(), QStringLiteral("i.pximg.net"));
-            QVERIFY2(!url.path().contains("_master1200"),
+            QVERIFY2(url.path().startsWith("/c/540x540_70/"),
                      qPrintable(QString("grid fetched full-resolution art: %1").arg(url.toString())));
         }
         // The ambient derives from cached palettes, with no image replay.
@@ -188,6 +202,33 @@ private slots:
         QTRY_COMPARE(window->property("selected").toInt(), 0);
         auto *preview = window->findChild<QQuickItem *>("artworkPreview");
         QVERIFY(preview && preview->isVisible());
+        auto *frame = window->findChild<QQuickItem *>("zoomFrame");
+        auto *thumb = window->findChild<QQuickItem *>("zoomThumb");
+        auto *full = window->findChild<QQuickItem *>("zoomFull");
+        auto *tags = window->findChild<QQuickItem *>("zoomTags");
+        auto *indicator = window->findChild<QQuickItem *>("zoomPageIndicator");
+        QVERIFY(frame && thumb && full && tags && indicator);
+        // The cached thumbnail is on screen immediately; the full-resolution
+        // page is still in flight behind it in the same fixed frame.
+        QTRY_COMPARE(thumb->property("status").toInt(), 1);
+        QCOMPARE(thumb->property("source").toString(),
+                 QString("image://dekki/thumb/303"));
+        QCOMPARE(full->property("source").toString(),
+                 QString("image://dekki/full/303"));
+        QVERIFY(full->property("status").toInt() != 1);
+        QTRY_COMPARE_WITH_TIMEOUT(full->property("status").toInt(), 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(tags->property("text").toString().contains("Hatsune Miku"), 2000);
+        QVERIFY(indicator->isVisible());
+        QCOMPARE(indicator->property("text").toString(), QString("1 / 2"));
+        // ↓ / k walk pages in place; the frame itself never moves.
+        const auto frameRect = QRectF(frame->x(), frame->y(), frame->width(), frame->height());
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_COMPARE(indicator->property("text").toString(), QString("2 / 2"));
+        QCOMPARE(thumb->property("source").toString(), QString("image://dekki/thumb/303/1"));
+        QCOMPARE(full->property("source").toString(), QString("image://dekki/full/303/1"));
+        QCOMPARE(QRectF(frame->x(), frame->y(), frame->width(), frame->height()), frameRect);
+        QTest::keyClick(window, Qt::Key_K);
+        QTRY_COMPARE(indicator->property("text").toString(), QString("1 / 2"));
         // Opening the blue work blooms the ambient to its own palette.
         QTRY_VERIFY_WITH_TIMEOUT([&] {
             const auto colours = window->property("ambientColors").toList();
@@ -197,6 +238,11 @@ private slots:
         }(), 4000);
         QTest::keyClick(window, Qt::Key_Right);
         QCOMPARE(window->property("selected").toInt(), 1);
+        QTRY_VERIFY(!indicator->isVisible());
+        QTest::keyClick(window, Qt::Key_H);
+        QCOMPARE(window->property("selected").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(window->property("selected").toInt(), 1);
         // The next work is red, so the ambient follows it.
         QTRY_VERIFY_WITH_TIMEOUT([&] {
             const auto colours = window->property("ambientColors").toList();
@@ -204,8 +250,16 @@ private slots:
             const QColor colour(colours.first().toString());
             return colour.red() > colour.blue();
         }(), 4000);
+        // Click-outside takes the same reverse path, then Esc is checked on a
+        // second open.
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(6, 6));
+        QCOMPARE(window->property("selected").toInt(), -1);
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->isVisible(), 3000);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        QTRY_COMPARE(window->property("selected").toInt(), 0);
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(window->property("selected").toInt(), -1);
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->isVisible(), 3000);
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!controller.inDeck());
         QCOMPARE(controller.library().size(), 1);

@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
     dekki::Controller controller(core, session, &images);
     QQmlApplicationEngine engine;
     engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
-        [&controller](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
+        [&controller](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
     engine.rootContext()->setContextProperty("appController", &controller);
     engine.rootContext()->setContextProperty("session", &session);
     engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);

@@ -23,6 +23,7 @@ class Controller : public QObject {
     Q_PROPERTY(QString deckSort READ deckSort NOTIFY changed)
     Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
+    Q_PROPERTY(bool reducedMotion READ reducedMotion CONSTANT)
 public:
     Controller(DeckCore &core, Session &session, ImageCache *images = nullptr, QObject *parent = nullptr);
     QVariantList library() const { return m_library; }
@@ -40,8 +41,10 @@ public:
     qint64 cacheCapacityBytes() const;
     qint64 cacheUsedBytes() const;
     void setCacheCapacityBytes(qint64 bytes);
-    // Thread-safe lookup used by the asynchronous image provider.
-    QUrl artworkSource(qint64 workId, const QString &kind) const;
+    bool reducedMotion() const { return m_reducedMotion; }
+    // Thread-safe lookup used by the asynchronous image provider. `page` is
+    // zero-based and derived from the stored first-page source.
+    QUrl artworkSource(qint64 workId, const QString &kind, int page = 0) const;
     Q_INVOKABLE void search(QString tags);
     Q_INVOKABLE void openDeck(qint64 id);
     Q_INVOKABLE void moveWork(qint64 workId, qint64 anchorWorkId);
@@ -64,6 +67,7 @@ private:
     int m_indexedCount = 0;
     bool m_busy = false;
     bool m_showR18 = false;
+    bool m_reducedMotion = false;
     bool m_caughtUp = false;
     int m_newCount = 0;
     QString m_newSince;

@@ -2,6 +2,7 @@
 #include <QImageReader>
 #include <QPointer>
 #include <QTimer>
+#include <algorithm>
 #include <memory>
 
 namespace dekki {
@@ -59,13 +60,14 @@ ArtworkImageProvider::ArtworkImageProvider(ImageCache &cache, Resolver resolver)
 QQuickImageResponse *ArtworkImageProvider::requestImageResponse(const QString &id, const QSize &requestedSize) {
     const auto parts = id.split('/');
     bool ok = false;
-    const qint64 workId = parts.size() == 2 ? parts.at(1).toLongLong(&ok) : 0;
+    const qint64 workId = parts.size() >= 2 && parts.size() <= 3 ? parts.at(1).toLongLong(&ok) : 0;
     if (!ok) return new CachedImageResponse(nullptr, {}, ImageCache::Tier::Thumbnail, 0, requestedSize);
     const QString kind = parts.at(0);
+    const int page = parts.size() == 3 ? std::max(0, parts.at(2).toInt()) : 0;
     const auto tier = kind == "full" ? ImageCache::Tier::Full
                     : kind == "avatar" ? ImageCache::Tier::Avatar
                                        : ImageCache::Tier::Thumbnail;
-    const QUrl source = m_resolver(workId, kind);
+    const QUrl source = m_resolver(workId, kind, page);
     return new CachedImageResponse(&m_cache, source, tier, workId, requestedSize);
 }
 } // namespace dekki

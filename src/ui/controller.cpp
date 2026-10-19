@@ -5,6 +5,12 @@
 namespace dekki {
 Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
     : QObject(parent), m_core(core), m_session(session), m_images(images) {
+    // Qt has no portable reduced-motion QML API yet; honour an explicit
+    // environment override and let the shell also degrade on weak hardware.
+    const QString motion = qEnvironmentVariable("DEKKI_MOTION").trimmed().toLower();
+    const QString reduced = qEnvironmentVariable("DEKKI_REDUCED_MOTION").trimmed().toLower();
+    m_reducedMotion = motion == "off" || motion == "instant" ||
+                      reduced == "1" || reduced == "true" || reduced == "yes" || reduced == "on";
     m_message = core.storageError();
     reloadLibrary();
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
@@ -113,13 +119,16 @@ void Controller::annotateNew(QVariantList &works) {
 QVariantList Controller::blendPalettes(QVariantList palettes) const {
     return dekki::blendPalettes(palettes);
 }
-QUrl Controller::artworkSource(qint64 workId, const QString &kind) const {
+QUrl Controller::artworkSource(qint64 workId, const QString &kind, int page) const {
     QReadLocker lock(&m_sourceLock);
     const auto it = m_sources.constFind(workId);
     if (it == m_sources.constEnd()) return {};
-    if (kind == "full") return it->full.isEmpty() ? QUrl(it->thumbnail) : QUrl(it->full);
+    if (kind == "full") {
+        const QString base = it->full.isEmpty() ? it->thumbnail : it->full;
+        return QUrl(dekki::pageImageUrl(base, page));
+    }
     if (kind == "avatar") return QUrl(it->avatar);
-    return QUrl(it->thumbnail);
+    return QUrl(dekki::pageImageUrl(it->thumbnail, page));
 }
 qint64 Controller::cacheCapacityBytes() const {
     return m_images ? m_images->capacityBytes() : 0;
