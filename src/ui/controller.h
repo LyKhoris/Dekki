@@ -20,6 +20,7 @@ class Controller : public QObject {
     Q_PROPERTY(QString deckStatus READ deckStatus NOTIFY changed)
     Q_PROPERTY(bool showR18 READ showR18 WRITE setShowR18 NOTIFY changed)
     Q_PROPERTY(int newCount READ newCount NOTIFY changed)
+    Q_PROPERTY(QString deckSort READ deckSort NOTIFY changed)
     Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
 public:
@@ -35,6 +36,7 @@ public:
     bool showR18() const { return m_showR18; }
     void setShowR18(bool show);
     int newCount() const { return m_newCount; }
+    QString deckSort() const { return m_deckSort; }
     qint64 cacheCapacityBytes() const;
     qint64 cacheUsedBytes() const;
     void setCacheCapacityBytes(qint64 bytes);
@@ -42,6 +44,7 @@ public:
     QUrl artworkSource(qint64 workId, const QString &kind) const;
     Q_INVOKABLE void search(QString tags);
     Q_INVOKABLE void openDeck(qint64 id);
+    Q_INVOKABLE void moveWork(qint64 workId, qint64 anchorWorkId);
     Q_INVOKABLE void home();
     Q_INVOKABLE QVariantList blendPalettes(QVariantList palettes) const;
 private:
@@ -64,6 +67,7 @@ private:
     bool m_caughtUp = false;
     int m_newCount = 0;
     QString m_newSince;
+    QString m_deckSort = "popular";
     QHash<qint64, Sources> m_sources;
     mutable QReadWriteLock m_sourceLock;
 };

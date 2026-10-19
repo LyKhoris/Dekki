@@ -348,6 +348,32 @@ This is a pessimistic proxy, **not** Intel UHD certification (no Intel UHD
 machine is available). Automatic degradation is implemented but was verified
 only through the forced modes, not by deterministically overrunning the detector
 in a test.
+## Deck grid validation (2026-10-19)
+
+The grid is windowed: the packed masonry positions are searched with a binary
+search for the cards intersecting the viewport plus a 700 px overscan, and only
+those delegate indices are instantiated. The model carries indices, so palette
+or metadata updates refresh existing delegates in place instead of recreating
+them (a rebuild during a drag was the only failure the first drag test found).
+
+- **5,000 cards:** `ui_test` loads a 5,000-work Deck and asserts that fewer than
+  100 `artworkCard*` items exist. It also checks the first card directly.
+- **True aspect:** a regular 600×900 work keeps a 0.667 width/height ratio.
+- **Ultra-tall:** a 100×1000 work is capped at 580 px tall and rendered 58 px
+  wide, preserving its 0.1 ratio; it is never cropped and carries a small `↕`
+  marker. Masonry still allocates the full column width for vertical flow.
+- **Custom order:** `core_test` drops the oldest card in front of the top-ranked
+  one, verifies the Deck flips to `custom`, the order survives reopening the
+  index, and a later refresh appends the new work after the manual order rather
+  than re-sorting it. `ui_test` performs a real pointer drag from the last card
+  to the first and verifies the stored order.
+- **Overlay chrome:** the Deck `Flickable` remains exactly the window size; the
+  header and chips are overlays.
+
+Frame-budget certification on Intel UHD is not available on this machine. The
+5,000-card spike measured ≈8.39 ms mean frame-swap intervals on the Ryzen iGPU
+and ≈5.6 ms in the original stack spike; this implementation additionally bounds
+the live delegate count. Treat those as proxies, not target-hardware proof.
 
 ## Scope of this build
 

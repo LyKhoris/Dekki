@@ -50,6 +50,15 @@ public:
         QTimer::singleShot(0, [done, body] { done({200, body}); });
     }
 };
+static QJsonObject makeWork(qint64 id, int bookmarks, int width, int height)
+{
+    return QJsonObject{{"id", id}, {"title", QString("Work %1").arg(id)},
+        {"total_bookmarks", bookmarks}, {"width", width}, {"height", height}, {"page_count", 1},
+        {"create_date", "2026-01-01"}, {"x_restrict", 0}, {"sanity_level", 2},
+        {"user", QJsonObject{{"name", "Artist"},
+            {"profile_image_urls", QJsonObject{{"px_170x170", QString("https://i.pximg.net/user/%1_170.jpg").arg(id)}}}}},
+        {"image_urls", QJsonObject{{"medium", QString("https://i.pximg.net/c/540x540_70/img-master/%1.jpg").arg(id)}}}};
+}
 class TestVault : public dekki::TokenVault {
 public:
     void load(Loaded done) override { done("test-refresh", {}); }
@@ -62,6 +71,38 @@ QQuickItem *findVisual(QQuickItem *root, const QString &name) {
     }
     return nullptr;
 }
+int countVisual(QQuickItem *root, const QString &prefix) {
+    int count = root->objectName().startsWith(prefix) ? 1 : 0;
+    for (auto *child : root->childItems()) count += countVisual(child, prefix);
+    return count;
+}
+struct UiHarness {
+    QTemporaryDir dir;
+    FixtureTransport transport;
+    TestVault vault;
+    dekki::Session session;
+    dekki::DeckCore core;
+    dekki::ImageCache images;
+    dekki::Controller controller;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = nullptr;
+    UiHarness() : session(transport, vault), core(dir.filePath("index.sqlite"), transport),
+                  images(dir.filePath("cache"), transport), controller(core, session, &images) {
+        core.setPacingMs(0);
+        QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
+        engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+            [this](qint64 workId, const QString &kind) { return controller.artworkSource(workId, kind); }));
+        engine.rootContext()->setContextProperty("appController", &controller);
+        engine.rootContext()->setContextProperty("session", &session);
+        engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+    }
+    bool load() {
+        engine.load(QUrl("qrc:/qml/Main.qml"));
+        if (engine.rootObjects().isEmpty()) return false;
+        window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        return window != nullptr;
+    }
+};
 class UiTest : public QObject {
     Q_OBJECT
 private slots:
@@ -168,6 +209,79 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!controller.inDeck());
         QCOMPARE(controller.library().size(), 1);
+    }
+    void largeDeckOnlyInstantiatesVisibleCards() {
+        UiHarness harness;
+        QJsonArray rows;
+        constexpr int count = 5000;
+        const QByteArray regularImage = pngBytes(Qt::red);
+        const QByteArray tallImage = pngBytes(Qt::magenta);
+        for (int i = 0; i < count; ++i) {
+            // The first work is ultra-tall: its card must cap height, keep aspect,
+            // and render narrower than the column instead of cropping.
+            const int width = i == 0 ? 100 : 600;
+            const int height = i == 0 ? 1000 : 900;
+            auto row = makeWork(1000 + i, count - i, width, height);
+            const auto medium = row["image_urls"].toObject()["medium"].toString();
+            harness.transport.images[medium] = i == 0 ? tallImage : regularImage;
+            rows << row;
+        }
+        harness.transport.page = QJsonDocument(QJsonObject{{"illusts", rows}}).toJson();
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        harness.controller.search("large");
+        QTRY_VERIFY(harness.controller.inDeck());
+        QTRY_COMPARE(harness.controller.artworks().size(), count);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        const int cards = countVisual(harness.window->contentItem(), "artworkCard");
+        QVERIFY2(cards > 0 && cards < 100,
+                 qPrintable(QString("instantiated %1 of %2 cards").arg(cards).arg(count)));
+        auto *tall = findVisual(harness.window->contentItem(), "artworkCard0");
+        QVERIFY(tall);
+        QVERIFY(tall->height() <= 581);
+        const double tallAspect = tall->width() / tall->height();
+        QVERIFY2(qAbs(tallAspect - 0.1) < 0.01,
+                 qPrintable(QString("tall card aspect %1").arg(tallAspect)));
+        auto *regular = findVisual(harness.window->contentItem(), "artworkCard1");
+        QVERIFY(regular);
+        const double regularAspect = regular->width() / regular->height();
+        QVERIFY2(qAbs(regularAspect - 600.0 / 900.0) < 0.01,
+                 qPrintable(QString("regular card aspect %1").arg(regularAspect)));
+    }
+    void draggingTheLastCardToTheFrontSwitchesToCustom() {
+        UiHarness harness;
+        QJsonArray rows;
+        for (int i = 0; i < 3; ++i) {
+            auto row = makeWork(10 + i, 300 - i * 100, 600, 900);
+            harness.transport.images[row["image_urls"].toObject()["medium"].toString()] = pngBytes(Qt::red);
+            rows << row;
+        }
+        harness.transport.page = QJsonDocument(QJsonObject{{"illusts", rows}}).toJson();
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        harness.controller.search("drag");
+        QTRY_COMPARE(harness.controller.artworks().size(), 3);
+        QTRY_VERIFY(findVisual(harness.window->contentItem(), "artworkCard2"));
+        auto *last = findVisual(harness.window->contentItem(), "artworkCard2");
+        auto *first = findVisual(harness.window->contentItem(), "artworkCard0");
+        QVERIFY(last && first);
+        const QPoint from = last->mapToScene(QPointF(last->width() / 2, last->height() / 2)).toPoint();
+        const QPoint to = first->mapToScene(QPointF(first->width() / 2, first->height() / 2)).toPoint();
+        QTest::mousePress(harness.window, Qt::LeftButton, Qt::NoModifier, from);
+        for (int step = 1; step <= 4; ++step) {
+            const QPoint at = from + (to - from) * step / 4;
+            QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(harness.window->mapToGlobal(at)),
+                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(harness.window, &move);
+            QTest::qWait(30);
+        }
+        QTest::mouseRelease(harness.window, Qt::LeftButton, Qt::NoModifier, to);
+        QTRY_COMPARE(harness.controller.deckSort(), QString("custom"));
+        const auto works = harness.controller.artworks();
+        QCOMPARE(works.first().toMap()["id"].toLongLong(), qint64(12));
+        QCOMPARE(works.at(1).toMap()["id"].toLongLong(), qint64(10));
     }
 };
 int main(int argc, char **argv) {
