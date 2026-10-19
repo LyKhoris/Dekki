@@ -20,6 +20,10 @@ constexpr int kPageSize = 30;
 constexpr int kRefreshPageLimit = 10;
 const char *kInitialStart = "2007-09-30";
 
+QString normalizeHomeSort(const QString &sort) {
+    return sort == "name" || sort == "works" ? sort : QStringLiteral("recent");
+}
+
 bool parseWorks(const QJsonArray &rows, QVariantList *works) {
     works->reserve(rows.size());
     for (const auto &value : rows) {
@@ -76,7 +80,7 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         "PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 3000",
         "CREATE TABLE IF NOT EXISTS decks (id INTEGER PRIMARY KEY, tags TEXT NOT NULL UNIQUE, "
         "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT, "
-        "sort TEXT NOT NULL DEFAULT 'popular')",
+        "sort TEXT NOT NULL DEFAULT 'popular', pinned INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, "
         "metadata TEXT NOT NULL, created TEXT, palette TEXT)",
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
@@ -86,7 +90,8 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         "CREATE TABLE IF NOT EXISTS crawl_windows (id INTEGER PRIMARY KEY, deck_id INTEGER NOT NULL "
         "REFERENCES decks(id) ON DELETE CASCADE, start_date TEXT NOT NULL, end_date TEXT NOT NULL, "
         "next_offset INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', "
-        "gap INTEGER NOT NULL DEFAULT 0)"
+        "gap INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
     };
     for (const auto &sql : schema) {
         QSqlQuery query(m_db);
@@ -110,6 +115,7 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     if (!hasColumn("decks", "status") && !addColumn("decks", "status", "TEXT NOT NULL DEFAULT 'indexing'")) return;
     if (!hasColumn("decks", "last_viewed_at") && !addColumn("decks", "last_viewed_at", "TEXT")) return;
     if (!hasColumn("decks", "sort") && !addColumn("decks", "sort", "TEXT NOT NULL DEFAULT 'popular'")) return;
+    if (!hasColumn("decks", "pinned") && !addColumn("decks", "pinned", "INTEGER NOT NULL DEFAULT 0")) return;
     if (!hasColumn("deck_works", "position") && !addColumn("deck_works", "position", "INTEGER NOT NULL DEFAULT 0")) return;
     if (!hasColumn("works", "palette") && !addColumn("works", "palette", "TEXT")) return;
     if (!hasColumn("works", "created") && !addColumn("works", "created", "TEXT")) return;
@@ -133,13 +139,53 @@ QVariantList DeckCore::decks() const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
-    query.exec("SELECT d.id,d.name,d.status,COUNT(dw.work_id) FROM decks d "
+    query.exec("SELECT d.id,d.name,d.status,COUNT(dw.work_id),d.pinned FROM decks d "
                "LEFT JOIN deck_works dw ON dw.deck_id=d.id GROUP BY d.id ORDER BY d.id DESC");
     while (query.next()) {
         result << QVariantMap{{"id",query.value(0)}, {"name",query.value(1)},
-                              {"status",query.value(2)}, {"count",query.value(3)}};
+                              {"status",query.value(2)}, {"count",query.value(3)},
+                              {"pinned",query.value(4).toInt() != 0}};
     }
+    const QString sort = homeSort();
+    std::stable_sort(result.begin(), result.end(), [&](const QVariant &left, const QVariant &right) {
+        const auto a = left.toMap();
+        const auto b = right.toMap();
+        if (a["pinned"].toBool() != b["pinned"].toBool()) return a["pinned"].toBool();
+        if (sort == "name") {
+            const int compared = QString::localeAwareCompare(a["name"].toString(), b["name"].toString());
+            if (compared != 0) return compared < 0;
+        } else if (sort == "works" && a["count"].toInt() != b["count"].toInt()) {
+            return a["count"].toInt() > b["count"].toInt();
+        }
+        return a["id"].toLongLong() > b["id"].toLongLong();
+    });
     return result;
+}
+
+QString DeckCore::homeSort() const {
+    if (!m_db.isOpen() || !m_storageError.isEmpty()) return QStringLiteral("recent");
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT value FROM settings WHERE key='home_sort'") || !query.next())
+        return QStringLiteral("recent");
+    return normalizeHomeSort(query.value(0).toString());
+}
+
+void DeckCore::setHomeSort(const QString &sort) {
+    if (!m_db.isOpen() || !m_storageError.isEmpty()) return;
+    QSqlQuery query(m_db);
+    query.prepare("INSERT INTO settings(key,value) VALUES('home_sort',?) "
+                  "ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+    query.addBindValue(normalizeHomeSort(sort));
+    query.exec();
+}
+
+void DeckCore::setDeckPinned(qint64 deckId, bool pinned) {
+    if (!m_db.isOpen() || !m_storageError.isEmpty() || deckId <= 0) return;
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE decks SET pinned=? WHERE id=?");
+    query.addBindValue(pinned ? 1 : 0);
+    query.addBindValue(deckId);
+    query.exec();
 }
 
 QVariantList DeckCore::works(qint64 id, bool includeR18) const {

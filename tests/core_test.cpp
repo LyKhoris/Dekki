@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -556,6 +557,124 @@ private slots:
         QCOMPARE(works.first().toMap()["id"].toLongLong(), qint64(3));
         QCOMPARE(works.last().toMap()["id"].toLongLong(), qint64(4));
     }
+
+    void legacyIndexGainsPinStateWithoutLosingDecks() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("index.sqlite");
+        const QString connection = "legacy-dekki";
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", connection);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("CREATE TABLE decks (id INTEGER PRIMARY KEY, tags TEXT NOT NULL UNIQUE, "
+                               "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT)"));
+            QVERIFY(query.exec("INSERT INTO decks(id,tags,name) VALUES(1,'legacy','Legacy Deck')"));
+        }
+        QSqlDatabase::removeDatabase(connection);
+
+        FakeTransport transport;
+        dekki::DeckCore core(path, transport);
+        QVERIFY2(core.storageError().isEmpty(), qPrintable(core.storageError()));
+        QCOMPARE(core.homeSort(), QStringLiteral("recent"));
+        QCOMPARE(core.decks().size(), 1);
+        QCOMPARE(core.decks().first().toMap()["name"].toString(), QStringLiteral("Legacy Deck"));
+        QCOMPARE(core.decks().first().toMap()["pinned"].toBool(), false);
+        core.setDeckPinned(1, true);
+        QCOMPARE(core.decks().first().toMap()["pinned"].toBool(), true);
+    }
+
+    void pinnedDecksStayFirstAndSurviveRestart() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const QString word = QUrlQuery(request.url).queryItemValue("word");
+            const qint64 first = word == "alpha" ? 1 : word == "bravo" ? 101 : 201;
+            const QJsonArray rows{work(first, 100), work(first + 1, 90)};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        qint64 alpha = 0;
+        {
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            auto addDeck = [&](const QString &tag) {
+                const int before = finished.size();
+                core.search(tag, "test-access");
+                QTRY_COMPARE(finished.size(), before + 1);
+            };
+            addDeck("alpha");
+            addDeck("bravo");
+            addDeck("charlie");
+            QCOMPARE(core.decks().size(), 3);
+            QCOMPARE(core.decks().first().toMap()["name"].toString(), QStringLiteral("charlie"));
+            alpha = core.decks().last().toMap()["id"].toLongLong();
+            core.setDeckPinned(alpha, true);
+            QCOMPARE(core.decks().first().toMap()["id"].toLongLong(), alpha);
+            QCOMPARE(core.decks().first().toMap()["pinned"].toBool(), true);
+            QCOMPARE(core.decks().at(1).toMap()["pinned"].toBool(), false);
+            core.setDeckPinned(alpha, false);
+            QCOMPARE(core.decks().first().toMap()["name"].toString(), QStringLiteral("charlie"));
+            core.setDeckPinned(alpha, true);
+        }
+        dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
+        QCOMPARE(reopened.decks().first().toMap()["id"].toLongLong(), alpha);
+        QCOMPARE(reopened.decks().first().toMap()["pinned"].toBool(), true);
+        reopened.setDeckPinned(alpha, false);
+        QCOMPARE(reopened.decks().first().toMap()["name"].toString(), QStringLiteral("charlie"));
+    }
+
+    void homeSortPreferenceOrdersPinnedThenChosenMode() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const QString word = QUrlQuery(request.url).queryItemValue("word");
+            const qint64 first = word == "alpha" ? 1 : word == "bravo" ? 101 : 201;
+            const int count = word == "alpha" ? 3 : word == "bravo" ? 1 : 2;
+            QJsonArray rows;
+            for (int i = 0; i < count; ++i) rows << work(first + i, 100 - i);
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        auto names = [](const QVariantList &decks) {
+            QStringList result;
+            for (const auto &deck : decks) result << deck.toMap()["name"].toString();
+            return result;
+        };
+        {
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            auto addDeck = [&](const QString &tag) {
+                const int before = finished.size();
+                core.search(tag, "test-access");
+                QTRY_COMPARE(finished.size(), before + 1);
+            };
+            addDeck("alpha");
+            addDeck("bravo");
+            addDeck("charlie");
+            QCOMPARE(core.homeSort(), QStringLiteral("recent"));
+            QCOMPARE(names(core.decks()), QStringList({"charlie", "bravo", "alpha"}));
+            core.setHomeSort("name");
+            QCOMPARE(core.homeSort(), QStringLiteral("name"));
+            QCOMPARE(names(core.decks()), QStringList({"alpha", "bravo", "charlie"}));
+            core.setHomeSort("works");
+            QCOMPARE(core.homeSort(), QStringLiteral("works"));
+            QCOMPARE(names(core.decks()), QStringList({"alpha", "charlie", "bravo"}));
+        }
+        dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
+        QCOMPARE(reopened.homeSort(), QStringLiteral("works"));
+        QCOMPARE(names(reopened.decks()), QStringList({"alpha", "charlie", "bravo"}));
+        const qint64 bravo = [&] {
+            for (const auto &deck : reopened.decks())
+                if (deck.toMap()["name"].toString() == "bravo")
+                    return deck.toMap()["id"].toLongLong();
+            return qint64(0);
+        }();
+        QVERIFY(bravo > 0);
+        reopened.setDeckPinned(bravo, true);
+        QCOMPARE(names(reopened.decks()), QStringList({"bravo", "alpha", "charlie"}));
+    }
+
     void paletteIsStoredOnceAndSurvivesRestart() {
         QTemporaryDir dir;
         FakeTransport transport;

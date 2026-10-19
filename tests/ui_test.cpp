@@ -149,6 +149,7 @@ private slots:
         dekki::ImageCache images(dir.filePath("cache"), transport);
         QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
         dekki::Controller controller(core, session, &images);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
         QQmlApplicationEngine engine;
         engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
             [&controller](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
@@ -176,6 +177,7 @@ private slots:
         QCOMPARE(search->property("text").toString(), QStringLiteral("初音ミク"));
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(controller.inDeck());
+        QTRY_COMPARE(finished.size(), 1);
         QCOMPARE(controller.artworks().size(), 3);
         QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
         auto *grid = findVisual(window->contentItem(), "deckGrid");
@@ -264,6 +266,36 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(!controller.inDeck());
         QCOMPARE(controller.library().size(), 1);
+        const qint64 firstDeck = controller.library().first().toMap()["id"].toLongLong();
+        controller.setDeckPinned(firstDeck, true);
+        QCOMPARE(controller.library().first().toMap()["id"].toLongLong(), firstDeck);
+        QVERIFY(controller.library().first().toMap()["pinned"].toBool());
+        // A newer Deck still sorts below a pinned one.
+        controller.search("second");
+        QTRY_COMPARE(controller.library().size(), 2);
+        QTRY_VERIFY(controller.inDeck());
+        QTRY_COMPARE(finished.size(), 2);
+        controller.home();
+        QCOMPARE(controller.library().first().toMap()["id"].toLongLong(), firstDeck);
+        auto *firstTile = findVisual(window->contentItem(), "deckTile0");
+        QVERIFY(firstTile);
+        QCOMPARE(firstTile->property("modelData").toMap()["id"].toLongLong(), firstDeck);
+        auto *pin = findVisual(window->contentItem(), "deckPin0");
+        QVERIFY(pin);
+        QTRY_VERIFY(pin->isVisible());
+        auto *sortButton = findVisual(window->contentItem(), "homeSort");
+        QVERIFY(sortButton);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          sortButton->mapToScene(QPointF(sortButton->width() / 2, sortButton->height() / 2)).toPoint());
+        auto *sortMenu = window->findChild<QObject *>("homeSortMenu");
+        QVERIFY(sortMenu);
+        QTRY_VERIFY(sortMenu->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(sortMenu, "close"));
+        controller.setDeckPinned(firstDeck, false);
+        QVERIFY(!controller.library().first().toMap()["pinned"].toBool());
+        controller.setHomeSort("name");
+        auto *sortControl = findVisual(window->contentItem(), "homeSort");
+        QTRY_COMPARE(sortControl->property("text").toString(), QString("Sort · Name"));
     }
     void largeDeckOnlyInstantiatesVisibleCards() {
         UiHarness harness;

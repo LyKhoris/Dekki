@@ -65,6 +65,11 @@ ApplicationWindow {
         if (status === "partial") return light ? "#a4822e" : "#d9b25a"
         return light ? "#8a8a8a" : "#777777"
     }
+    function homeSortLabel(mode) {
+        if (mode === "name") return "Name"
+        if (mode === "works") return "Works"
+        return "Recent"
+    }
     property var ambientColors: []
     property bool ambientDegraded: false
     readonly property string ambientPreference: ambientOverride.length > 0 ? ambientOverride : "auto"
@@ -356,6 +361,75 @@ ApplicationWindow {
             onAccepted: if (!inputMethodComposing) appController.search(text)
         }
 
+        Chip {
+            id: homeSortChip
+            objectName: "homeSort"
+            anchors.right: parent.right; anchors.rightMargin: 24
+            anchors.top: parent.top; anchors.topMargin: 76
+            z: 2
+            visible: appController.library.length > 0
+            text: "Sort · " + win.homeSortLabel(appController.homeSort)
+            focusPolicy: Qt.StrongFocus
+            Accessible.name: "Sort Decks: " + win.homeSortLabel(appController.homeSort)
+            Accessible.description: "Pinned Decks first, then " + win.homeSortLabel(appController.homeSort) + " order"
+            onClicked: homeSortMenu.open()
+        }
+        Menu {
+            id: homeSortMenu
+            objectName: "homeSortMenu"
+            width: 156
+            x: homeSortChip.x + homeSortChip.width - width
+            y: homeSortChip.y + homeSortChip.height + 6
+            padding: 4
+            background: Rectangle {
+                radius: 9
+                color: win.light ? "#f1f1f1" : "#171717"
+                border.color: win.hairline; border.width: 1
+            }
+            MenuItem {
+                id: recentSort
+                text: "Recent"; checkable: true; checked: appController.homeSort === "recent"
+                Accessible.name: "Sort by recent"; Accessible.checkable: true
+                Accessible.checked: appController.homeSort === "recent"
+                onClicked: appController.homeSort = "recent"
+                background: Rectangle {
+                    radius: 6; color: recentSort.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
+                }
+                contentItem: Text {
+                    leftPadding: 9; text: (recentSort.checked ? "✓  " : "    ") + recentSort.text
+                    color: win.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter
+                }
+            }
+            MenuItem {
+                id: nameSort
+                text: "Name"; checkable: true; checked: appController.homeSort === "name"
+                Accessible.name: "Sort by name"; Accessible.checkable: true
+                Accessible.checked: appController.homeSort === "name"
+                onClicked: appController.homeSort = "name"
+                background: Rectangle {
+                    radius: 6; color: nameSort.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
+                }
+                contentItem: Text {
+                    leftPadding: 9; text: (nameSort.checked ? "✓  " : "    ") + nameSort.text
+                    color: win.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter
+                }
+            }
+            MenuItem {
+                id: worksSort
+                text: "Works"; checkable: true; checked: appController.homeSort === "works"
+                Accessible.name: "Sort by works"; Accessible.checkable: true
+                Accessible.checked: appController.homeSort === "works"
+                onClicked: appController.homeSort = "works"
+                background: Rectangle {
+                    radius: 6; color: worksSort.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
+                }
+                contentItem: Text {
+                    leftPadding: 9; text: (worksSort.checked ? "✓  " : "    ") + worksSort.text
+                    color: win.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+
         RowLayout {
             anchors.right: parent.right; anchors.top: parent.top
             anchors.rightMargin: 14; anchors.topMargin: 14
@@ -431,9 +505,13 @@ ApplicationWindow {
                     delegate: AbstractButton {
                         id: tile
                         required property var modelData
+                        required property int index
+                        objectName: "deckTile" + index
                         width: 228; height: 354
+                        focusPolicy: Qt.StrongFocus
                         onClicked: appController.openDeck(modelData.id)
-                        Accessible.name: modelData.name + ", " + modelData.count + " works, " + win.deckStatusLabel(modelData.status)
+                        Accessible.name: modelData.name + ", " + modelData.count + " works, "
+                            + win.deckStatusLabel(modelData.status) + (modelData.pinned ? ", pinned" : "")
                         background: Item { }
                         contentItem: Column {
                             spacing: 12
@@ -451,6 +529,38 @@ ApplicationWindow {
                                 Rectangle {
                                     anchors.fill: parent; radius: 12
                                     color: "transparent"; border.color: tile.visualFocus ? win.ambientPrimary : win.hairline; border.width: 1
+                                }
+                                Button {
+                                    id: pinButton
+                                    objectName: "deckPin" + tile.index
+                                    anchors.top: parent.top; anchors.right: parent.right
+                                    anchors.margins: 8
+                                    width: pinLabel.implicitWidth + 18; height: 25
+                                    visible: tile.hovered || tile.visualFocus || tile.modelData.pinned
+                                    focusPolicy: Qt.StrongFocus
+                                    checkable: true
+                                    checked: tile.modelData.pinned === true
+                                    Accessible.name: (tile.modelData.pinned ? "Unpin " : "Pin ") + tile.modelData.name
+                                    Accessible.description: tile.modelData.pinned
+                                        ? "Pinned to the top of the library" : "Pin this Deck to the top of the library"
+                                    Accessible.checkable: true
+                                    Accessible.checked: tile.modelData.pinned === true
+                                    onClicked: appController.setDeckPinned(tile.modelData.id, !tile.modelData.pinned)
+                                    background: Rectangle {
+                                        radius: 13
+                                        color: win.light ? "#e6f4f4f4" : "#d90c0c0c"
+                                        border.color: pinButton.visualFocus ? win.ink : win.hairline
+                                        border.width: 1
+                                    }
+                                    contentItem: Text {
+                                        id: pinLabel
+                                        text: pinButton.checked ? "Unpin" : "Pin"
+                                        color: win.ink; font.pixelSize: 11
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                                    opacity: visible ? 1 : 0
                                 }
                             }
                             Text {
