@@ -767,11 +767,13 @@ offline/rate-limited sessions show "count unavailable"; the counts reflect
 public visibility rather than the Deck's SFW filter. This is a recorded
 limitation, not a claim of exact filtered totals.
 
-Distribution artifacts were rebuilt from `13dda71`: Flatpak 95,579,688 bytes
-and AppImage 243,931,640 bytes. Desktop and AppStream metadata validate (only
-the optional developer-info notice). The Flatpak installed and stayed alive
-headless; the AppImage ran for 5.4 s with `DEKKI_SECONDS=4` and exited 0. These
-checks establish startup and metadata, not interactive login or GPU rendering.
+Distribution artifacts were rebuilt from `13dda71` and then again from the final
+tree (`3a90b21`, after #13 offline downloads and the #15 hardening fixes):
+Flatpak 95,604,112 bytes and AppImage 243,943,928 bytes. Desktop and AppStream
+metadata validate (only the optional developer-info notice). The final Flatpak
+installed and stayed alive for 10 seconds headless; the final AppImage ran for
+5.3 s with `DEKKI_SECONDS=4` and exited 0. These checks establish startup and
+metadata, not interactive login or GPU rendering.
 ## Actions, Keep & ⌘K palette validation (2026-10-19)
 
 Issue #12 adds the hover/right-click action row, the shared Keep flag with its
