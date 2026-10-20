@@ -813,6 +813,7 @@ fn main() {
                 ..Default::default()
             },
             |window, cx| {
+                window.set_window_title("Dekki · GPUI comparison PROTOTYPE");
                 let view = cx.new(Demo::new);
                 let focus = view.read(cx).focus.clone();
                 window.focus(&focus, cx);

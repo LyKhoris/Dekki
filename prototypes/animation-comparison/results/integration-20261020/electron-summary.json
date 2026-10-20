@@ -1,0 +1,55 @@
+{
+  "candidate": "electron",
+  "count": 5000,
+  "requested_seconds": 20.0,
+  "elapsed_seconds": 20.238936566999996,
+  "exit_code": 0,
+  "timed_out": false,
+  "command": [
+    "/usr/bin/python3",
+    "/home/lykhoris/Documents/clones/Dekki/prototypes/animation-comparison/run.py",
+    "electron",
+    "--count",
+    "5000",
+    "--autorun",
+    "--seconds",
+    "20.0",
+    "--log",
+    "prototypes/animation-comparison/results/raw/integration-20261020/run-1-electron/events.jsonl"
+  ],
+  "peak_sum_rss_bytes": 932794368,
+  "peak_sum_pss_bytes": 449774592,
+  "sampled_cpu_seconds": 4.09,
+  "timing": {
+    "events": {
+      "environment": 1,
+      "state": 65,
+      "stress_start": 1,
+      "callback_interval_ms": 11,
+      "arrival": 12,
+      "zoom": 4,
+      "back": 2,
+      "zoom_return_complete": 1,
+      "stress_end": 1
+    },
+    "samples": {
+      "callback_interval_ms": {
+        "count": 1320,
+        "median": 16.600000000000364,
+        "p95": 16.700000000000728,
+        "p99": 16.80000000000109,
+        "maximum": 22.299999999999955,
+        "over_16_67ms": 525,
+        "over_33_33ms": 0
+      }
+    },
+    "caveat": "Field names retain producer meaning. These are not measured display FPS; intervals may include intentional idle gaps."
+  },
+  "limitations": [
+    "Includes launcher/server processes and any build if triggered; inspect console.",
+    "Summed RSS can double-count shared pages; PSS is preferred when available.",
+    "GPU time, physical presentation, input latency and visual quality are not measured.",
+    "Focus/occlusion and concurrent system activity are not controlled by this script."
+  ],
+  "build_skipped": true
+}

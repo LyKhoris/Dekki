@@ -1,0 +1,55 @@
+{
+  "candidate": "tauri",
+  "count": 5000,
+  "requested_seconds": 20.0,
+  "elapsed_seconds": 20.144845876999966,
+  "exit_code": 0,
+  "timed_out": false,
+  "command": [
+    "/usr/bin/python3",
+    "/home/lykhoris/Documents/clones/Dekki/prototypes/animation-comparison/run.py",
+    "tauri",
+    "--count",
+    "5000",
+    "--autorun",
+    "--seconds",
+    "20.0",
+    "--log",
+    "prototypes/animation-comparison/results/raw/integration-20261020/run-1-tauri/events.jsonl"
+  ],
+  "peak_sum_rss_bytes": 694661120,
+  "peak_sum_pss_bytes": 420131840,
+  "sampled_cpu_seconds": 4.04,
+  "timing": {
+    "events": {
+      "environment": 1,
+      "state": 64,
+      "stress_start": 1,
+      "arrival": 12,
+      "callback_interval_ms": 9,
+      "zoom": 4,
+      "back": 2,
+      "zoom_return_complete": 1,
+      "stress_end": 1
+    },
+    "samples": {
+      "callback_interval_ms": {
+        "count": 1080,
+        "median": 17,
+        "p95": 17,
+        "p99": 18,
+        "maximum": 20,
+        "over_16_67ms": 711,
+        "over_33_33ms": 0
+      }
+    },
+    "caveat": "Field names retain producer meaning. These are not measured display FPS; intervals may include intentional idle gaps."
+  },
+  "limitations": [
+    "Includes launcher/server processes and any build if triggered; inspect console.",
+    "Summed RSS can double-count shared pages; PSS is preferred when available.",
+    "GPU time, physical presentation, input latency and visual quality are not measured.",
+    "Focus/occlusion and concurrent system activity are not controlled by this script."
+  ],
+  "build_skipped": true
+}

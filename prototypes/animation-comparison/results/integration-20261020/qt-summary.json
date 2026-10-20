@@ -1,0 +1,49 @@
+{
+  "candidate": "qt",
+  "count": 5000,
+  "requested_seconds": 20.0,
+  "elapsed_seconds": 20.667468375999988,
+  "exit_code": 0,
+  "timed_out": false,
+  "command": [
+    "/usr/bin/python3",
+    "/home/lykhoris/Documents/clones/Dekki/prototypes/animation-comparison/run.py",
+    "qt",
+    "--count",
+    "5000",
+    "--autorun",
+    "--seconds",
+    "20.0",
+    "--log",
+    "prototypes/animation-comparison/results/raw/integration-20261020/run-1-qt/events.jsonl"
+  ],
+  "peak_sum_rss_bytes": 263946240,
+  "peak_sum_pss_bytes": 187649024,
+  "sampled_cpu_seconds": 1.82,
+  "timing": {
+    "events": {
+      "state": 25,
+      "environment": 1,
+      "frame_callback": 1961
+    },
+    "samples": {
+      "callback_interval_ms": {
+        "count": 1961,
+        "median": 5.553716,
+        "p95": 5.711788,
+        "p99": 16.235584,
+        "maximum": 3436.071447,
+        "over_16_67ms": 17,
+        "over_33_33ms": 12
+      }
+    },
+    "caveat": "Field names retain producer meaning. These are not measured display FPS; intervals may include intentional idle gaps."
+  },
+  "limitations": [
+    "Includes launcher/server processes and any build if triggered; inspect console.",
+    "Summed RSS can double-count shared pages; PSS is preferred when available.",
+    "GPU time, physical presentation, input latency and visual quality are not measured.",
+    "Focus/occlusion and concurrent system activity are not controlled by this script."
+  ],
+  "build_skipped": true
+}

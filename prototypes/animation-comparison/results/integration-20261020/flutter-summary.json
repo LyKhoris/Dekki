@@ -1,0 +1,68 @@
+{
+  "candidate": "flutter",
+  "count": 5000,
+  "requested_seconds": 20.0,
+  "elapsed_seconds": 20.162023865000037,
+  "exit_code": 0,
+  "timed_out": false,
+  "command": [
+    "/usr/bin/python3",
+    "/home/lykhoris/Documents/clones/Dekki/prototypes/animation-comparison/run.py",
+    "flutter",
+    "--count",
+    "5000",
+    "--autorun",
+    "--seconds",
+    "20.0",
+    "--log",
+    "prototypes/animation-comparison/results/raw/integration-20261020/run-1-flutter/events.jsonl"
+  ],
+  "peak_sum_rss_bytes": 244576256,
+  "peak_sum_pss_bytes": 142851072,
+  "sampled_cpu_seconds": 2.2299999999999995,
+  "timing": {
+    "events": {
+      "environment": 1,
+      "action": 26,
+      "frame": 1275,
+      "exit": 1
+    },
+    "samples": {
+      "callback_interval_ms": {
+        "count": 637,
+        "median": 16.667,
+        "p95": 16.667,
+        "p99": 33.333,
+        "maximum": 750.0,
+        "over_16_67ms": 12,
+        "over_33_33ms": 12
+      },
+      "raster_ms": {
+        "count": 638,
+        "median": 0.323,
+        "p95": 0.481,
+        "p99": 0.654,
+        "maximum": 6.63,
+        "over_16_67ms": 0,
+        "over_33_33ms": 0
+      },
+      "build_ms": {
+        "count": 638,
+        "median": 1.536,
+        "p95": 2.171,
+        "p99": 2.528,
+        "maximum": 4.68,
+        "over_16_67ms": 0,
+        "over_33_33ms": 0
+      }
+    },
+    "caveat": "Field names retain producer meaning. These are not measured display FPS; intervals may include intentional idle gaps."
+  },
+  "limitations": [
+    "Includes launcher/server processes and any build if triggered; inspect console.",
+    "Summed RSS can double-count shared pages; PSS is preferred when available.",
+    "GPU time, physical presentation, input latency and visual quality are not measured.",
+    "Focus/occlusion and concurrent system activity are not controlled by this script."
+  ],
+  "build_skipped": true
+}

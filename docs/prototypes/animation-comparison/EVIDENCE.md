@@ -70,6 +70,13 @@ Large callback intervals can include intentional idle time. Resource samples
 include host/launcher children and are diagnostic observations, not a benchmark
 winner score. No input-latency or compositor-presentation measurement is claimed.
 
+One subsequent serial run with compilation skipped completed successfully in all
+five hosts: 12 arrivals each and final 4,512 available works. Its committed
+[state events and diagnostic summaries](../../../prototypes/animation-comparison/results/integration-20261020/README.md)
+preserve the observations. Unequal viewports and active desktop conditions still
+prevent a performance ranking. Separate Qt and GPUI screenshot checks confirmed
+that native artwork rendered; they do not establish motion quality.
+
 ## Evaluation still required
 
 1. Owner tries the same manual sequence in each native window and records feel.

@@ -37,6 +37,11 @@ def interval_summary(path):
                 value = event.get(name)
                 if isinstance(value, (float, int)) and math.isfinite(value) and value >= 0:
                     fields.setdefault(name, []).append(value)
+            # Web hosts flush a batch of requestAnimationFrame intervals.
+            if key == "callback_interval_ms" and isinstance(event.get("samples"), list):
+                fields.setdefault("callback_interval_ms", []).extend(
+                    v for v in event["samples"] if isinstance(v, (float, int))
+                    and math.isfinite(v) and v >= 0)
     return dict(events=events, samples={name: dict(count=len(v), median=quantile(v,.5),
         p95=quantile(v,.95), p99=quantile(v,.99), maximum=max(v),
         over_16_67ms=sum(x>16.67 for x in v), over_33_33ms=sum(x>33.33 for x in v))
@@ -90,7 +95,7 @@ def run(candidate, count, seconds, output, skip_build=False):
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid,signal.SIGKILL);process.wait()
     (output/"resources.json").write_text(json.dumps(samples,indent=2))
-    result=dict(candidate=candidate,count=count,requested_seconds=seconds,
+    result=dict(candidate=candidate,count=count,requested_seconds=seconds,build_skipped=skip_build,
         elapsed_seconds=time.monotonic()-started,exit_code=process.returncode,
         timed_out=timed_out,command=command,
         peak_sum_rss_bytes=max((s['sum_rss_bytes'] for s in samples),default=0),

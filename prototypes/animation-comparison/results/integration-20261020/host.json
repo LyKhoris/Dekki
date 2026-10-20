@@ -1,0 +1,10 @@
+{
+  "timestamp": "2026-10-20T14:26:43-0700",
+  "platform": "Linux-7.2.11-200.fc44.x86_64-x86_64-with-glibc2.43",
+  "graphics": [
+    "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [Radeon RX 9070/9070 XT/9070 GRE] (rev c0)",
+    "13:00.0 VGA compatible controller: Advanced Micro Devices, Inc. [AMD/ATI] Granite Ridge [Radeon 610M] (rev c5)"
+  ],
+  "physical_presentation_measured": false,
+  "intel_uhd_certified": false
+}
