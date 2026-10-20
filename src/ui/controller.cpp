@@ -10,6 +10,8 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTimer>
+#include <algorithm>
 
 namespace dekki {
 Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
@@ -39,11 +41,15 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     m_homeSort = core.homeSort();
     reloadLibrary();
     if (m_images) {
-        // Kept art is exempt from LRU eviction. Seed the cache from the index at
-        // startup and refresh protection whenever Keep changes.
-        m_images->setProtectedWorkIds(m_core.keptWorkIds());
+        // Kept and downloaded art is exempt from LRU eviction. Seed the cache
+        // from the index at startup and refresh protection whenever either set
+        // changes.
+        reseedProtection();
         connect(&core, &DeckCore::keptChanged, this, [this](qint64, bool) {
-            if (m_images) m_images->setProtectedWorkIds(m_core.keptWorkIds());
+            reseedProtection();
+        });
+        connect(&core, &DeckCore::deckDownloadChanged, this, [this](qint64, bool) {
+            reseedProtection();
         });
     }
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
@@ -51,6 +57,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     });
     connect(&core, &DeckCore::deckProgress, this, [this](qint64 id, int indexed, QString status) {
         m_busy = false; m_message.clear(); reloadLibrary();
+        reseedProtection();
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
@@ -63,6 +70,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     });
     connect(&core, &DeckCore::deckFinished, this, [this](qint64 id, QString status) {
         m_busy = false; reloadLibrary();
+        reseedProtection();
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
@@ -75,6 +83,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     });
     connect(&core, &DeckCore::deckRefreshed, this, [this](qint64 id, int) {
         reloadLibrary();
+        reseedProtection();
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
@@ -202,6 +211,170 @@ qint64 Controller::cacheUsedBytes() const {
 void Controller::setCacheCapacityBytes(qint64 bytes) {
     if (!m_images) return;
     m_images->setCapacityBytes(bytes);
+    emit changed();
+}
+bool Controller::deckDownloaded() const {
+    return m_deckId > 0 && m_core.deckDownloaded(m_deckId);
+}
+QString Controller::deckDownloadState() const {
+    if (m_deckId <= 0) return QStringLiteral("idle");
+    if (m_deckId == m_downloadDeckId) return m_downloadState;
+    return m_core.deckDownloaded(m_deckId) ? QStringLiteral("downloaded") : QStringLiteral("idle");
+}
+void Controller::reseedProtection() {
+    if (!m_images) return;
+    QSet<qint64> ids = m_core.keptWorkIds();
+    ids.unite(m_core.downloadedWorkIds());
+    // Assets fetched by an in-progress download are protected too, so a small
+    // cache cap cannot evict the beginning of a Deck while its end downloads.
+    ids.unite(m_downloadProtected);
+    m_images->setProtectedWorkIds(std::move(ids));
+}
+void Controller::downloadDeck() {
+    if (m_deckId <= 0) return;
+    if (!m_images) {
+        m_message = "The image cache is unavailable.";
+        emit downloadFailed(m_message);
+        emit changed();
+        return;
+    }
+    // One Deck download at a time keeps the CDN pacing gentle.
+    if (m_downloadDeckId != 0 && m_downloadDeckId != m_deckId && m_downloadState == "downloading") {
+        m_message = "Another Deck is still downloading. Let it finish first.";
+        emit changed();
+        return;
+    }
+    if (m_downloadDeckId == m_deckId && m_downloadState == "downloading") return;
+    if (m_downloadDeckId == m_deckId && m_downloadState == "paused" &&
+        !m_downloadAssets.isEmpty() && m_downloadAssetIndex < m_downloadAssets.size()) {
+        // Resume the same queue; anything already on disk is served locally.
+        m_downloadState = "downloading";
+        m_message.clear();
+        emit changed();
+        QTimer::singleShot(0, this, &Controller::stepDeckDownload);
+        return;
+    }
+
+    const QVariantList works = m_core.works(m_deckId, true);
+    if (works.isEmpty()) {
+        m_message = "This Deck has no works to download yet.";
+        emit changed();
+        return;
+    }
+    m_downloadDeckId = m_deckId;
+    m_downloadAssets.clear();
+    m_downloadAssetIndex = 0;
+    m_downloadDone = 0;
+    m_downloadTotal = works.size();
+    m_downloadProtected.clear();
+    m_downloadState = QStringLiteral("downloading");
+    m_message.clear();
+
+    auto addAsset = [this, seen = QSet<QString>()](const QString &url, ImageCache::Tier tier,
+                                                  qint64 workId, int workIndex) mutable {
+        if (url.isEmpty()) return;
+        const QUrl source(url);
+        if (!source.isValid()) return;
+        const QString key = QString::number(workIndex) + '|' + QString::number(int(tier)) + '|' +
+                            source.toString();
+        if (seen.contains(key)) return;
+        seen.insert(key);
+        m_downloadAssets.append({source, tier, workId, workIndex});
+    };
+    for (int i = 0; i < works.size(); ++i) {
+        const auto work = works.at(i).toMap();
+        const qint64 workId = work["id"].toLongLong();
+        if (workId <= 0) continue;
+        m_downloadProtected.insert(workId);
+        const QString thumbnail = work["thumbnail"].toString();
+        QString full = work["full"].toString();
+        if (full.isEmpty()) full = thumbnail;
+        const int pages = std::max(1, work["pages"].toInt());
+        // Grid face first, then every zoom page, then the artist avatar.
+        addAsset(dekki::pageImageUrl(thumbnail, 0), ImageCache::Tier::Thumbnail, workId, i);
+        for (int page = 0; page < pages; ++page) {
+            addAsset(dekki::pageImageUrl(full, page), ImageCache::Tier::Full, workId, i);
+        }
+        for (int page = 1; page < pages; ++page) {
+            addAsset(dekki::pageImageUrl(thumbnail, page), ImageCache::Tier::Thumbnail, workId, i);
+        }
+        addAsset(work["avatar"].toString(), ImageCache::Tier::Avatar, workId, i);
+    }
+    if (m_downloadAssets.isEmpty()) {
+        m_downloadState = QStringLiteral("idle");
+        m_downloadDeckId = 0;
+        m_message = "This Deck has no downloadable art.";
+        emit changed();
+        return;
+    }
+    reseedProtection();
+    emit changed();
+    QTimer::singleShot(0, this, &Controller::stepDeckDownload);
+}
+void Controller::toggleDeckDownload() {
+    if (m_deckId <= 0) return;
+    if (m_core.deckDownloaded(m_deckId)) removeDeckDownload(m_deckId);
+    else downloadDeck();
+}
+void Controller::stepDeckDownload() {
+    if (m_downloadState != "downloading" || !m_images) return;
+    if (m_downloadAssetIndex >= m_downloadAssets.size()) {
+        finishDeckDownload();
+        return;
+    }
+    const int index = m_downloadAssetIndex;
+    const DownloadAsset asset = m_downloadAssets.at(index);
+    const QPointer<Controller> guard(this);
+    m_images->request(asset.source, asset.tier, asset.workId, [guard, index, asset](QString path) {
+        if (!guard) return;
+        if (guard->m_downloadAssetIndex != index || guard->m_downloadState != "downloading") return;
+        if (path.isEmpty()) {
+            guard->pauseDeckDownload("Offline download paused. Cached art and the index are safe.");
+            return;
+        }
+        ++guard->m_downloadAssetIndex;
+        const int next = index + 1;
+        if (next >= guard->m_downloadAssets.size() ||
+            guard->m_downloadAssets.at(next).workIndex != asset.workIndex) {
+            guard->m_downloadDone = asset.workIndex + 1;
+        }
+        emit guard->changed();
+        QTimer::singleShot(0, guard, [guard] {
+            if (guard) guard->stepDeckDownload();
+        });
+    });
+}
+void Controller::finishDeckDownload() {
+    if (m_downloadDeckId <= 0) return;
+    m_core.setDeckDownloaded(m_downloadDeckId, true);
+    m_downloadState = QStringLiteral("downloaded");
+    m_downloadDone = m_downloadTotal;
+    m_downloadAssets.clear();
+    m_downloadAssetIndex = 0;
+    m_downloadProtected.clear();
+    reseedProtection();
+    emit changed();
+}
+void Controller::pauseDeckDownload(const QString &message) {
+    if (m_downloadDeckId <= 0) return;
+    m_downloadState = QStringLiteral("paused");
+    m_message = message;
+    emit downloadFailed(message);
+    emit changed();
+}
+void Controller::removeDeckDownload(qint64 deckId) {
+    if (deckId <= 0) return;
+    if (m_downloadDeckId == deckId) {
+        m_downloadDeckId = 0;
+        m_downloadAssets.clear();
+        m_downloadAssetIndex = 0;
+        m_downloadDone = 0;
+        m_downloadTotal = 0;
+        m_downloadState = QStringLiteral("idle");
+        m_downloadProtected.clear();
+    }
+    m_core.setDeckDownloaded(deckId, false);
+    reseedProtection();
     emit changed();
 }
 void Controller::setHomeSort(const QString &sort) {

@@ -81,7 +81,8 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
         "PRAGMA foreign_keys = ON", "PRAGMA journal_mode = WAL", "PRAGMA busy_timeout = 3000",
         "CREATE TABLE IF NOT EXISTS decks (id INTEGER PRIMARY KEY, tags TEXT NOT NULL UNIQUE, "
         "name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'indexing', last_viewed_at TEXT, "
-        "sort TEXT NOT NULL DEFAULT 'popular', pinned INTEGER NOT NULL DEFAULT 0)",
+        "sort TEXT NOT NULL DEFAULT 'popular', pinned INTEGER NOT NULL DEFAULT 0, "
+        "downloaded INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY, bookmarks INTEGER NOT NULL, "
         "metadata TEXT NOT NULL, created TEXT, palette TEXT, kept INTEGER NOT NULL DEFAULT 0)",
         "CREATE TABLE IF NOT EXISTS deck_works (deck_id INTEGER REFERENCES decks(id) ON DELETE CASCADE, "
@@ -118,6 +119,7 @@ DeckCore::DeckCore(QString path, Transport &transport, QObject *parent)
     if (!hasColumn("decks", "last_viewed_at") && !addColumn("decks", "last_viewed_at", "TEXT")) return;
     if (!hasColumn("decks", "sort") && !addColumn("decks", "sort", "TEXT NOT NULL DEFAULT 'popular'")) return;
     if (!hasColumn("decks", "pinned") && !addColumn("decks", "pinned", "INTEGER NOT NULL DEFAULT 0")) return;
+    if (!hasColumn("decks", "downloaded") && !addColumn("decks", "downloaded", "INTEGER NOT NULL DEFAULT 0")) return;
     if (!hasColumn("deck_works", "position") && !addColumn("deck_works", "position", "INTEGER NOT NULL DEFAULT 0")) return;
     if (!hasColumn("works", "palette") && !addColumn("works", "palette", "TEXT")) return;
     if (!hasColumn("works", "created") && !addColumn("works", "created", "TEXT")) return;
@@ -142,12 +144,13 @@ QVariantList DeckCore::decks() const {
     QVariantList result;
     if (!m_storageError.isEmpty()) return result;
     QSqlQuery query(m_db);
-    query.exec("SELECT d.id,d.name,d.status,COUNT(dw.work_id),d.pinned FROM decks d "
+    query.exec("SELECT d.id,d.name,d.status,COUNT(dw.work_id),d.pinned,d.downloaded FROM decks d "
                "LEFT JOIN deck_works dw ON dw.deck_id=d.id GROUP BY d.id ORDER BY d.id DESC");
     while (query.next()) {
         result << QVariantMap{{"id",query.value(0)}, {"name",query.value(1)},
                               {"status",query.value(2)}, {"count",query.value(3)},
-                              {"pinned",query.value(4).toInt() != 0}};
+                              {"pinned",query.value(4).toInt() != 0},
+                              {"downloaded",query.value(5).toInt() != 0}};
     }
     const QString sort = homeSort();
     std::stable_sort(result.begin(), result.end(), [&](const QVariant &left, const QVariant &right) {
@@ -196,6 +199,36 @@ void DeckCore::setDeckPinned(qint64 deckId, bool pinned) {
     query.addBindValue(pinned ? 1 : 0);
     query.addBindValue(deckId);
     query.exec();
+}
+
+bool DeckCore::deckDownloaded(qint64 deckId) const {
+    if (!m_db.isOpen() || !m_storageError.isEmpty() || deckId <= 0) return false;
+    QSqlQuery query(m_db);
+    query.prepare("SELECT downloaded FROM decks WHERE id=?");
+    query.addBindValue(deckId);
+    if (!query.exec() || !query.next()) return false;
+    return query.value(0).toInt() != 0;
+}
+
+void DeckCore::setDeckDownloaded(qint64 deckId, bool downloaded) {
+    if (!m_db.isOpen() || !m_storageError.isEmpty() || deckId <= 0) return;
+    if (deckDownloaded(deckId) == downloaded) return;
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE decks SET downloaded=? WHERE id=?");
+    query.addBindValue(downloaded ? 1 : 0);
+    query.addBindValue(deckId);
+    if (!query.exec()) return;
+    emit deckDownloadChanged(deckId, downloaded);
+}
+
+QSet<qint64> DeckCore::downloadedWorkIds() const {
+    QSet<qint64> ids;
+    if (!m_db.isOpen() || !m_storageError.isEmpty()) return ids;
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT DISTINCT dw.work_id FROM deck_works dw JOIN decks d ON d.id=dw.deck_id "
+                    "WHERE d.downloaded=1")) return ids;
+    while (query.next()) ids.insert(query.value(0).toLongLong());
+    return ids;
 }
 
 QVariantList DeckCore::works(qint64 id, bool includeR18, bool keptOnly) const {

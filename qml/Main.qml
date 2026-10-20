@@ -750,7 +750,8 @@ ApplicationWindow {
                         focusPolicy: Qt.StrongFocus
                         onClicked: appController.openDeck(modelData.id)
                         Accessible.name: modelData.name + ", " + modelData.count + " works, "
-                            + win.deckStatusLabel(modelData.status) + (modelData.pinned ? ", pinned" : "")
+                            + win.deckStatusLabel(modelData.status) + (modelData.downloaded ? ", available offline" : "")
+                            + (modelData.pinned ? ", pinned" : "")
                         background: Item { }
                         contentItem: Column {
                             spacing: 12
@@ -1335,7 +1336,46 @@ ApplicationWindow {
                         Accessible.name: appController.showKept ? "Show all works" : "Show only kept works"
                         onClicked: appController.showKept = !appController.showKept
                     }
+                    Chip {
+                        id: downloadChip
+                        objectName: "deckDownloadChip"
+                        focusPolicy: Qt.StrongFocus
+                        readonly property string downloadState: appController.deckDownloadState
+                        text: downloadState === "downloading"
+                            ? "Downloading " + appController.deckDownloadDone + " / " + appController.deckDownloadTotal
+                            : downloadState === "paused" ? "Download paused · Retry"
+                            : downloadState === "downloaded" ? "Available offline"
+                            : "Make available offline"
+                        checked: appController.deckDownloaded
+                        Accessible.name: downloadState === "downloading"
+                            ? "Downloading this Deck for offline use, " + appController.deckDownloadDone
+                              + " of " + appController.deckDownloadTotal + " works"
+                            : downloadState === "paused" ? "Offline download paused. Activate to retry"
+                            : downloadState === "downloaded" ? "Available offline. Activate to stop protecting downloaded art"
+                            : "Make this Deck available offline"
+                        Accessible.description: downloadState === "downloaded"
+                            ? "Downloaded art is protected from cache eviction until removed"
+                            : "Download the art needed to browse this Deck without a network"
+                        Accessible.checkable: true
+                        Accessible.checked: appController.deckDownloaded
+                        onClicked: appController.toggleDeckDownload()
+                    }
                     Item { Layout.fillWidth: true }
+                }
+                Rectangle {
+                    objectName: "deckDownloadProgress"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 2
+                    visible: appController.deckDownloadState === "downloading"
+                    radius: 1
+                    color: win.hairline
+                    Rectangle {
+                        radius: 1
+                        height: parent.height
+                        width: parent.width * (appController.deckDownloadTotal > 0
+                            ? appController.deckDownloadDone / appController.deckDownloadTotal : 0)
+                        color: win.ambientPrimary
+                    }
                 }
             }
         }

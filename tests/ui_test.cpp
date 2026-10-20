@@ -47,6 +47,10 @@ public:
     QHash<QString, QByteArray> images;
     QList<QUrl> imageRequests;
     int fullDelayMs = 0;
+    // When true every request fails at the network seam, like a disconnected
+    // machine. `failImagesAfter` lets a test let a few image fetches succeed
+    // before the CDN goes away.
+    int failImagesAfter = -1;
     void send(dekki::Request request, Completion done) override {
         ++requests;
         if (offline) {
@@ -59,6 +63,10 @@ public:
             body = R"({"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600})";
         else if (request.url.host() == "i.pximg.net") {
             imageRequests << request.url;
+            if (failImagesAfter >= 0 && imageRequests.size() > failImagesAfter) {
+                QTimer::singleShot(0, [done] { done({0, {}, true}); });
+                return;
+            }
             body = images.value(request.url.toString());
             // Full-resolution pages are the slow tier in this fixture.
             if (request.url.path().startsWith("/img-master/")) delay = fullDelayMs;
@@ -102,6 +110,13 @@ int countVisual(QQuickItem *root, const QString &prefix) {
     int count = root->objectName().startsWith(prefix) ? 1 : 0;
     for (auto *child : root->childItems()) count += countVisual(child, prefix);
     return count;
+}
+QQuickItem *findImageBySource(QQuickItem *root, const QString &source) {
+    if (root->property("source").toString() == source) return root;
+    for (auto *child : root->childItems()) {
+        if (auto *found = findImageBySource(child, source)) return found;
+    }
+    return nullptr;
 }
 struct UiHarness {
     QTemporaryDir dir;
@@ -154,6 +169,28 @@ static void fillDeck(UiHarness &harness, int count, const QByteArray &image)
         rows << row;
     }
     harness.transport.page = QJsonDocument(QJsonObject{{"illusts", rows}}).toJson();
+}
+// Every tier a Deck download needs: grid thumbnail, full resolution and avatar.
+static void fillDownloadableTransport(FixtureTransport &transport, int count, const QByteArray &image)
+{
+    QJsonArray rows;
+    for (int i = 0; i < count; ++i) {
+        auto row = makeWork(100 + i, 1000 - i, 600, 900);
+        const qint64 id = row["id"].toInteger();
+        const auto medium = row["image_urls"].toObject()["medium"].toString();
+        const auto large = QString("https://i.pximg.net/img-master/%1_master1200.jpg").arg(id);
+        const auto avatar = row["user"].toObject()["profile_image_urls"].toObject()["px_170x170"].toString();
+        row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}};
+        transport.images[medium] = image;
+        transport.images[large] = image;
+        transport.images[avatar] = image;
+        rows << row;
+    }
+    transport.page = QJsonDocument(QJsonObject{{"illusts", rows}}).toJson();
+}
+static void fillDownloadableDeck(UiHarness &harness, int count, const QByteArray &image)
+{
+    fillDownloadableTransport(harness.transport, count, image);
 }
 class UiTest : public QObject {
     Q_OBJECT
@@ -877,6 +914,166 @@ private slots:
         QVERIFY(harness.images.cachedPath(source(100)).isEmpty());
         QVERIFY(!harness.images.cachedPath(source(103)).isEmpty());
         QVERIFY(!harness.images.cachedPath(source(104)).isEmpty());
+    }
+    void downloadedDeckBrowsesOfflineFromDisk() {
+        UiHarness harness;
+        fillDownloadableDeck(harness, 3, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        QSignalSpy finished(&harness.core, &dekki::DeckCore::deckFinished);
+        harness.controller.search("offline");
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_VERIFY(harness.controller.inDeck());
+        const qint64 deckId = harness.controller.library().first().toMap()["id"].toLongLong();
+        QVERIFY(deckId > 0);
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        auto *downloadChip = findVisual(harness.window->contentItem(), "deckDownloadChip");
+        QVERIFY(downloadChip);
+        QCOMPARE(downloadChip->property("visible").toBool(), true);
+        QCOMPARE(harness.controller.deckDownloadState(), QString("idle"));
+        QCOMPARE(harness.controller.deckDownloadTotal(), 0);
+
+        harness.controller.downloadDeck();
+        QTRY_COMPARE_WITH_TIMEOUT(harness.controller.deckDownloadState(), QString("downloaded"), 15000);
+        QVERIFY(harness.controller.deckDownloaded());
+        QCOMPARE(harness.controller.deckDownloadDone(), 3);
+        QCOMPARE(harness.controller.deckDownloadTotal(), 3);
+        QVERIFY(harness.core.deckDownloaded(deckId));
+        QCOMPARE(harness.core.downloadedWorkIds(), (QSet<qint64>{100, 101, 102}));
+        QCOMPARE(downloadChip->property("text").toString(), QString("Available offline"));
+        QCOMPARE(downloadChip->property("checked").toBool(), true);
+
+        // Every grid thumbnail is on disk before the network goes away.
+        const auto works = harness.core.works(deckId, true);
+        QCOMPARE(works.size(), 3);
+        for (const auto &value : works) {
+            const qint64 id = value.toMap()["id"].toLongLong();
+            const QUrl source = harness.controller.artworkSource(id, "thumbnail");
+            QVERIFY2(!harness.images.cachedPath(source).isEmpty(),
+                     qPrintable(QString("thumbnail %1 was not cached").arg(id)));
+        }
+
+        // Downloaded art wins over the cap, exactly like Kept art. Shrinking the
+        // cache to one byte must not evict any of the downloaded Deck.
+        harness.images.setCapacityBytes(1);
+        for (const auto &value : works) {
+            const qint64 id = value.toMap()["id"].toLongLong();
+            QVERIFY(!harness.images.cachedPath(harness.controller.artworkSource(id, "thumbnail")).isEmpty());
+        }
+        QVERIFY(harness.images.usedBytes() > harness.images.capacityBytes());
+
+        // Disconnect the network: opening and browsing the Deck must not make a
+        // single image request, because the download already put it on disk.
+        harness.transport.offline = true;
+        harness.transport.imageRequests.clear();
+        harness.controller.home();
+        QTRY_VERIFY(!harness.controller.inDeck());
+        harness.controller.openDeck(deckId);
+        QTRY_VERIFY(harness.controller.inDeck());
+        QCOMPARE(harness.controller.artworks().size(), 3);
+        for (const auto &value : works) {
+            const qint64 id = value.toMap()["id"].toLongLong();
+            const QString source = "image://dekki/thumb/" + QString::number(id);
+            QQuickItem *image = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((image = findImageBySource(harness.window->contentItem(), source)), 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(image->property("status").toInt(), 1, 5000);
+        }
+        QCOMPARE(harness.transport.imageRequests.size(), 0);
+        // The zoom's full-resolution tier is cached too.
+        auto *card = findVisual(harness.window->contentItem(), "artworkCard0");
+        QVERIFY(card);
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() / 2));
+        QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        QTRY_COMPARE(harness.window->property("selected").toInt(), 0);
+        auto *full = harness.window->findChild<QQuickItem *>("zoomFull");
+        QVERIFY(full);
+        QTRY_COMPARE_WITH_TIMEOUT(full->property("status").toInt(), 1, 5000);
+        QCOMPARE(harness.transport.imageRequests.size(), 0);
+
+        // Removing the offline mark releases protection; the index is untouched.
+        harness.window->setProperty("selected", -1);
+        harness.controller.toggleDeckDownload();
+        QVERIFY(!harness.controller.deckDownloaded());
+        QCOMPARE(harness.controller.deckDownloadState(), QString("idle"));
+        QVERIFY(!harness.core.deckDownloaded(deckId));
+        QCOMPARE(harness.core.works(deckId).size(), 3);
+    }
+    void downloadedDeckProtectionIsReseededAtStartup() {
+        QTemporaryDir dir;
+        FixtureTransport transport;
+        TestVault vault;
+        fillDownloadableTransport(transport, 3, pngBytes(Qt::gray));
+        qint64 deckId = 0;
+        QSet<qint64> downloadedIds;
+        {
+            dekki::Session session(transport, vault);
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            dekki::ImageCache images(dir.filePath("cache"), transport);
+            dekki::Controller controller(core, session, &images);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            core.search("restart", "test-access");
+            QTRY_COMPARE(finished.size(), 1);
+            deckId = core.decks().first().toMap()["id"].toLongLong();
+            controller.openDeck(deckId);
+            controller.downloadDeck();
+            QTRY_COMPARE_WITH_TIMEOUT(controller.deckDownloadState(), QString("downloaded"), 15000);
+            downloadedIds = core.downloadedWorkIds();
+            QCOMPARE(downloadedIds, (QSet<qint64>{100, 101, 102}));
+        }
+        // A fresh process seeds protection from the persisted Deck flag before
+        // anything is fetched or viewed in this session.
+        dekki::Session session(transport, vault);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        dekki::ImageCache images(dir.filePath("cache"), transport);
+        dekki::Controller controller(core, session, &images);
+        QVERIFY(core.deckDownloaded(deckId));
+        QCOMPARE(core.downloadedWorkIds(), downloadedIds);
+        images.setCapacityBytes(1);
+        for (const qint64 id : downloadedIds) {
+            const QUrl source = controller.artworkSource(id, "thumbnail");
+            QVERIFY(source.isValid());
+            QVERIFY2(!images.cachedPath(source).isEmpty(),
+                     qPrintable(QString("work %1 lost protection after restart").arg(id)));
+        }
+        QVERIFY(images.usedBytes() > images.capacityBytes());
+    }
+    void deckDownloadPausesOnNetworkFailureAndResumes() {
+        UiHarness harness;
+        fillDownloadableDeck(harness, 5, pngBytes(Qt::gray));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        QSignalSpy finished(&harness.core, &dekki::DeckCore::deckFinished);
+        harness.controller.search("paused");
+        QTRY_COMPARE(finished.size(), 1);
+        QTRY_VERIFY(harness.controller.inDeck());
+        const qint64 deckId = harness.controller.library().first().toMap()["id"].toLongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(findVisual(harness.window->contentItem(), "artworkCard0"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(harness.transport.imageRequests.size() >= 3, 5000);
+        QSignalSpy failed(&harness.controller, &dekki::Controller::downloadFailed);
+
+        // Let one download request through, then drop the connection.
+        harness.transport.failImagesAfter = harness.transport.imageRequests.size() + 1;
+        harness.controller.downloadDeck();
+        QTRY_COMPARE_WITH_TIMEOUT(harness.controller.deckDownloadState(), QString("paused"), 15000);
+        QCOMPARE(failed.size(), 1);
+        QVERIFY(!harness.controller.deckDownloaded());
+        QVERIFY(!harness.core.deckDownloaded(deckId));
+        QCOMPARE(harness.controller.artworks().size(), 5);
+        QCOMPARE(harness.core.works(deckId).size(), 5);
+        QVERIFY(harness.images.usedBytes() > 0);
+        QCOMPARE(harness.controller.deckDownloadState(), QString("paused"));
+
+        // Reconnecting resumes the same queue; already-cached assets are local.
+        harness.transport.failImagesAfter = -1;
+        harness.controller.downloadDeck();
+        QTRY_COMPARE_WITH_TIMEOUT(harness.controller.deckDownloadState(), QString("downloaded"), 15000);
+        QVERIFY(harness.controller.deckDownloaded());
+        QCOMPARE(harness.controller.deckDownloadDone(), 5);
+        QVERIFY(harness.core.deckDownloaded(deckId));
+        QCOMPARE(harness.core.works(deckId).size(), 5);
     }
     void actionsKeepPaletteAndCheatSheet() {
         QTemporaryDir dir;

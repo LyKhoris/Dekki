@@ -218,6 +218,10 @@ to anything that reads as "better sorting."
   actions need network.
 - **Cache is size-capped with LRU eviction**; an explicit **"download this
   Deck"** option exists for a complete local copy.
+- **Downloaded Decks are pinned.** Their art is protected from LRU eviction
+  exactly like `Keep`ed art, and the offline mark survives restarts. If Kept and
+  downloaded art together exceed the cache cap, the cap is exceeded on purpose
+  rather than purging an explicit download — the same trade-off as Kept art.
 - **Rate-limited** → pause, back off, resume automatically.
 - **Network lost mid-index** → pause, hold progress, resume.
 - **Session expired** → non-destructive re-login prompt; indexed data is never

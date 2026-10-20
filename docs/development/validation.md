@@ -513,6 +513,65 @@ bar; the menu is reachable with Tab, Enter/Space, and arrow keys. Pinned state
 and sort mode are per-index-database settings, so test runs and worktrees stay
 self-contained.
 
+## #13 offline download validation (2026-10-19)
+
+The offline half of #13 adds a per-Deck **Make available offline** action. It
+walks the Deck's works sequentially through the existing `ImageCache` transport:
+grid thumbnail first, then every full-resolution page, remaining thumbnail pages
+and the artist avatar. One asset is in flight at a time, so a download does not
+open a second fetch path or invite a CDN rate limit. The Deck remains usable
+while it runs; the chip reports `downloading`, `paused` or `available offline`,
+and a two-pixel progress line lives inside the existing overlay chrome.
+
+Persistence and protection:
+
+- `decks.downloaded` is a migrated SQLite column (`INTEGER NOT NULL DEFAULT 0`).
+  A pre-existing index gains it without losing Decks, works, pins or sort state.
+- `DeckCore::downloadedWorkIds()` returns the union of works in downloaded Decks;
+  `Controller` unions that with `keptWorkIds()` (and with the in-progress
+  download's work IDs) before calling `ImageCache::setProtectedWorkIds`.
+  Protection is re-seeded in the `Controller` constructor and after Keep, Deck
+  download, progress, finish and refresh changes.
+- **Cap trade-off:** when Kept/downloaded art alone exceeds the cap, the cap is
+  exceeded deliberately, matching the #15 Keep decision. LRU still evicts every
+  unprotected row first.
+
+Automated evidence (Release build, Qt 6.11.2, Fedora 44; UI tests under
+`QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software`, also with
+`QT_FATAL_WARNINGS=1`):
+
+- `core_test::downloadedDecksPersistAndExposeTheirWorksForProtection` marks a
+  Deck downloaded, checks the change signal and the three-work ID set, reopens
+  the same index, confirms the flag and IDs survived, then removes the mark
+  without touching the works. The legacy-schema test confirms a pre-download
+  database migrates and accepts the flag.
+- `ui_test::downloadedDeckBrowsesOfflineFromDisk` completes a three-work Deck,
+  downloads it, and asserts every grid thumbnail is on disk. It then sets the
+  cache cap to **1 byte** and confirms the downloaded thumbnails are all still
+  present (`usedBytes() > capacityBytes()`), proving the pin beats LRU.
+- The same test sets the fake transport to **network failure**, clears its image
+  request log, closes and reopens the Deck, and asserts each grid `Image`
+  reaches `Ready`, the zoom's full-resolution `Image` reaches `Ready`, and
+  `imageRequests` stays empty. No successful network request is needed to browse
+  a downloaded Deck; the index and already-cached art are enough.
+- `ui_test::downloadedDeckProtectionIsReseededAtStartup` downloads a Deck, tears
+  down the core/cache/controller, constructs a fresh process-equivalent set over
+  the same files, shrinks the cap to 1 byte and confirms every downloaded
+  thumbnail survived. This exercises persisted-state seeding at startup rather
+  than protection held only in memory.
+- `ui_test::deckDownloadPausesOnNetworkFailureAndResumes` lets one download
+  request through, then drops the CDN. The download enters `paused` (not
+  downloaded), emits one failure, keeps all five works in the index and leaves
+  cached bytes on disk. Reconnecting and invoking download again resumes the
+  same queue and finishes with `done == total == 5`.
+
+Limitations: the sequential queue is driven by event-loop turns after each
+completion, so it inherits the production image transport's own pacing but does
+not add an independent rate limiter. Works that arrive after a Deck was marked
+downloaded are protected but are not fetched automatically; the next download
+pass (or normal viewing) caches them. The automated checks use the fake transport
+and local image bytes, not a live Pixiv account or the live CDN.
+
 ## Scope of this build
 
 Search starts a resumable date-window crawl. It walks past Pixiv's offset cap by

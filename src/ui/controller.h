@@ -1,15 +1,17 @@
 #pragma once
 #include "core/deckcore.h"
+#include "core/imagecache.h"
 #include "core/session.h"
 #include "settings.h"
 #include <QHash>
 #include <QObject>
 #include <QReadWriteLock>
+#include <QSet>
 #include <QUrl>
 #include <QTimer>
+#include <QVector>
 
 namespace dekki {
-class ImageCache;
 class Controller : public QObject {
     Q_OBJECT
     Q_PROPERTY(dekki::Settings *settings READ settings CONSTANT)
@@ -29,6 +31,10 @@ class Controller : public QObject {
     Q_PROPERTY(QString homeSort READ homeSort WRITE setHomeSort NOTIFY changed)
     Q_PROPERTY(qint64 cacheCapacityBytes READ cacheCapacityBytes WRITE setCacheCapacityBytes NOTIFY changed)
     Q_PROPERTY(qint64 cacheUsedBytes READ cacheUsedBytes NOTIFY changed)
+    Q_PROPERTY(bool deckDownloaded READ deckDownloaded NOTIFY changed)
+    Q_PROPERTY(QString deckDownloadState READ deckDownloadState NOTIFY changed)
+    Q_PROPERTY(int deckDownloadDone READ deckDownloadDone NOTIFY changed)
+    Q_PROPERTY(int deckDownloadTotal READ deckDownloadTotal NOTIFY changed)
     Q_PROPERTY(bool reducedMotion READ reducedMotion CONSTANT)
 public:
     Controller(DeckCore &core, Session &session, ImageCache *images = nullptr, QObject *parent = nullptr);
@@ -56,6 +62,10 @@ public:
     qint64 cacheCapacityBytes() const;
     qint64 cacheUsedBytes() const;
     void setCacheCapacityBytes(qint64 bytes);
+    bool deckDownloaded() const;
+    QString deckDownloadState() const;
+    int deckDownloadDone() const { return m_downloadDone; }
+    int deckDownloadTotal() const { return m_downloadTotal; }
     bool reducedMotion() const { return m_reducedMotion; }
     // Thread-safe lookup used by the asynchronous image provider. `page` is
     // zero-based and derived from the stored first-page source.
@@ -66,6 +76,8 @@ public:
     Q_INVOKABLE void moveWork(qint64 workId, qint64 anchorWorkId);
     Q_INVOKABLE void home();
     Q_INVOKABLE void setKept(qint64 workId, bool kept);
+    Q_INVOKABLE void downloadDeck();
+    Q_INVOKABLE void toggleDeckDownload();
     Q_INVOKABLE void copyLink(qint64 workId);
     Q_INVOKABLE void requestDownload(qint64 workId);
     Q_INVOKABLE bool saveDownload(qint64 workId, QUrl destination);
@@ -73,10 +85,21 @@ public:
     Q_INVOKABLE QVariantList blendPalettes(QVariantList palettes) const;
 private:
     struct Sources { QString thumbnail, full, avatar; };
+    struct DownloadAsset {
+        QUrl source;
+        ImageCache::Tier tier = ImageCache::Tier::Thumbnail;
+        qint64 workId = 0;
+        int workIndex = 0;
+    };
     void reloadLibrary();
     void sortArtworks();
     void indexWorks(const QVariantList &works);
     void annotateNew(QVariantList &works);
+    void reseedProtection();
+    void stepDeckDownload();
+    void finishDeckDownload();
+    void pauseDeckDownload(const QString &message);
+    void removeDeckDownload(qint64 deckId);
 signals:
     void changed();
     void suggestionsChanged();
@@ -106,6 +129,13 @@ private:
     QString m_newSince;
     QHash<qint64, QString> m_downloads;
     QHash<qint64, Sources> m_sources;
+    qint64 m_downloadDeckId = 0;
+    QVector<DownloadAsset> m_downloadAssets;
+    int m_downloadAssetIndex = 0;
+    int m_downloadDone = 0;
+    int m_downloadTotal = 0;
+    QString m_downloadState = "idle";
+    QSet<qint64> m_downloadProtected;
     mutable QReadWriteLock m_sourceLock;
 };
 } // namespace dekki

@@ -1006,6 +1006,47 @@ private slots:
         QCOMPARE(core.decks().first().toMap()["pinned"].toBool(), false);
         core.setDeckPinned(1, true);
         QCOMPARE(core.decks().first().toMap()["pinned"].toBool(), true);
+        QCOMPARE(core.decks().first().toMap()["downloaded"].toBool(), false);
+        QVERIFY(!core.deckDownloaded(1));
+        core.setDeckDownloaded(1, true);
+        QVERIFY(core.deckDownloaded(1));
+    }
+
+    void downloadedDecksPersistAndExposeTheirWorksForProtection() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) {
+            const QJsonArray rows{work(1, 300), work(2, 200)};
+            return dekki::Response{200, QJsonDocument(QJsonObject{{"illusts", rows}}).toJson()};
+        };
+        qint64 deckId = 0;
+        {
+            dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            core.search("offline", "test-access");
+            QTRY_COMPARE(finished.size(), 1);
+            deckId = core.decks().first().toMap()["id"].toLongLong();
+            QCOMPARE(core.decks().first().toMap()["downloaded"].toBool(), false);
+            QVERIFY(core.downloadedWorkIds().isEmpty());
+            QSignalSpy changed(&core, &dekki::DeckCore::deckDownloadChanged);
+            core.setDeckDownloaded(deckId, true);
+            QCOMPARE(changed.size(), 1);
+            QCOMPARE(changed.first().at(0).toLongLong(), deckId);
+            QCOMPARE(changed.first().at(1).toBool(), true);
+            core.setDeckDownloaded(deckId, true);
+            QCOMPARE(changed.size(), 1);
+            QVERIFY(core.deckDownloaded(deckId));
+            QCOMPARE(core.decks().first().toMap()["downloaded"].toBool(), true);
+            QCOMPARE(core.downloadedWorkIds(), (QSet<qint64>{1, 2}));
+        }
+        dekki::DeckCore reopened(dir.filePath("index.sqlite"), transport);
+        QVERIFY(reopened.deckDownloaded(deckId));
+        QCOMPARE(reopened.downloadedWorkIds(), (QSet<qint64>{1, 2}));
+        reopened.setDeckDownloaded(deckId, false);
+        QVERIFY(!reopened.deckDownloaded(deckId));
+        QVERIFY(reopened.downloadedWorkIds().isEmpty());
+        QCOMPARE(reopened.works(deckId).size(), 2);
     }
 
     void pinnedDecksStayFirstAndSurviveRestart() {
