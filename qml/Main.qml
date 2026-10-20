@@ -332,6 +332,26 @@ ApplicationWindow {
         }
     }
 
+    component StatusChip: Rectangle {
+        id: status
+        property string text
+        implicitWidth: statusLabel.implicitWidth + 16
+        implicitHeight: 28
+        radius: 14
+        color: win.light ? "#ececec" : "#171717"
+        border.color: win.hairline
+        border.width: 1
+        Accessible.role: Accessible.StaticText
+        Accessible.name: "Sort: " + status.text
+        Text {
+            id: statusLabel
+            anchors.centerIn: parent
+            text: status.text
+            color: win.muted
+            font.pixelSize: 12
+        }
+    }
+
     component WindowButtons: Row {
         spacing: 2
         QuietButton { text: "−"; Accessible.name: "Minimize"; onClicked: win.showMinimized() }
@@ -776,7 +796,7 @@ ApplicationWindow {
                                     anchors.top: parent.top; anchors.right: parent.right
                                     anchors.margins: 8
                                     width: pinLabel.implicitWidth + 18; height: 25
-                                    visible: tile.hovered || tile.visualFocus || tile.modelData.pinned
+                                    visible: tile.hovered || tile.visualFocus || pinButton.activeFocus || tile.modelData.pinned
                                     focusPolicy: Qt.StrongFocus
                                     checkable: true
                                     checked: tile.modelData.pinned === true
@@ -1104,6 +1124,9 @@ ApplicationWindow {
                         }
                     ]
                     Accessible.name: work.title + " by " + work.artist + ", " + work.bookmarks + " bookmarks"
+                        + (work.pages > 1 ? ", " + work.pages + " pages" : "")
+                        + (work.isNew ? ", new" : "")
+                        + (position.tall ? ", very tall" : "")
                     onClicked: {
                         win.focusedCard = artIndex
                         deckLayer.interruptDeal()
@@ -1313,12 +1336,10 @@ ApplicationWindow {
                 }
                 RowLayout {
                     spacing: 8
-                    Chip {
+                    StatusChip {
                         id: sortChip
                         text: appController.deckSort === "custom" ? "Custom"
                             : appController.deckSort[0].toUpperCase() + appController.deckSort.slice(1)
-                        checked: true
-                        Accessible.name: "Sort: " + text
                     }
                     Chip {
                         id: r18Chip
@@ -1326,6 +1347,8 @@ ApplicationWindow {
                         text: appController.showR18 ? "R-18 included" : "SFW only"
                         checked: appController.showR18
                         Accessible.name: appController.showR18 ? "Hide R-18 works" : "Include R-18 works"
+                        Accessible.checkable: true
+                        Accessible.checked: appController.showR18
                         onClicked: appController.showR18 = !appController.showR18
                     }
                     Chip {
@@ -1334,6 +1357,8 @@ ApplicationWindow {
                         text: appController.showKept ? "Showing kept" : "Show kept"
                         checked: appController.showKept
                         Accessible.name: appController.showKept ? "Show all works" : "Show only kept works"
+                        Accessible.checkable: true
+                        Accessible.checked: appController.showKept
                         onClicked: appController.showKept = !appController.showKept
                     }
                     Chip {

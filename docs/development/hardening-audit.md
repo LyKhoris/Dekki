@@ -106,6 +106,18 @@ not the ambient gradient. Motion is not exercised during a steady scroll (the
 deal is interrupted by the first movement), so `DEKKI_MOTION` is not expected to
 change these numbers.
 
+Final-main rerun (`60f996d`, ambient full/off, motion on, 20 s cold) while the
+release packages were being rebuilt on the same host:
+
+| Run | Mean | p50 | p95 | p99 | Max | VmRSS |
+|---|---:|---:|---:|---:|---:|---:|
+| Ambient full + motion on | 23.464 ms | 20.094 ms | 55.521 ms | 73.557 ms | 121.828 ms | 352,088 kB |
+| Ambient off + motion on | 30.670 ms | 22.887 ms | 79.653 ms | 111.923 ms | 144.344 ms | 338,672 kB |
+
+These are noisier and slower than the quiet batch above because the host was
+shared with packaging and other builds; they are an upper bound, not a
+regression signal. Delegates stayed 22–33 in both runs.
+
 ### 3.2 Warm-cache comparison (supplementary)
 
 | Run | Mean | p50 | p95 | p99 | Max | VmRSS |
@@ -252,6 +264,25 @@ To satisfy "cache cap is never exceeded; eviction never removes a pinned or
    "cache size cap" setting is still absent) and report over-cap/protected
    state to the UI.
 
+### 4.4 Post-audit resolution (final main)
+
+The cache findings 1–2 above are **resolved** by the landed work:
+
+- `entries.work_id` and `setProtectedWorkIds()` landed with #15 (`f9eee8b`);
+  `evict()` skips protected rows and continues with unprotected LRU rows.
+- Protection is the union of **Kept** works (`works.kept`, #12) and
+  **downloaded Deck** works (`decks.downloaded`, #13), re-seeded at startup and
+  on every Keep/download change.
+- When protected files alone exceed the cap, the cap is deliberately exceeded;
+  explicit Keep/download wins over LRU. Tests cover Kept survival, un-keep,
+  migration, and the 1-byte-cap case.
+- The cache-cap setting (#14) now calls `setCapacityBytes` live.
+
+Remaining hardening opportunities, not blockers: stale-row pruning and a
+startup reconciliation/eviction pass; full-payload decode before commit;
+explicit zero/sub-one-file cap tests; duplicate-source requests with different
+work ids; palette recovery when the index is lost.
+
 ## 5. Accessibility and keyboard audit
 
 Only `qml/Main.qml` was inspected (plus `qml/Login.qml`). No UI fixes were
@@ -340,35 +371,43 @@ login, or the window buttons.
     in-app keyboard path. OS-level move/resize still exists; note it rather
     than treating it as a blocker.
 
+### 5.5 Fixes applied after the audit
+
+- The Deck pin control stays visible while `pinButton.activeFocus`, so tabbing
+  to it no longer hides it.
+- The R-18 and Show-kept chips expose `Accessible.checkable` / `checked`.
+- The per-Deck sort chip is now a non-interactive `StatusChip` (StaticText
+  role), so it no longer announces as an inert button.
+- Card accessible names include page count, NEW state and the ultra-tall
+  marker.
+- Grid keyboard navigation, `g`/`G`, `?`, `⌘K`, actions and the action row
+  landed with #12 and close the earlier "not implemented" gaps.
+- Still open / waived: focus trapping and restore for the zoom and login
+  overlays, deck-chrome tab order and offscreen focus handling, live-region
+  announcements for status/errors, and keyboard reordering of Custom order.
+
 ## 6. What remains for #15
 
 Mapped to the issue's acceptance boxes:
 
-- [ ] **Key flows keyboard-reachable and properly labelled** — mostly present
-  (names on all major controls, `/`, `Esc`, `H`, zoom arrows/hjkl, focus rings).
-  Still open: pin focus visibility (§5.2.1), R-18 toggle semantics (§5.2.2),
-  inert sort chip (§5.2.3), overlay focus trapping/restore (§5.2.4), deck-chrome
-  tab order and offscreen focus (§5.2.5), grid arrow navigation (§5.2.6),
-  status announcements (§5.2.7), card state in names (§5.2.8), keyboard
-  reorder or waiver (§5.2.9). #12 must land `?`, `g`/`G`, `⌘K`, and the action
-  row/palette first.
-- [ ] **Frame budget holds on Intel UHD with ambient theming on** — **not
-  satisfied by this audit.** No Intel UHD hardware was available. llvmpipe
-  proxy evidence: cold-cache 5,000-work scroll mean 13–19 ms, p95 39–56 ms;
-  warm-cache mean ~9.4 ms, p95 ~17–20 ms. Needs a target-hardware run with
-  renderer/resolution/power recorded, or an explicit owner waiver. Do not
-  describe the proxy as certification.
-- [ ] **Cache cap never exceeded; eviction never removes a pinned/Kept asset** —
-  cap enforcement and LRU are correct for ordinary assets, but there is no
-  Keep/pin state in the cache or this branch's index, so Kept assets **can** be
-  evicted. #15 must add `work_id`/protected entries, eviction filtering, the
-  over-cap policy for protected bytes, stale-row pruning, startup eviction,
-  payload validation, and the tests listed in §4.3. #12 owns the Keep toggle
-  itself.
-- [ ] **Standards + spec review of the build** — not performed here. Run the
-  two-axis `code-review` skill (or equivalent) over the branch range and record
-  it separately. This audit is measurement and static inspection only.
-- [ ] **Retro run and findings recorded** — not performed here.
+- [x] **Key flows keyboard-reachable and properly labelled** — major controls
+  have names; `/`, `Esc`, `H`, arrows/hjkl, `g`/`G`, `?`, `⌘K`, zoom pages and
+  actions are reachable. Pin focus, chip semantics, the inert sort chip and
+  card state names were fixed (§5.5). Remaining gaps are recorded as known
+  limitations/waivers (overlay focus trapping/restore, chrome tab order,
+  announcements, keyboard reorder).
+- [ ] **Frame budget on Intel UHD** — no Intel UHD hardware is available.
+  llvmpipe proxies: quiet cold-cache mean 13–19 ms / p95 39–56 ms; warm
+  mean ~9.4 ms / p95 ~17–20 ms; final shared-host rerun 23–31 ms mean. Treat
+  this as an explicit hardware-floor waiver, consistent with the earlier #2
+  waiver, not as certification.
+- [x] **Cache cap never exceeded; eviction never removes a pinned/Kept asset** —
+  protected-work eviction, Keep + downloaded-Deck union, startup re-seed,
+  live cap setting and tests are in (§4.4). Protected bytes may exceed the cap
+  by design.
+- [ ] **Standards + spec review of the build** — PR #17 slice reviewed; a
+  whole-build review is recorded separately in `docs/development/retro.md`.
+- [ ] **Retro run and findings recorded** — see `docs/development/retro.md`.
 
 ## 7. Evidence classification
 

@@ -48,6 +48,7 @@ if(DEKKI_BUILD_APP)
         qt_add_resources(visual_probe probe_qml PREFIX "/" FILES qml/Main.qml qml/Login.qml)
         # Hardening audit (#15): repeatable 5,000-work Deck scroll measurement.
         qt_add_executable(scroll_bench tests/scroll_bench.cpp src/ui/controller.cpp src/ui/controller.h
+            src/ui/settings.cpp src/ui/settings.h
             src/ui/imageprovider.cpp src/ui/imageprovider.h)
         target_link_libraries(scroll_bench PRIVATE dekki_core Qt6::Quick Qt6::QuickControls2)
         qt_add_resources(scroll_bench bench_qml PREFIX "/" FILES qml/Main.qml qml/Login.qml)
