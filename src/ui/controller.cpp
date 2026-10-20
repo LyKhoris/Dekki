@@ -17,7 +17,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
     connect(&m_settings, &Settings::changed, this, [this] {
         if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
-        sortArtworks(); emit changed();
+        emit changed();
     });
     m_suggestTimer.setSingleShot(true);
     m_suggestTimer.setInterval(350);
@@ -129,7 +129,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
 }
 void Controller::sortArtworks() {
     if (m_deckSort == "custom") return;
-    const auto sort = m_settings.defaultSort();
+    const auto sort = m_deckSort;
     std::stable_sort(m_artworks.begin(), m_artworks.end(), [sort](const QVariant &a, const QVariant &b) {
         const auto left = a.toMap(), right = b.toMap();
         if (sort == "newest" || sort == "oldest") {
@@ -220,7 +220,7 @@ void Controller::setDeckPinned(qint64 id, bool pinned) {
 void Controller::search(QString tags) {
     if (m_busy || m_session.busy()) return;
     m_busy = true; m_message.clear(); emit changed();
-    m_core.search(tags, m_session.accessToken());
+    m_core.search(tags, m_session.accessToken(), m_settings.defaultSort());
 }
 void Controller::openDeck(qint64 id) {
     for (const auto &value : m_library) {

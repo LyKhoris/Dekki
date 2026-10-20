@@ -165,6 +165,13 @@ QVariantList DeckCore::decks() const {
     return result;
 }
 
+namespace {
+QString normalizeDeckSort(const QString &sort) {
+    static const QStringList allowed{"popular", "newest", "oldest", "views", "custom"};
+    return allowed.contains(sort) ? sort : QStringLiteral("popular");
+}
+} // namespace
+
 QString DeckCore::homeSort() const {
     if (!m_db.isOpen() || !m_storageError.isEmpty()) return QStringLiteral("recent");
     QSqlQuery query(m_db);
@@ -291,8 +298,9 @@ void DeckCore::resetWindows(qint64 deckId) {
     }
 }
 
-void DeckCore::search(QString input, QByteArray accessToken) {
+void DeckCore::search(QString input, QByteArray accessToken, QString defaultSort) {
     if (!m_storageError.isEmpty()) { emit failed(m_storageError); return; }
+    m_defaultSort = normalizeDeckSort(defaultSort);
     QStringList tags;
     for (auto tag : input.normalized(QString::NormalizationForm_C).split('+')) {
         tag = tag.trimmed();
@@ -531,8 +539,9 @@ bool DeckCore::savePage(const Window &window, const QVariantList &works, const Q
     };
     qint64 id = *deckId;
     if (createDeck) {
-        ok = ok && exec("INSERT INTO decks(tags,name,status) VALUES(?,?,'indexing') "
-                        "ON CONFLICT(tags) DO UPDATE SET status='indexing'", {canonical, canonical});
+        ok = ok && exec("INSERT INTO decks(tags,name,status,sort) VALUES(?,?,'indexing',?) "
+                        "ON CONFLICT(tags) DO UPDATE SET status='indexing'",
+                        {canonical, canonical, m_defaultSort});
         QSqlQuery find(m_db);
         find.prepare("SELECT id FROM decks WHERE tags=?");
         find.addBindValue(canonical);

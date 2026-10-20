@@ -376,7 +376,6 @@ private slots:
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
-        engine.rootContext()->setContextProperty("ambientOverride", QString());
         engine.rootContext()->setContextProperty("ambientOverride", "full");
         engine.load(QUrl("qrc:/qml/Main.qml"));
         QCOMPARE(engine.rootObjects().size(), 1);
@@ -413,12 +412,10 @@ private slots:
         QCOMPARE(controller.artworks().size(), 3);
         QCOMPARE(controller.newCount(), 0);
         QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
+        // The global default applies to new Decks; an open Deck keeps its own sort.
         controller.settings()->setDefaultSort("newest");
-        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 202);
-        controller.settings()->setDefaultSort("oldest");
-        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 101);
-        controller.settings()->setDefaultSort("views");
-        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 101);
+        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), 303);
+        controller.settings()->setDefaultSort("popular");
         controller.settings()->setDefaultSort("popular");
         auto *grid = findVisual(window->contentItem(), "deckGrid");
         QVERIFY(grid);

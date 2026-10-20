@@ -601,6 +601,31 @@ private slots:
         QCOMPARE(reopened.works(deckId).size(), 3);
         QCOMPARE(reopened.works(deckId).first().toMap()["title"].toString(), QStringLiteral("帰り道"));
     }
+    void deckRemembersItsOwnSortAndIgnoresLaterDefaults() {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        QFile fixture(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        transport.response = {200, fixture.readAll()};
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy ready(&core, &dekki::DeckCore::deckReady);
+        core.search("alpha", "test-access", "newest");
+        QTRY_COMPARE(ready.size(), 1);
+        const qint64 alpha = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.deckSort(alpha), QString("newest"));
+        // Reopening the same Deck with another global default keeps its own sort.
+        core.search("alpha", "test-access", "views");
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(core.deckSort(alpha), QString("newest"));
+        // A new Deck takes the current default.
+        core.search("beta", "test-access", "views");
+        QTRY_COMPARE(ready.size(), 3);
+        qint64 beta = 0;
+        for (const auto &deck : core.decks()) if (deck.toMap()["name"].toString() == "beta") beta = deck.toMap()["id"].toLongLong();
+        QVERIFY(beta > 0);
+        QCOMPARE(core.deckSort(beta), QString("views"));
+    }
     void crawlerEnumeratesPastOffsetCapWithoutDuplicateWorks() {
         QTemporaryDir dir;
         ScriptedTransport transport;

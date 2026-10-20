@@ -40,7 +40,7 @@ ApplicationWindow {
     property real targetH: 1
     // Reduced motion, or hardware that already failed the ambient frame budget,
     // gets an instant open/close instead of the lift.
-    readonly property bool motionInstant: appController.reducedMotion || ambientDegraded
+    readonly property bool motionInstant: appController.reducedMotion || ambientDegraded || appController.settings.performance === "accent"
     readonly property int motionDuration: motionInstant ? 0 : 260
     // Reduced motion still gets a short bloom crossfade; only travel is skipped.
     readonly property int bloomDuration: motionInstant ? 140 : motionDuration
@@ -352,9 +352,6 @@ ApplicationWindow {
         else if (palette.visible) win.closePalette()
         else if (cardMenu.visible) cardMenu.close()
         else if (suggestionPopup.visible) search.suggestionsDismissed = true
-        else if (selected >= 0 || zoomActive) win.closeZoom()
-        else if (loginOverlay.visible) session.cancelLogin()
-        else if (appController.inDeck) appController.home()
         else if (selected >= 0 || zoomActive) win.closeZoom()
         else if (loginOverlay.visible) session.cancelLogin()
         else if (appController.inDeck) appController.home()
@@ -1317,9 +1314,10 @@ ApplicationWindow {
                     spacing: 8
                     Chip {
                         id: sortChip
-                        text: appController.deckSort === "custom" ? "Custom" : appController.settings.defaultSort[0].toUpperCase() + appController.settings.defaultSort.slice(1); checked: true
+                        text: appController.deckSort === "custom" ? "Custom"
+                            : appController.deckSort[0].toUpperCase() + appController.deckSort.slice(1)
+                        checked: true
                         Accessible.name: "Sort: " + text
-                        onClicked: settingsDialog.open()
                     }
                     Chip {
                         id: r18Chip

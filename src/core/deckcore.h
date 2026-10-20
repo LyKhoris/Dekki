@@ -17,7 +17,7 @@ class DeckCore : public QObject {
 public:
     DeckCore(QString databasePath, Transport &transport, QObject *parent = nullptr);
     ~DeckCore() override;
-    void search(QString tags, QByteArray accessToken);
+    void search(QString tags, QByteArray accessToken, QString defaultSort = "popular");
     void suggestTags(QString query, QByteArray accessToken);
     QStringList recentSearches() const;
     void pause();
@@ -101,6 +101,7 @@ private:
     qint64 m_activeDeck = 0;
     QByteArray m_token;
     QString m_canonical;
+    QString m_defaultSort = "popular";
     int m_pacingMs = 1000;
     int m_backoffMs = 5 * 60 * 1000;
     QList<qint64> m_refreshQueue;
