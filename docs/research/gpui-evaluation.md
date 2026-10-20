@@ -1,5 +1,11 @@
 # GPUI evaluation for Dekki — October 2026
 
+> **Review reopened 2026-10-20.** The user now prioritizes playful, energetic
+> motion and explicitly welcomes a rewrite. The stay-on-Qt verdict below belongs
+> to the previous decision context and is not binding. See the
+> [fresh GPUI/app audit](gpui-motion-app-audit-2026.md) and
+> [cross-stack inventory](anime-app-references-2026.md) for the current comparison.
+
 **Question:** should Dekki move from Qt 6 + QML to GPUI (Zed's Rust GPU UI
 framework)?
 
