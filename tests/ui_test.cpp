@@ -271,7 +271,8 @@ private slots:
         QVERIFY(window);
         session.restore();
         QTRY_VERIFY(session.signedIn());
-        auto *search = window->findChild<QQuickItem *>("tagSearch");
+        window->setProperty("addOpen", true);
+        auto *search = window->findChild<QQuickItem *>("addDeckSearch");
         QVERIFY(search);
         search->forceActiveFocus();
         QInputMethodEvent input;
@@ -431,7 +432,8 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(settingsDialog, "close"));
         session.restore();
         QTRY_VERIFY(session.signedIn());
-        auto *search = window->findChild<QQuickItem *>("tagSearch");
+        window->setProperty("addOpen", true);
+        auto *search = window->findChild<QQuickItem *>("addDeckSearch");
         QVERIFY(search);
         search->forceActiveFocus();
         // This checks Qt's input-method event seam, not a real IBus engine.
@@ -565,22 +567,6 @@ private slots:
         auto *firstTile = findVisual(window->contentItem(), "deckTile0");
         QVERIFY(firstTile);
         QCOMPARE(firstTile->property("modelData").toMap()["id"].toLongLong(), firstDeck);
-        auto *pin = findVisual(window->contentItem(), "deckPin0");
-        QVERIFY(pin);
-        QTRY_VERIFY(pin->isVisible());
-        auto *sortButton = findVisual(window->contentItem(), "homeSort");
-        QVERIFY(sortButton);
-        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
-                          sortButton->mapToScene(QPointF(sortButton->width() / 2, sortButton->height() / 2)).toPoint());
-        auto *sortMenu = window->findChild<QObject *>("homeSortMenu");
-        QVERIFY(sortMenu);
-        QTRY_VERIFY(sortMenu->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(sortMenu, "close"));
-        controller.setDeckPinned(firstDeck, false);
-        QVERIFY(!controller.library().first().toMap()["pinned"].toBool());
-        controller.setHomeSort("name");
-        auto *sortControl = findVisual(window->contentItem(), "homeSort");
-        QTRY_COMPARE(sortControl->property("text").toString(), QString("Sort · Name"));
         QTRY_COMPARE(core.decks().first().toMap()["status"].toString(), QString("complete"));
         transport.expired = true;
         controller.search("another tag");
@@ -592,6 +578,35 @@ private slots:
         controller.openDeck(deckId);
         QCOMPARE(controller.artworks().size(), 3);
     }
+    void homeDeckTileOpensDeckAndAddCardOpensSearch() {
+        UiHarness harness;
+        fillDeck(harness, 3, pngBytes(Qt::red));
+        QVERIFY(harness.load());
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        harness.controller.search("home");
+        QTRY_VERIFY(harness.controller.inDeck());
+        harness.controller.home();
+        QTRY_VERIFY(!harness.controller.inDeck());
+        auto *tile = findVisual(harness.window->contentItem(), "deckTile0");
+        QVERIFY(tile);
+        QTRY_VERIFY(tile->isVisible());
+        QTest::qWait(120);
+        QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier,
+                          tile->mapToScene(QPointF(tile->width() / 2, tile->height() / 2)).toPoint());
+        QTRY_VERIFY(harness.controller.inDeck());
+        harness.controller.home();
+        QTRY_VERIFY(!harness.controller.inDeck());
+        auto *add = findVisual(harness.window->contentItem(), "addDeckCard");
+        QVERIFY(add);
+        QTRY_VERIFY(add->isVisible());
+        QTest::qWait(120);
+        QTest::mouseClick(harness.window, Qt::LeftButton, Qt::NoModifier,
+                          add->mapToScene(QPointF(add->width() / 2, add->height() / 2)).toPoint());
+        QTRY_VERIFY(harness.window->property("addOpen").toBool());
+        QVERIFY(harness.window->findChild<QQuickItem *>("addDeckSearch"));
+    }
+
     void largeDeckOnlyInstantiatesVisibleCards() {
         UiHarness harness;
         QJsonArray rows;

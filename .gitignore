@@ -18,3 +18,6 @@ target/
 # Distribution outputs
 /dist/
 /.flatpak-builder/
+
+# Throwaway UI/UX prototype build
+/build-prototype/

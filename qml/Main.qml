@@ -72,8 +72,10 @@ ApplicationWindow {
     property var paletteResults: []
     property int downloadWorkId: 0
     property string lastPaletteAction: ""
+    property bool addOpen: false
+    property bool topHover: false
     property bool wasInDeck: false
-    readonly property bool typing: search.activeFocus || palette.visible || loginOverlay.visible
+    readonly property bool typing: addOpen || palette.visible || loginOverlay.visible
     function findWork(id) {
         for (let i = 0; i < appController.artworks.length; ++i)
             if (appController.artworks[i].id === id) return appController.artworks[i]
@@ -147,7 +149,9 @@ ApplicationWindow {
         else win.contentItem.forceActiveFocus()
     }
     property bool fallback: !embeddedLoginAvailable
-    property bool light: Qt.styleHints.colorScheme === Qt.Light
+    // Dark only. The interface is designed as a dark surface first; light mode
+    // is not a supported product mode.
+    property bool light: false
     readonly property color base: light ? "#f4f4f4" : "#0c0c0c"
     readonly property color ink: light ? "#1d1d1d" : "#ededed"
     readonly property color muted: light ? "#666666" : "#8c8c8c"
@@ -195,10 +199,24 @@ ApplicationWindow {
                 if (palette && palette.length > 0) palettes.push(palette)
             }
         } else {
-            for (let i = 0; i < appController.library.length && palettes.length < 24; ++i) {
+            // Home: one colour per Deck, not an averaged blend. Each visible
+            // cover gets a region of the background.
+            let hues = []
+            for (let i = 0; i < appController.library.length; ++i) {
                 const palette = appController.library[i].palette
-                if (palette && palette.length > 0) palettes.push(palette)
+                if (!palette || palette.length === 0) continue
+                let best = palette[0]
+                let bestScore = -1
+                for (let j = 0; j < palette.length; ++j) {
+                    const c = Qt.color(palette[j])
+                    if (!c.valid) continue
+                    const score = c.hsvSaturation * (0.35 + c.hsvValue)
+                    if (score > bestScore) { bestScore = score; best = palette[j] }
+                }
+                hues.push(best)
             }
+            ambientColors = hues
+            return
         }
         ambientColors = palettes.length > 0 ? appController.blendPalettes(palettes) : []
     }
@@ -372,15 +390,14 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+R"; onActivated: appController.refresh() }
     Shortcut { sequence: "/"; enabled: !loginOverlay.visible && !palette.visible && !cheatSheet.visible; onActivated: {
         win.selected = -1
-        if (appController.inDeck) appController.home()
-        search.forceActiveFocus()
+        win.addOpen = true
     } }
     Shortcut { sequence: "Escape"; onActivated: {
         deckLayer.interruptDeal()
-        if (cheatSheet.visible) cheatSheet.visible = false
+        if (win.addOpen) win.addOpen = false
+        else if (cheatSheet.visible) cheatSheet.visible = false
         else if (palette.visible) win.closePalette()
         else if (cardMenu.visible) cardMenu.close()
-        else if (suggestionPopup.visible) search.suggestionsDismissed = true
         else if (selected >= 0 || zoomActive) win.closeZoom()
         else if (loginOverlay.visible) session.cancelLogin()
         else if (appController.inDeck) appController.home()
@@ -477,6 +494,7 @@ ApplicationWindow {
         MouseArea {
             anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
             height: 44
+            z: 2
             onPressed: win.startSystemMove()
             onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
         }
@@ -489,7 +507,7 @@ ApplicationWindow {
         readonly property color c2: win.ambientColors.length > 1 ? win.ambientColors[1] : c1
         readonly property color c3: win.ambientColors.length > 2 ? win.ambientColors[2] : c2
         visible: win.ambientMode === "full" && win.ambientColors.length > 0
-        opacity: visible ? 0.30 : 0
+        opacity: visible ? 0.72 : 0
         Behavior on opacity { NumberAnimation { duration: 900; easing.type: Easing.InOutQuad } }
         layer.enabled: visible
         layer.textureSize: Qt.size(128, 128)
@@ -529,328 +547,254 @@ ApplicationWindow {
         }
     }
 
+    // Window controls are a top-edge hover layer, not persistent chrome.
+    Item {
+        anchors.fill: parent
+        z: 40
+        MouseArea {
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            height: 46
+            acceptedButtons: Qt.NoButton
+            hoverEnabled: true
+            onEntered: win.topHover = true
+            onExited: win.topHover = false
+        }
+        Rectangle {
+            anchors.right: parent.right; anchors.top: parent.top
+            anchors.rightMargin: 12; anchors.topMargin: 10
+            width: windowButtons.implicitWidth + 4
+            height: 34
+            radius: 9
+            color: win.light ? "#e6ffffff" : "#e6141416"
+            border.color: win.hairline; border.width: 1
+            opacity: win.topHover && !win.zoomActive ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: 160 } }
+            WindowButtons {
+                id: windowButtons
+                anchors.centerIn: parent
+            }
+        }
+    }
+
     Item {
         id: homeLayer
         anchors.fill: parent
         visible: !appController.inDeck
 
-        QuietButton {
-            anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 18
-            text: "Settings"; objectName: "settingsButton"
-            onClicked: settingsDialog.open()
-            z: 3
-        }
-        Text {
-            anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 24
-            text: "Dekki"; color: win.ink; font.pixelSize: 17; font.weight: Font.DemiBold
-        }
-
-        TextField {
-            id: search
-            objectName: "tagSearch"
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: parent.top; anchors.topMargin: 18
-            width: Math.min(520, parent.width - 380)
-            placeholderText: "Search a Pixiv tag  ·  combine tags with +  ·  Enter"
-            selectByMouse: true; color: win.ink; placeholderTextColor: win.muted
-            leftPadding: 16; rightPadding: 16; topPadding: 12; bottomPadding: 12
-            background: Rectangle {
-                radius: 10
-                color: win.light ? "#ebebeb" : "#161616"
-                border.color: search.activeFocus ? win.muted : win.hairline
-                border.width: 1
-            }
-            Accessible.name: "Pixiv tags"
-                property bool suggestionsDismissed: false
-                function acceptSuggestion(index) {
-                    if (index < 0 || index >= appController.searchSuggestions.length) return
-                    const row = appController.searchSuggestions[index]
-                    suggestionsDismissed = true
-                    if (row.kind === "Deck") {
-                        appController.openDeck(row.deckId)
-                        focus = false
-                    } else {
-                        text = row.tags
-                        cursorPosition = text.length
-                        forceActiveFocus()
-                        suggestionsDismissed = true
-                    }
-                }
-                onTextEdited: {
-                    suggestionsDismissed = false
-                    if (!inputMethodComposing) appController.suggest(text)
-                }
-                onInputMethodComposingChanged: if (!inputMethodComposing) appController.suggest(text)
-                onActiveFocusChanged: if (activeFocus) { suggestionsDismissed = false; appController.suggest(text) }
-                Keys.onDownPressed: event => {
-                    if (!inputMethodComposing && suggestionPopup.visible) {
-                        suggestionList.currentIndex = Math.min(suggestionList.count - 1, suggestionList.currentIndex + 1)
-                        event.accepted = true
-                    }
-                }
-                Keys.onUpPressed: event => {
-                    if (!inputMethodComposing && suggestionPopup.visible) {
-                        suggestionList.currentIndex = Math.max(-1, suggestionList.currentIndex - 1)
-                        event.accepted = true
-                    }
-                }
-                Keys.onEscapePressed: { suggestionsDismissed = true }
-                onAccepted: if (!inputMethodComposing) {
-                    if (suggestionPopup.visible && suggestionList.currentIndex >= 0)
-                        acceptSuggestion(suggestionList.currentIndex)
-                    else { suggestionsDismissed = true; appController.search(text) }
-                }
-                Popup {
-                    id: suggestionPopup
-                    objectName: "tagSuggestions"
-                    y: search.height + 4; width: search.width
-                    height: Math.min(320, suggestionList.contentHeight + 12)
-                    padding: 6; focus: false
-                    visible: search.activeFocus && !search.suggestionsDismissed && appController.searchSuggestions.length > 0
-                    background: Rectangle { radius: 8; color: win.light ? "#f4f4f4" : "#242424"; border.color: win.muted }
-                    contentItem: ListView {
-                        id: suggestionList
-                        clip: true; currentIndex: -1
-                        model: appController.searchSuggestions
-                        onModelChanged: currentIndex = -1
-                        delegate: ItemDelegate {
-                            required property var modelData
-                            required property int index
-                            width: suggestionList.width; height: 48
-                            highlighted: suggestionList.currentIndex === index
-                            contentItem: RowLayout {
-                                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.label; color: win.ink; elide: Text.ElideRight }
-                                Text { text: modelData.kind + (modelData.count >= 0 ? " · " + Number(modelData.count).toLocaleString() + (modelData.kind === "Deck" ? " indexed" : " works") : modelData.kind === "Pixiv" ? " · count unavailable" : ""); color: win.muted; font.pixelSize: 12 }
-                            }
-                            onClicked: search.acceptSuggestion(index)
-                        }
-                    }
-                }
-
-        }
-
-        Chip {
-            id: homeSortChip
-            objectName: "homeSort"
-            anchors.right: parent.right; anchors.rightMargin: 24
-            anchors.top: parent.top; anchors.topMargin: 76
+        // Drag the frameless window from the top strip on Home.
+        MouseArea {
+            anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
+            height: 44
             z: 2
-            visible: appController.library.length > 0
-            text: "Sort · " + win.homeSortLabel(appController.homeSort)
-            focusPolicy: Qt.StrongFocus
-            Accessible.name: "Sort Decks: " + win.homeSortLabel(appController.homeSort)
-            Accessible.description: "Pinned Decks first, then " + win.homeSortLabel(appController.homeSort) + " order"
-            onClicked: homeSortMenu.open()
-        }
-        Menu {
-            id: homeSortMenu
-            objectName: "homeSortMenu"
-            width: 156
-            x: homeSortChip.x + homeSortChip.width - width
-            y: homeSortChip.y + homeSortChip.height + 6
-            padding: 4
-            background: Rectangle {
-                radius: 9
-                color: win.light ? "#f1f1f1" : "#171717"
-                border.color: win.hairline; border.width: 1
-            }
-            MenuItem {
-                id: recentSort
-                text: "Recent"; checkable: true; checked: appController.homeSort === "recent"
-                Accessible.name: "Sort by recent"; Accessible.checkable: true
-                Accessible.checked: appController.homeSort === "recent"
-                onClicked: appController.homeSort = "recent"
-                background: Rectangle {
-                    radius: 6; color: recentSort.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
-                }
-                contentItem: Text {
-                    leftPadding: 9; text: (recentSort.checked ? "✓  " : "    ") + recentSort.text
-                    color: win.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter
-                }
-            }
-            MenuItem {
-                id: nameSort
-                text: "Name"; checkable: true; checked: appController.homeSort === "name"
-                Accessible.name: "Sort by name"; Accessible.checkable: true
-                Accessible.checked: appController.homeSort === "name"
-                onClicked: appController.homeSort = "name"
-                background: Rectangle {
-                    radius: 6; color: nameSort.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
-                }
-                contentItem: Text {
-                    leftPadding: 9; text: (nameSort.checked ? "✓  " : "    ") + nameSort.text
-                    color: win.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter
-                }
-            }
-            MenuItem {
-                id: worksSort
-                text: "Works"; checkable: true; checked: appController.homeSort === "works"
-                Accessible.name: "Sort by works"; Accessible.checkable: true
-                Accessible.checked: appController.homeSort === "works"
-                onClicked: appController.homeSort = "works"
-                background: Rectangle {
-                    radius: 6; color: worksSort.hovered ? (win.light ? "#e4e4e4" : "#242424") : "transparent"
-                }
-                contentItem: Text {
-                    leftPadding: 9; text: (worksSort.checked ? "✓  " : "    ") + worksSort.text
-                    color: win.ink; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter
-                }
-            }
-        }
-
-        RowLayout {
-            anchors.right: parent.right; anchors.top: parent.top
-            anchors.rightMargin: 14; anchors.topMargin: 14
-            spacing: 10
-            Text {
-                Layout.alignment: Qt.AlignVCenter
-                visible: text.length > 0
-                text: session.busy ? "Connecting…" : session.signedIn ? "Pixiv connected" : "Offline library"
-                color: win.muted; font.pixelSize: 12
-            }
-            QuietButton {
-                text: session.signedIn ? "Re-login" : "Log in"; enabled: !session.busy
-                Accessible.name: session.signedIn ? "Re-login to Pixiv" : "Log in to Pixiv"
-                onClicked: { win.fallback = !embeddedLoginAvailable; session.beginLogin() }
-            }
-            WindowButtons { Layout.alignment: Qt.AlignVCenter }
-        }
-
-        Text {
-            anchors.fill: parent; anchors.margins: 28
-            anchors.topMargin: 76
-            visible: text.length > 0
-            text: appController.message || session.message
-            color: win.ink; wrapMode: Text.WordWrap; font.pixelSize: 13
-            verticalAlignment: Text.AlignTop
-        }
-
-        Item {
-            anchors.fill: parent; anchors.topMargin: 76; anchors.bottomMargin: 24
-            visible: appController.library.length === 0
-            Column {
-                anchors.centerIn: parent
-                width: Math.min(460, parent.width - 64); spacing: 16
-                Text {
-                    text: "Start with a tag."
-                    font.pixelSize: 34; font.weight: Font.Medium; color: win.ink
-                    width: parent.width; horizontalAlignment: Text.AlignHCenter
-                }
-                Text {
-                    text: session.signedIn ? "Search a tag to build your first Deck." : "Log into Pixiv, then search a tag to build your first Deck."
-                    color: win.muted; font.pixelSize: 15; width: parent.width
-                    wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter; lineHeight: 1.4
-                }
-                QuietButton {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: session.signedIn ? "Search a tag" : "Log into Pixiv"
-                    enabled: !session.busy
-                    onClicked: session.signedIn ? search.forceActiveFocus() : session.beginLogin()
-                }
-            }
+            onPressed: win.startSystemMove()
+            onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
         }
 
         Flickable {
             id: homeScroll
-            anchors.fill: parent; anchors.topMargin: 76; anchors.bottomMargin: 12
-            visible: appController.library.length > 0
+            anchors.fill: parent
             clip: true
             contentWidth: width
-            contentHeight: Math.max(height, tiles.y + tiles.height + 48)
+            contentHeight: Math.max(height, homeFlow.y + homeFlow.height + 48)
             boundsBehavior: Flickable.StopAtBounds
             onContentYChanged: ambientSettle.restart()
             ScrollBar.vertical: ScrollBar { }
 
             Flow {
-                id: tiles
-                readonly property int maxColumns: Math.max(1, Math.floor((homeScroll.width - 72) / 248))
-                width: Math.min(maxColumns, Math.max(1, appController.library.length)) * 248 - 20
+                id: homeFlow
+                readonly property int gap: 30
+                readonly property int maxCols: Math.max(1,
+                    Math.floor((homeScroll.width - 120 + gap) / (230 + gap)))
+                readonly property int cols: Math.min(appController.library.length + 1, maxCols)
+                readonly property real tileWidth: Math.min(270,
+                    (homeScroll.width - 120 - gap * (cols - 1)) / cols)
+                width: cols * tileWidth + (cols - 1) * gap
                 x: (homeScroll.width - width) / 2
-                y: Math.max(20, (homeScroll.height - height) / 2)
-                spacing: 20
+                y: Math.max(40, (homeScroll.height - height) / 2)
+                spacing: gap
+
                 Repeater {
-                    model: appController.library
-                    delegate: AbstractButton {
-                        id: tile
-                        required property var modelData
+                    model: appController.library.length + 1
+                    delegate: Item {
+                        id: homeCard
                         required property int index
-                        objectName: "deckTile" + index
-                        width: 228; height: 354
-                        focusPolicy: Qt.StrongFocus
-                        onClicked: appController.openDeck(modelData.id)
-                        Accessible.name: modelData.name + ", " + modelData.count + " works, "
-                            + win.deckStatusLabel(modelData.status) + (modelData.downloaded ? ", available offline" : "")
-                            + (modelData.pinned ? ", pinned" : "")
-                        background: Item { }
-                        contentItem: Column {
-                            spacing: 12
+                        readonly property bool isAdd: index === appController.library.length
+                        readonly property var modelData: isAdd ? null : appController.library[index]
+                        readonly property bool hovered: !win.addOpen && (homeCard.containsMouse || homeCard.activeFocus)
+                        width: homeFlow.tileWidth
+                        height: width * 4 / 3
+                        activeFocusOnTab: true
+                        objectName: isAdd ? "addDeckCard" : "deckTile" + index
+                        Accessible.role: Accessible.Button
+                        Accessible.name: isAdd
+                            ? "Add a Deck"
+                            : modelData.name + ", " + modelData.count + " works, "
+                              + win.deckStatusLabel(modelData.status)
+                        Keys.onReturnPressed: {
+                            if (isAdd) win.addOpen = true
+                            else appController.openDeck(modelData.id)
+                        }
+                        Keys.onSpacePressed: {
+                            if (isAdd) win.addOpen = true
+                            else appController.openDeck(modelData.id)
+                        }
+
+                        // Rounded shadow: blur a rounded rect behind the tile
+                        // rather than casting a square MultiEffect shadow.
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: -12
+                            radius: 38
+                            color: "#000000"
+                            opacity: homeCard.hovered ? 0.78 : 0.56
+                            layer.enabled: true
+                            layer.effect: MultiEffect {
+                                blurEnabled: true
+                                blur: 0.85
+                                blurMax: 44
+                                autoPaddingEnabled: true
+                            }
+                            z: -1
+                        }
+
+                        Rectangle {
+                            id: homeSurface
+                            anchors.fill: parent
+                            radius: 26
+                            clip: true
+                            color: win.light ? "#e8e8e6" : "#161619"
+
+                            Image {
+                                anchors.fill: parent
+                                visible: !homeCard.isAdd && homeCard.modelData
+                                source: homeCard.isAdd || !homeCard.modelData || !homeCard.modelData.coverId
+                                    ? "" : "image://dekki/thumb/" + homeCard.modelData.coverId
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                sourceSize.width: 640
+                                opacity: status === Image.Ready ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 220 } }
+                            }
+
+                            // The add card is a skeleton, not a Deck.
                             Rectangle {
-                                width: 228; height: 290; radius: 12; clip: true
-                                color: win.light ? "#e6e6e6" : "#181818"
-                                Image {
-                                    anchors.fill: parent
-                                    source: tile.modelData.coverId ? "image://dekki/thumb/" + tile.modelData.coverId : ""
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true; sourceSize.width: 456
-                                    opacity: status === Image.Ready ? 1 : 0
-                                    Behavior on opacity { NumberAnimation { duration: 220 } }
-                                }
+                                visible: homeCard.isAdd
+                                anchors.fill: parent
+                                color: win.light ? "#ececea" : "#151518"
                                 Rectangle {
-                                    anchors.fill: parent; radius: 12
-                                    color: "transparent"; border.color: tile.visualFocus ? win.ambientPrimary : win.hairline; border.width: 1
-                                }
-                                Button {
-                                    id: pinButton
-                                    objectName: "deckPin" + tile.index
-                                    anchors.top: parent.top; anchors.right: parent.right
-                                    anchors.margins: 8
-                                    width: pinLabel.implicitWidth + 18; height: 25
-                                    visible: tile.hovered || tile.visualFocus || pinButton.activeFocus || tile.modelData.pinned
-                                    focusPolicy: Qt.StrongFocus
-                                    checkable: true
-                                    checked: tile.modelData.pinned === true
-                                    Accessible.name: (tile.modelData.pinned ? "Unpin " : "Pin ") + tile.modelData.name
-                                    Accessible.description: tile.modelData.pinned
-                                        ? "Pinned to the top of the library" : "Pin this Deck to the top of the library"
-                                    Accessible.checkable: true
-                                    Accessible.checked: tile.modelData.pinned === true
-                                    onClicked: appController.setDeckPinned(tile.modelData.id, !tile.modelData.pinned)
-                                    background: Rectangle {
-                                        radius: 13
-                                        color: win.light ? "#e6f4f4f4" : "#d90c0c0c"
-                                        border.color: pinButton.visualFocus ? win.ink : win.hairline
-                                        border.width: 1
+                                    width: parent.width * 0.55
+                                    height: parent.height * 1.3
+                                    y: -parent.height * 0.15
+                                    rotation: 18
+                                    gradient: Gradient {
+                                        orientation: Gradient.Horizontal
+                                        GradientStop { position: 0.0; color: "transparent" }
+                                        GradientStop { position: 0.5; color: win.light ? "#90ffffff" : "#12ffffff" }
+                                        GradientStop { position: 1.0; color: "transparent" }
                                     }
-                                    contentItem: Text {
-                                        id: pinLabel
-                                        text: pinButton.checked ? "Unpin" : "Pin"
-                                        color: win.ink; font.pixelSize: 11
-                                        horizontalAlignment: Text.AlignHCenter
-                                        verticalAlignment: Text.AlignVCenter
+                                    SequentialAnimation on x {
+                                        loops: Animation.Infinite
+                                        NumberAnimation {
+                                            from: -homeSurface.width
+                                            to: homeSurface.width
+                                            duration: 2600
+                                            easing.type: Easing.InOutQuad
+                                        }
+                                        PauseAnimation { duration: 700 }
                                     }
-                                    Behavior on opacity { NumberAnimation { duration: 120 } }
-                                    opacity: visible ? 1 : 0
-                                }
-                            }
-                            Text {
-                                textFormat: Text.PlainText; text: tile.modelData.name
-                                width: parent.width; elide: Text.ElideRight
-                                color: win.ink; font.pixelSize: 15; font.weight: Font.Medium
-                            }
-                            Row {
-                                spacing: 7
-                                Rectangle {
-                                    width: 6; height: 6; radius: 3; anchors.verticalCenter: parent.verticalCenter
-                                    color: win.statusColour(tile.modelData.status)
                                 }
                                 Text {
-                                    text: tile.modelData.count + " works · " + win.deckStatusLabel(tile.modelData.status)
-                                    color: win.muted; font.pixelSize: 12
+                                    anchors.centerIn: parent
+                                    text: "+"
+                                    color: win.ink
+                                    opacity: homeCard.hovered ? 0.9 : 0.32
+                                    Behavior on opacity { NumberAnimation { duration: 140 } }
+                                    font.family: "Inter"
+                                    font.pixelSize: Math.max(28, Math.round(homeCard.width * 0.12))
+                                    font.weight: Font.Light
+                                }
+                                Text {
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    anchors.top: parent.verticalCenter
+                                    anchors.topMargin: 20
+                                    text: "New deck"
+                                    color: win.muted
+                                    opacity: homeCard.hovered ? 1 : 0
+                                    Behavior on opacity { NumberAnimation { duration: 140 } }
+                                    font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Medium
                                 }
                             }
+
+                            // Hover veil + the Deck name, centred and only on hover.
+                            Rectangle {
+                                visible: !homeCard.isAdd
+                                anchors.fill: parent
+                                color: "#000000"
+                                opacity: homeCard.hovered ? 0.30 : 0
+                                Behavior on opacity { NumberAnimation { duration: 140 } }
+                            }
+                            Text {
+                                visible: !homeCard.isAdd && homeCard.modelData
+                                anchors.centerIn: parent
+                                width: parent.width - 36
+                                text: homeCard.isAdd || !homeCard.modelData ? "" : homeCard.modelData.name
+                                color: "#ffffff"
+                                opacity: homeCard.hovered ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: 140 } }
+                                font.family: "Inter"
+                                font.pixelSize: Math.max(16, Math.round(homeCard.width * 0.075))
+                                font.weight: Font.Medium
+                                font.letterSpacing: -0.2
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 26
+                                color: "transparent"
+                                border.color: homeCard.activeFocus ? win.ink
+                                    : homeCard.hovered ? win.hairline : win.hairline
+                                border.width: homeCard.activeFocus ? 2 : 1
+                            }
                         }
+
+                        MouseArea {
+                            id: homeCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            preventStealing: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                homeCard.forceActiveFocus()
+                                if (homeCard.isAdd) win.addOpen = true
+                                else appController.openDeck(homeCard.modelData.id)
+                            }
+                        }
+                        // The wrapper's hovered binding needs this MouseArea's state.
+                        property alias containsMouse: homeCardMouse.containsMouse
                     }
                 }
+            }
+        }
+
+        // Errors appear as a transient toast, never as persistent chrome.
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom; anchors.bottomMargin: 18
+            visible: (appController.message.length > 0 || session.message.length > 0)
+            width: messageText.implicitWidth + 28
+            height: 30
+            radius: 15
+            color: win.light ? "#e6ffffff" : "#e6141416"
+            border.color: win.hairline; border.width: 1
+            Text {
+                id: messageText
+                anchors.centerIn: parent
+                text: appController.message || session.message
+                color: win.muted
+                font.family: "Inter"; font.pixelSize: 11
             }
         }
     }
@@ -1163,10 +1107,11 @@ ApplicationWindow {
                         }
                     }
                     background: Rectangle {
-                        radius: 6; color: win.light ? "#e6e6e6" : "#181818"
+                        radius: 12; color: win.light ? "#e6e6e6" : "#181818"
                         border.color: card.visualFocus || win.focusedCard === artIndex ? win.ambientPrimary : "transparent"; border.width: 1
                     }
-                    contentItem: Item {
+                    contentItem: Rectangle {
+                        radius: 12; clip: true; color: "transparent"
                         Loader {
                             anchors.fill: parent
                             active: card.y + card.height >= grid.contentY - 300 && card.y <= grid.contentY + grid.height + 300
@@ -1209,7 +1154,7 @@ ApplicationWindow {
                             id: actionRow
                             objectName: "cardActions" + artIndex
                             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                            height: Math.min(88, card.height); radius: 6; clip: true
+                            height: Math.min(88, card.height); radius: 12; clip: true
                             color: win.light ? "#ddf4f4f4" : "#dd0c0c0c"
                             visible: card.hovered || win.hoveredCard === artIndex || card.visualFocus || win.focusedCard === artIndex
                             opacity: visible ? 1 : 0
@@ -1282,7 +1227,7 @@ ApplicationWindow {
                         }
                         // Live arrivals get a brief accent edge rather than a re-deal.
                         Rectangle {
-                            anchors.fill: parent; radius: 6
+                            anchors.fill: parent; radius: 12
                             color: "transparent"
                             border.color: win.ambientPrimary; border.width: 2
                             visible: card.livePhase > 0
@@ -1357,7 +1302,6 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillWidth: true }
-                    WindowButtons { }
                 }
                 RowLayout {
                     spacing: 8
@@ -1622,6 +1566,213 @@ ApplicationWindow {
                     text: win.selectedWork ? (win.zoomPage + 1) + " / " + win.selectedWork.pages : ""
                     color: win.muted; font.pixelSize: 12
                 }
+            }
+        }
+    }
+
+    // The invoked add-Deck surface. This is the only search entry point on
+    // Home; there is no persistent field.
+    Item {
+        id: addOverlay
+        anchors.fill: parent
+        visible: win.addOpen
+        z: 6
+
+        Rectangle { anchors.fill: parent; color: win.base; opacity: win.light ? 0.94 : 0.90 }
+        MouseArea { anchors.fill: parent; onClicked: win.addOpen = false }
+
+        Column {
+            width: Math.min(620, win.width - 80)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: Math.max(92, win.height * 0.16)
+            spacing: 14
+
+            Text {
+                text: "New Deck"
+                color: win.muted
+                font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Medium
+                font.letterSpacing: 1.1
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 54
+                radius: 12
+                color: win.light ? "#ffffff" : "#141416"
+                border.color: addSearch.activeFocus ? win.muted : win.hairline
+                border.width: 1
+                TextInput {
+                        id: addSearch
+                        objectName: "addDeckSearch"
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        color: win.ink
+                        selectionColor: win.hairline
+                        selectedTextColor: win.ink
+                        font.family: "Inter"; font.pixelSize: 15
+                        clip: true
+                        property bool suggestionsDismissed: false
+                        function acceptSuggestion(index) {
+                            if (index < 0 || index >= appController.searchSuggestions.length) return
+                            const row = appController.searchSuggestions[index]
+                            if (row.kind === "Deck") {
+                                win.addOpen = false
+                                appController.openDeck(row.deckId)
+                                return
+                            }
+                            text = row.tags
+                            cursorPosition = text.length
+                            suggestionsDismissed = true
+                            forceActiveFocus()
+                        }
+                        function commit() {
+                            if (suggestionList.visible && suggestionList.currentIndex >= 0) {
+                                acceptSuggestion(suggestionList.currentIndex)
+                                return
+                            }
+                            if (text.trim().length === 0) return
+                            win.addOpen = false
+                            appController.search(text)
+                        }
+                        onTextEdited: {
+                            suggestionsDismissed = false
+                            if (!inputMethodComposing) appController.suggest(text)
+                        }
+                        onInputMethodComposingChanged: if (!inputMethodComposing) appController.suggest(text)
+                        onActiveFocusChanged: if (activeFocus) suggestionsDismissed = false
+                        Keys.onDownPressed: event => {
+                            if (!inputMethodComposing && suggestionList.visible) {
+                                suggestionList.currentIndex = Math.min(
+                                    suggestionList.count - 1, suggestionList.currentIndex + 1)
+                                event.accepted = true
+                            }
+                        }
+                        Keys.onUpPressed: event => {
+                            if (!inputMethodComposing && suggestionList.visible) {
+                                suggestionList.currentIndex = Math.max(
+                                    -1, suggestionList.currentIndex - 1)
+                                event.accepted = true
+                            }
+                        }
+                        Keys.onEscapePressed: win.addOpen = false
+                        onAccepted: if (!inputMethodComposing) commit()
+                        Text {
+                            visible: addSearch.text.length === 0
+                            text: "Search a Pixiv tag  ·  combine with +"
+                            color: win.muted
+                            font: addSearch.font
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                }
+            }
+
+            Rectangle {
+                visible: !session.signedIn
+                width: parent.width; height: 44; radius: 9
+                color: loginMouse.containsMouse ? (win.light ? "#0a000000" : "#14ffffff") : "transparent"
+                Row {
+                    anchors.fill: parent; anchors.leftMargin: 12; spacing: 10
+                    Text {
+                        text: session.busy ? "Connecting…" : "Log into Pixiv"
+                        color: win.ink
+                        font.family: "Inter"; font.pixelSize: 13
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Item { width: parent.width - 160; height: 1 }
+                    Text {
+                        text: "required for Pixiv search"
+                        color: win.muted
+                        font.family: "Inter"; font.pixelSize: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+                MouseArea {
+                    id: loginMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        win.addOpen = false
+                        win.fallback = !embeddedLoginAvailable
+                        session.beginLogin()
+                    }
+                }
+            }
+
+            ListView {
+                id: suggestionList
+                objectName: "addDeckSuggestions"
+                width: parent.width
+                height: visible ? Math.min(320, contentHeight) : 0
+                visible: !addSearch.suggestionsDismissed && appController.searchSuggestions.length > 0
+                clip: true
+                currentIndex: -1
+                model: appController.searchSuggestions
+                onModelChanged: currentIndex = -1
+                delegate: Item {
+                    required property var modelData
+                    required property int index
+                    width: suggestionList.width
+                    height: 48
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: rowMouse.containsMouse || suggestionList.currentIndex === index
+                            ? (win.light ? "#0a000000" : "#14ffffff") : "transparent"
+                    }
+                    Text {
+                        id: suggestionCount
+                        anchors.right: parent.right; anchors.rightMargin: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.kind === "Deck"
+                            ? Number(modelData.count).toLocaleString() + " indexed"
+                            : modelData.count >= 0
+                                ? Number(modelData.count).toLocaleString() + " works"
+                                : "count unavailable"
+                        color: win.muted
+                        font.family: "Inter"; font.pixelSize: 10
+                        font.features: ({ "tnum": 1 })
+                    }
+                    Text {
+                        anchors.left: parent.left; anchors.leftMargin: 12
+                        anchors.right: suggestionCount.left; anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.kind === "Deck"
+                            ? "Open Deck · " + modelData.label
+                            : modelData.kind === "Recent"
+                                ? "Recent · " + modelData.label
+                                : modelData.label
+                        color: win.ink
+                        font.family: "Inter"; font.pixelSize: 13
+                        elide: Text.ElideRight
+                    }
+                    MouseArea {
+                        id: rowMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: addSearch.acceptSuggestion(index)
+                    }
+                }
+            }
+
+            Text {
+                text: "Enter to open  ·  + combine tags  ·  Esc to close"
+                color: win.muted
+                font.family: "Inter"; font.pixelSize: 10
+            }
+        }
+
+        Connections {
+            target: win
+            function onAddOpenChanged() {
+                if (!win.addOpen) return
+                addSearch.text = ""
+                addSearch.suggestionsDismissed = false
+                appController.suggest("")
+                Qt.callLater(function() { addSearch.forceActiveFocus() })
             }
         }
     }
