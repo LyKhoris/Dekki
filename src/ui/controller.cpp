@@ -1,5 +1,7 @@
 #include "controller.h"
 #include "core/imagecache.h"
+#include <QDateTime>
+#include <algorithm>
 #include "core/palette.h"
 #include <QClipboard>
 #include <QFile>
@@ -12,6 +14,21 @@
 namespace dekki {
 Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
     : QObject(parent), m_core(core), m_session(session), m_images(images) {
+    if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
+    connect(&m_settings, &Settings::changed, this, [this] {
+        if (m_images) m_images->setCapacityBytes(qint64(m_settings.cacheGiB()) * 1024 * 1024 * 1024);
+        emit changed();
+    });
+    m_suggestTimer.setSingleShot(true);
+    m_suggestTimer.setInterval(350);
+    connect(&m_suggestTimer, &QTimer::timeout, this, [this] {
+        m_core.suggestTags(m_tagQuery, m_session.accessToken());
+    });
+    connect(&core, &DeckCore::tagsSuggested, this, [this](QString query, QVariantList rows) {
+        if (query != m_tagQuery) return;
+        m_remoteTags = rows;
+        updateSuggestions();
+    });
     // Qt has no portable reduced-motion QML API yet; honour an explicit
     // environment override and let the shell also degrade on weak hardware.
     const QString motion = qEnvironmentVariable("DEKKI_MOTION").trimmed().toLower();
@@ -37,6 +54,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
+            sortArtworks();
             indexWorks(m_artworks);
             m_indexedCount = indexed;
             m_deckStatus = status;
@@ -48,6 +66,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
+            sortArtworks();
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             m_deckStatus = status;
@@ -59,6 +78,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         if (id == m_deckId) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
+            sortArtworks();
             indexWorks(m_artworks);
         }
         emit changed();
@@ -87,14 +107,41 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     connect(&core, &DeckCore::failed, this, [this](QString message) {
         m_busy = false; m_message = message; emit changed();
     });
+    connect(&core, &DeckCore::sessionRequired, &session, &Session::requireLogin);
     connect(&session, &Session::changed, this, [this] {
-        if (!m_session.signedIn()) { m_caughtUp = false; return; }
+        if (!m_session.signedIn()) {
+            m_caughtUp = false;
+            m_core.pause();
+            m_busy = false;
+            m_suggestTimer.stop();
+            m_remoteTags.clear();
+            updateSuggestions();
+            emit changed();
+            return;
+        }
         if (m_session.busy() || m_busy) return;
         m_core.resume(m_session.accessToken());
         if (!m_caughtUp) {
             m_caughtUp = true;
             m_core.refreshAll(m_session.accessToken());
         }
+    });
+}
+void Controller::sortArtworks() {
+    if (m_deckSort == "custom") return;
+    const auto sort = m_deckSort;
+    std::stable_sort(m_artworks.begin(), m_artworks.end(), [sort](const QVariant &a, const QVariant &b) {
+        const auto left = a.toMap(), right = b.toMap();
+        if (sort == "newest" || sort == "oldest") {
+            const auto ld = QDateTime::fromString(left["createdAt"].toString(), Qt::ISODate);
+            const auto rd = QDateTime::fromString(right["createdAt"].toString(), Qt::ISODate);
+            if (ld != rd) return sort == "oldest" ? ld < rd : ld > rd;
+        } else {
+            const auto key = sort == "views" ? "views" : "bookmarks";
+            if (left[key].toLongLong() != right[key].toLongLong())
+                return left[key].toLongLong() > right[key].toLongLong();
+        }
+        return left["id"].toLongLong() > right["id"].toLongLong();
     });
 }
 void Controller::reloadLibrary() {
@@ -173,7 +220,7 @@ void Controller::setDeckPinned(qint64 id, bool pinned) {
 void Controller::search(QString tags) {
     if (m_busy || m_session.busy()) return;
     m_busy = true; m_message.clear(); emit changed();
-    m_core.search(tags, m_session.accessToken());
+    m_core.search(tags, m_session.accessToken(), m_settings.defaultSort());
 }
 void Controller::openDeck(qint64 id) {
     for (const auto &value : m_library) {
@@ -188,6 +235,7 @@ void Controller::openDeck(qint64 id) {
             m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
             m_core.markDeckViewed(id);
+            sortArtworks();
             indexWorks(m_artworks);
             m_indexedCount = m_artworks.size();
             if (m_session.signedIn() && deck["status"].toString() != "indexing")
@@ -211,6 +259,7 @@ void Controller::setShowR18(bool show) {
     if (m_deckId != 0) {
         m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
         annotateNew(m_artworks);
+        sortArtworks();
         indexWorks(m_artworks);
     }
     emit changed();
@@ -218,6 +267,42 @@ void Controller::setShowR18(bool show) {
 void Controller::home() {
     m_deckId = 0; m_artworks.clear(); m_deckName.clear();
     m_deckStatus.clear(); m_indexedCount = 0; m_newCount = 0; m_deckSort = "popular"; emit changed();
+}
+void Controller::suggest(QString text) {
+    m_searchText = text;
+    m_tagQuery = text.section('+', -1).trimmed();
+    m_remoteTags.clear();
+    m_core.suggestTags({}, {}); // Invalidate responses to the previous edit immediately.
+    updateSuggestions();
+    m_suggestTimer.start();
+}
+void Controller::updateSuggestions() {
+    m_suggestions.clear();
+    for (const auto &value : m_library) {
+        const auto deck = value.toMap();
+        if (!m_searchText.trimmed().isEmpty() &&
+            !deck["name"].toString().contains(m_searchText.trimmed(), Qt::CaseInsensitive) &&
+            !deck["tags"].toString().contains(m_searchText.trimmed(), Qt::CaseInsensitive)) continue;
+        m_suggestions << QVariantMap{{"kind", "Deck"}, {"label", deck["name"]},
+            {"tags", deck["tags"]}, {"deckId", deck["id"]}, {"count", deck["count"]}};
+    }
+    for (const auto &tags : m_core.recentSearches()) {
+        if (!m_searchText.trimmed().isEmpty() && !tags.contains(m_searchText.trimmed(), Qt::CaseInsensitive)) continue;
+        m_suggestions << QVariantMap{{"kind", "Recent"}, {"label", tags}, {"tags", tags}, {"count", -1}};
+    }
+    const auto plus = m_searchText.lastIndexOf('+');
+    const auto prefix = plus < 0 ? QString() : m_searchText.left(plus + 1) + " ";
+    for (const auto &value : m_remoteTags) {
+        auto row = value.toMap();
+        row["kind"] = "Pixiv";
+        row["label"] = row["tag"];
+        row["tags"] = prefix + row["tag"].toString();
+        m_suggestions << row;
+    }
+    emit suggestionsChanged();
+}
+void Controller::refresh() {
+    if (m_deckId) m_core.refresh(m_deckId, m_session.accessToken());
 }
 QString Controller::pixivUrl(qint64 workId) const {
     return QString("https://www.pixiv.net/artworks/%1").arg(workId);

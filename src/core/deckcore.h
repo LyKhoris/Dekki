@@ -17,7 +17,10 @@ class DeckCore : public QObject {
 public:
     DeckCore(QString databasePath, Transport &transport, QObject *parent = nullptr);
     ~DeckCore() override;
-    void search(QString tags, QByteArray accessToken);
+    void search(QString tags, QByteArray accessToken, QString defaultSort = "popular");
+    void suggestTags(QString query, QByteArray accessToken);
+    QStringList recentSearches() const;
+    void pause();
     void resume(QByteArray accessToken);
     void refresh(qint64 deckId, QByteArray accessToken);
     void refreshAll(QByteArray accessToken);
@@ -39,6 +42,8 @@ public:
     void savePalette(qint64 workId, QVariantList colours);
     QString storageError() const { return m_storageError; }
 signals:
+    void tagsSuggested(QString query, QVariantList suggestions);
+    void sessionRequired();
     void deckReady(qint64 deckId);
     void deckProgress(qint64 deckId, int indexed, QString status);
     void deckFinished(qint64 deckId, QString status);
@@ -53,6 +58,12 @@ private:
         int nextOffset = 0;
         bool gap = false;
     };
+    void requestTagCounts(QString query, QVariantList rows, int index, quint64 generation);
+    qint64 m_suggestionRetryAfter = 0;
+    quint64 m_suggestionGeneration = 0;
+    quint64 m_crawlGeneration = 0;
+    void retryPage(const Window &window, const QString &message);
+    void pumpBackground();
     qint64 findDeck(const QString &canonical) const;
     void resetWindows(qint64 deckId);
     void beginResume(qint64 deckId, const QString &canonical, const QByteArray &token);
@@ -90,6 +101,7 @@ private:
     qint64 m_activeDeck = 0;
     QByteArray m_token;
     QString m_canonical;
+    QString m_defaultSort = "popular";
     int m_pacingMs = 1000;
     int m_backoffMs = 5 * 60 * 1000;
     QList<qint64> m_refreshQueue;

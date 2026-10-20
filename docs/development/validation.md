@@ -583,6 +583,136 @@ If source changes cause visible stalls, separate image decode/upload from effect
 cost before changing the design. Keep any performance changes scoped to measured
 problems, and preserve uncropped artwork and honest first-page/completeness state.
 
+## Settings and session controls (#14, 2026-10-19)
+
+Release configure/build and both CTest targets pass on the Framework 13 with
+Qt 6.11.2. Tests first failed for missing logout/expiry and settings APIs, then
+passed after implementation. Session tests cover keyring-token removal on logout,
+non-destructive expiry and ignoring an older in-flight token response. Settings
+persist cache capacity, effect override and default sort in a separate INI file;
+invalid values are rejected. The QML interaction test opens Settings, checks all
+four default sort orders on known dates/views, then exercises the existing
+search/preview navigation. Test configuration is isolated in a temporary directory.
+
+The first restore opens login automatically for an empty, unsigned-in library.
+A per-data-directory process lock prevents duplicate application windows. Low
+effects removes the existing blurred preview backdrop. Cache changes apply
+immediately; no credentials are written to settings. Manual real-keyring logout,
+visual desktop settings inspection, and distributable checks are separate from
+these fake-vault/offscreen checks. New/old date and view sorts use listing metadata;
+older stored records missing those fields retain deterministic ID tie-breaking
+until refreshed. Additional sorts remain the grid ticket's scope.
+
+## Parallel search, failure recovery, settings and packaging (#7, #13, #14)
+
+The parallel branch was reconciled onto the authoritative shallow-freshness
+implementation (`afcb40a`) and cached-palette theming (`24c72d6`). It retains
+`refresh`, `refreshAll`, `deckRefreshed`, monotonic `firstSeen` timestamps and
+SFW filtering. The earlier parallel #5 implementation was discarded rather
+than adding a second freshness engine.
+
+New transport-seam regression checks cover:
+
+- Debounced autocomplete, tag-wide count ordering, stale-response suppression,
+  rate-limit cooldown, persisted canonical recents and offline existing Decks.
+- Foreground new-tag searches interrupt both startup crawl and shallow refresh,
+  reject stale completions, then resume saved work and queued refreshes.
+- Network loss, 5xx and 429 retry the same page; permanent HTTP errors stop.
+  Refresh retries use the same policy. Expiry requests non-destructive login.
+- Pause/logout clears both engines' bearer tokens and queue, preserves saved
+  offsets and invalidates pending replies, retry timers and suggestions.
+- Logout clears the fake vault, expiry retains its refresh token, and an older
+  token exchange cannot recreate a session after expiry.
+
+Critical QML checks cover keyboard completion of combined tags, search/preview
+navigation, an offline restart with cached thumbnails and full art requiring
+zero network calls, logout during indexing, expiry/cancel with the library
+intact, SFW default, full-window grid dimensions, Settings and preference
+persistence, and all four default sort orders. A new Deck has no prior visit
+and therefore no NEW badge, matching the landed #5 behavior. Pointer tests
+click exposed artwork below the overlay header. Settings and the Deck frame
+were visually inspected using offscreen software snapshots at 1220 x 820.
+
+A live, unauthenticated request to the production count endpoint for `cat`
+returned HTTP 200, `error:false`, and `body.illustManga.total:35616` on
+2026-10-19. These counts reflect public visibility; signed-in autocomplete and
+account-specific content visibility have not been manually exercised.
+
+**Offline limit:** indexed metadata and cached images remain available offline.
+Never-fetched or LRU-evicted images require network. Whole-Deck download/pinning
+is still absent; this is not proof that every image in an arbitrary fully
+indexed Deck is present offline. #13 must retain that acceptance gap.
+
+Packaging recipes and exact dependency locks are in `packaging/README.md`.
+Flatpak uses the pinned KDE runtime/SDK and Qt WebEngine BaseApp, includes
+`secret-tool`, and grants Secret Service access. The AppImage bundles Qt QML,
+WebEngine resources/helpers, platform plugins and `secret-tool`; its Fedora 44
+build ABI is explicit. Patchelf 0.19.2 avoids corrupting Fedora RELR relocations.
+Flatpak staging stays on the project filesystem. Initial bundle checks isolated files but could still reach the owner's Secret
+Service; they did not inspect or log secret values. Corrected checks use a
+private D-Bus with no service activation directories, preventing access to the
+owner's keyring. Interactive packaged login, real-keyring logout,
+GPU performance and cross-distro AppImage ABI compatibility are not certified
+by offscreen tests.
+
+Final reconciled Release build and both CTest suites pass on Qt 6.11.2.
+The Settings interaction also confirms that Low effects selects accent-only
+ambient mode and that a changed cache limit applies immediately to ImageCache.
+A final regression first observed three requests instead of two when a saved
+Deck search opened its view; queuing the refresh before emitting `deckReady`
+now avoids that duplicate request. Full suites pass after the fix. No hardware
+frame-budget run was repeated for these changes.
+
+Distribution evidence: both recipes built from `b3970b0`. The 95,571,232-byte
+Flatpak and 243,902,968-byte AppImage each stayed alive for 12 seconds with
+isolated data/config/cache. The Flatpak bundle's imported OSTree commit matched
+the smoke-tested export. Its headless test used deployed network/session-bus
+permissions and a test-only Chromium `--disable-gpu` flag; headless context and
+absent system-bus warnings are expected. The AppImage test disabled host
+AppImageLauncher integration. No release was published.
+
+The subsequent merge of upstream grid virtualization/Custom order (`bb55051`)
+was checked again with the full native Release suites, including 5,000-work
+virtualization and pointer drag. Custom order takes precedence over the default
+sort, including after preference/filter changes. The generated distribution
+artifacts above predate subsequent upstream feature
+merges; recipes build the current source when rerun.
+
+
+Keyring-isolated reruns: the same AppImage and Flatpak exports each stayed alive
+for 12 seconds on a private D-Bus without Secret Service or service activation.
+Flatpak needed test-only `QTWEBENGINE_DISABLE_SANDBOX=1` because that private bus
+also lacks the Flatpak child-process portal. Normal-sandbox launch passed on
+the earlier deployed session bus, but that run did not isolate the keyring.
+Neither override is shipped in package recipes. These checks establish startup,
+not interactive login. Task-created AppImageLauncher integration, the test
+Flatpak installation and its temporary remote were removed; app data and build
+SDK/runtime installations were preserved.
+
+After merging upstream progressive zoom (`7b7f959`) and its test-harness fix,
+the Release build and both CTest suites pass again (7.54 s total). Suggestions,
+Settings, Custom order and the progressive page reader coexist in the same
+shell; only the upstream engine is used for each feature.
+
+Final compatibility check after Home pinning/sorting (`b6eaa31`): both Release
+CTest suites pass (9.67 s), including the combined Home and session-expiry path.
+
+Final reconciliation with actions/Keep/palette, ambient, cache protection and
+the reconciled reader (`13dda71`): both Release CTest suites pass again. The
+standards/spec review was rerun; its findings drove three fixes: a new Deck now
+takes the settings default sort while an open Deck keeps its own stored sort,
+Low effects forces instant motion as well as accent-only ambient, and dead
+Escape branches were removed. Autocomplete work counts remain best-effort: they
+come from the public artwork-count endpoint and are filled asynchronously, so
+offline/rate-limited sessions show "count unavailable"; the counts reflect
+public visibility rather than the Deck's SFW filter. This is a recorded
+limitation, not a claim of exact filtered totals.
+
+Distribution artifacts were rebuilt from `13dda71`: Flatpak 95,579,688 bytes
+and AppImage 243,931,640 bytes. Desktop and AppStream metadata validate (only
+the optional developer-info notice). The Flatpak installed and stayed alive
+headless; the AppImage ran for 5.4 s with `DEKKI_SECONDS=4` and exited 0. These
+checks establish startup and metadata, not interactive login or GPU rendering.
 ## Actions, Keep & ⌘K palette validation (2026-10-19)
 
 Issue #12 adds the hover/right-click action row, the shared Keep flag with its

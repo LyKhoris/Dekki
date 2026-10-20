@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dekki
+Comment=Browse Pixiv tags as ranked art decks
+Exec=dekki
+Icon=io.github.LyKhoris.Dekki
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=Pixiv;art;tags;
+StartupNotify=true

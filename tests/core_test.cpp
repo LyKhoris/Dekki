@@ -39,6 +39,16 @@ public:
         QTimer::singleShot(0, [done, response] { done(response); });
     }
 };
+class DeferredTransport : public dekki::Transport {
+public:
+    QVector<dekki::Request> requests;
+    QVector<Completion> completions;
+    void send(dekki::Request request, Completion done) override {
+        requests << request;
+        completions << std::move(done);
+    }
+};
+
 class MemoryVault : public dekki::TokenVault {
 public:
     QByteArray token;
@@ -54,7 +64,7 @@ static QJsonObject work(qint64 id, int bookmarks, bool r18 = false,
                         const QString &created = QStringLiteral("2026-01-01"))
 {
     return QJsonObject{{"id", id}, {"title", QString("Work %1").arg(id)},
-        {"total_bookmarks", bookmarks}, {"width", 600}, {"height", 900}, {"page_count", 1},
+        {"total_bookmarks", bookmarks}, {"total_view", 4321}, {"width", 600}, {"height", 900}, {"page_count", 1},
         {"create_date", created}, {"x_restrict", r18 ? 1 : 0}, {"sanity_level", r18 ? 6 : 2},
         {"user", QJsonObject{{"name", "Artist"},
             {"profile_image_urls", QJsonObject{{"px_170x170", "https://i.pximg.net/user/artist_170.jpg"}}}}},
@@ -101,6 +111,350 @@ static dekki::Response pageWithIds(qint64 first, int count, int nextOffset)
 class CoreTest : public QObject {
     Q_OBJECT
 private slots:
+    void searchingSavedDeckDoesNotRefreshTwiceWhenItOpens() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) { return pageWithIds(1, 1, -1); };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+        core.search("saved", "token");
+        QTRY_COMPARE(finished.size(), 1);
+        connect(&core, &dekki::DeckCore::deckReady, &core, [&](qint64 id) {
+            core.refresh(id, "token");
+        });
+        core.search("saved", "token");
+        QTRY_COMPARE(refreshed.size(), 1);
+        QTest::qWait(10);
+        QCOMPARE(transport.requests.size(), 2);
+    }
+
+    void foregroundSearchPreemptsRefreshAndPauseInvalidatesRefreshRetry() {
+        QTemporaryDir dir;
+        DeferredTransport transport;
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        core.setBackoffMs(20);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+        core.search("saved", "token");
+        transport.completions[0](pageWithIds(1, 1, -1));
+        QTRY_COMPARE(finished.size(), 1);
+        const auto id = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.newCount(id), 0);
+        core.refreshAll("token");
+        QCOMPARE(transport.requests.size(), 2);
+        core.search("foreground", "token");
+        QCOMPARE(transport.requests.size(), 3);
+        QCOMPARE(QUrlQuery(transport.requests[2].url).queryItemValue("word"), QString("foreground"));
+        transport.completions[1](pageWithIds(999, 1, -1));
+        QCOMPARE(core.works(id).size(), 1);
+        transport.completions[2](pageWithIds(50, 1, -1));
+        QTRY_COMPARE(finished.size(), 2);
+        QTRY_COMPARE(transport.requests.size(), 4);
+        QCOMPARE(QUrlQuery(transport.requests[3].url).queryItemValue("word"), QString("saved"));
+        transport.completions[3]({429, {}});
+        QTRY_COMPARE(transport.requests.size(), 5);
+        QCOMPARE(transport.requests[3].url, transport.requests[4].url);
+        transport.completions[4]({0, {}, true});
+        core.pause();
+        QTest::qWait(50);
+        QCOMPARE(transport.requests.size(), 5);
+        core.refresh(id, "fresh-token");
+        QCOMPARE(transport.requests.size(), 6);
+        QCOMPARE(transport.requests[5].headers.first().second, QByteArray("Bearer fresh-token"));
+        transport.completions[5](pageWithIds(1, 1, -1));
+        QTRY_COMPARE(refreshed.size(), 1);
+        QCOMPARE(core.works(id).size(), 1);
+    }
+
+    void foregroundSearchInterruptsStartupAndResumesSavedQueue() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("index.sqlite");
+        ScriptedTransport setup;
+        setup.handler = [](const dekki::Request &request) {
+            const auto word = QUrlQuery(request.url).queryItemValue("word");
+            return word == "cat" ? pageWithIds(10, 1, 1) : pageWithIds(20, 1, -1);
+        };
+        qint64 cat = 0, dog = 0;
+        {
+            dekki::DeckCore core(path, setup);
+            core.setPacingMs(0);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            QSignalSpy ready(&core, &dekki::DeckCore::deckReady);
+            core.search("dog", "token");
+            QTRY_COMPARE(finished.size(), 1);
+            dog = core.decks().first().toMap()["id"].toLongLong();
+            core.setPacingMs(100000);
+            core.search("cat", "token");
+            QTRY_COMPARE(ready.size(), 2);
+            cat = core.decks().first().toMap()["id"].toLongLong();
+        }
+        class DelayedTransport : public dekki::Transport {
+        public:
+            QList<dekki::Request> requests;
+            QList<Completion> replies;
+            void send(dekki::Request request, Completion done) override {
+                requests << request;
+                replies << done;
+            }
+        } transport;
+        dekki::DeckCore core(path, transport);
+        core.setPacingMs(0);
+        QSignalSpy ready(&core, &dekki::DeckCore::deckReady);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        QSignalSpy failed(&core, &dekki::DeckCore::failed);
+        QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+        core.resume("token");
+        core.refreshAll("token");
+        QCOMPARE(transport.requests.size(), 1);
+        QCOMPARE(QUrlQuery(transport.requests[0].url).queryItemValue("offset"), QString("1"));
+        core.search("dog", {});
+        QCOMPARE(ready.size(), 1);
+        QCOMPARE(ready.first().first().toLongLong(), dog);
+        core.search("new", "token");
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(transport.requests.size(), 2);
+        QCOMPARE(QUrlQuery(transport.requests[1].url).queryItemValue("word"), QString("new"));
+        transport.replies[0](pageWithIds(9999, 1, -1));
+        QCOMPARE(core.works(cat).size(), 1);
+        transport.replies[1](pageWithIds(30, 1, -1));
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(ready.size(), 2);
+        QCOMPARE(core.decks().size(), 3);
+        QTRY_COMPARE(transport.requests.size(), 3);
+        QCOMPARE(QUrlQuery(transport.requests[2].url).queryItemValue("word"), QString("cat"));
+        QCOMPARE(QUrlQuery(transport.requests[2].url).queryItemValue("offset"), QString("1"));
+        transport.replies[2](pageWithIds(11, 1, -1));
+        QTRY_COMPARE(transport.requests.size(), 4);
+        QCOMPARE(QUrlQuery(transport.requests[3].url).queryItemValue("word"), QString("dog"));
+        transport.replies[3](pageWithIds(20, 1, -1));
+        QTRY_COMPARE(finished.size(), 2);
+        QTRY_COMPARE(refreshed.size(), 1);
+        QCOMPARE(core.works(cat).size(), 2);
+        QCOMPARE(core.works(dog).size(), 1);
+    }
+
+    void supersededSuggestionsAndRateLimitsDoNotLeakOrHammer() {
+        class DelayedTransport : public dekki::Transport {
+        public:
+            QList<Completion> replies;
+            void send(dekki::Request, Completion done) override { replies << done; }
+        } transport;
+        QTemporaryDir dir;
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy suggestions(&core, &dekki::DeckCore::tagsSuggested);
+        core.suggestTags("old", "token");
+        core.suggestTags("new", "token");
+        QCOMPARE(transport.replies.size(), 2);
+        transport.replies[0]({200, R"({"tags":[{"name":"old"}]})"});
+        QCOMPARE(suggestions.size(), 0);
+        transport.replies[1]({429, {}});
+        QCOMPARE(suggestions.size(), 1);
+        QCOMPARE(suggestions.first()[0].toString(), QString("new"));
+        core.suggestTags("again", "token");
+        QCOMPARE(transport.replies.size(), 2);
+        QCOMPARE(suggestions.last()[1].toList().size(), 0);
+    }
+
+    void tagSuggestionsSortCountsAndKeepRecents() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) -> dekki::Response {
+            if (request.url.path() == "/v2/search/autocomplete")
+                return {200, R"({"tags":[{"name":"small","translated_name":"Small"},{"name":"big"}]})"};
+            if (request.url.path().startsWith("/ajax/search/artworks/"))
+                return {200, request.url.path().endsWith("big")
+                    ? QByteArray(R"({"body":{"illustManga":{"total":900}}})")
+                    : QByteArray(R"({"body":{"illustManga":{"total":12}}})")};
+            return page(0, 1, -1);
+        };
+        const auto path = dir.filePath("index.sqlite");
+        {
+            dekki::DeckCore core(path, transport);
+            core.setPacingMs(0);
+            QSignalSpy suggestions(&core, &dekki::DeckCore::tagsSuggested);
+            core.suggestTags("ca", "token");
+            QTRY_VERIFY(!suggestions.isEmpty() && suggestions.last()[1].toList().first().toMap()["count"].toLongLong() == 900);
+            const auto rows = suggestions.last()[1].toList();
+            QCOMPARE(rows.size(), 2);
+            QCOMPARE(rows.first().toMap()["tag"].toString(), QString("big"));
+            QCOMPARE(rows.first().toMap()["count"].toLongLong(), 900);
+            QSignalSpy ready(&core, &dekki::DeckCore::deckReady);
+            QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+            QSignalSpy refreshed(&core, &dekki::DeckCore::deckRefreshed);
+            core.search("B + A", "token");
+            QTRY_COMPARE(ready.size(), 1);
+            QTRY_COMPARE(finished.size(), 1);
+            QCOMPARE(core.recentSearches().first(), QString("A + B"));
+            core.search("A+B", "token");
+            QTRY_COMPARE(ready.size(), 2);
+            QCOMPARE(core.decks().size(), 1);
+            QCOMPARE(core.recentSearches().size(), 1);
+            QTRY_COMPARE(refreshed.size(), 1);
+            core.search("A", "token");
+            QTRY_COMPARE(ready.size(), 3);
+            QTRY_COMPARE(finished.size(), 2);
+            QCOMPARE(core.decks().size(), 2);
+        }
+        dekki::DeckCore reopened(path, transport);
+        QCOMPARE(reopened.recentSearches().size(), 2);
+        QVERIFY(reopened.recentSearches().contains("A + B"));
+    }
+
+    void searchingSavedTagsWithoutSessionReopensOfflineDeck() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) { return page(0, 3, -1); };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy ready(&core, &dekki::DeckCore::deckReady);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        QSignalSpy failed(&core, &dekki::DeckCore::failed);
+        core.search("A + B", "test-access");
+        QTRY_COMPARE(finished.size(), 1);
+        const auto id = ready.first().first().toLongLong();
+        core.search("B + A", {});
+        QCOMPARE(ready.size(), 2);
+        QCOMPARE(ready.last().first().toLongLong(), id);
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(transport.requests.size(), 1);
+        QCOMPARE(core.works(id).size(), 3);
+        QCOMPARE(core.decks().first().toMap()["status"].toString(), QString("complete"));
+    }
+
+    void permanentHttpFailureDoesNotRetryItsNetworkErrorFlag() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &) { return dekki::Response{404, "{}", true}; };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setBackoffMs(10);
+        QSignalSpy failed(&core, &dekki::DeckCore::failed);
+        core.search("missing", "token");
+        QTRY_COMPARE(failed.size(), 1);
+        QTest::qWait(30);
+        QCOMPARE(transport.requests.size(), 1);
+        QVERIFY(core.decks().isEmpty());
+    }
+
+    void pausePreservesCursorAndIgnoresOldInFlightResponse() {
+        QTemporaryDir dir;
+        DeferredTransport transport;
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("pause", "old-token");
+        QCOMPARE(transport.requests.size(), 1);
+        transport.completions[0](page(0, 30, 30));
+        QTRY_COMPARE(transport.requests.size(), 2);
+        const auto id = core.decks().first().toMap()["id"].toLongLong();
+        core.pause();
+        QCOMPARE(core.works(id).size(), 30);
+        core.resume("fresh-token");
+        QCOMPARE(transport.requests.size(), 3);
+        QCOMPARE(QUrlQuery(transport.requests[2].url).queryItemValue("offset"), QString("30"));
+        QCOMPARE(transport.requests[2].headers.first().second, QByteArray("Bearer fresh-token"));
+        transport.completions[1](pageWithIds(900, 30, -1));
+        QCOMPARE(core.works(id).size(), 30);
+        transport.completions[2](page(30, 30, -1));
+        QTRY_COMPARE(finished.size(), 1);
+        const auto works = core.works(id);
+        QCOMPARE(works.size(), 60);
+        for (const auto &value : works) QVERIFY(value.toMap()["id"].toLongLong() < 900);
+    }
+
+    void pauseInvalidatesRetryBeforeStartingAnotherSearch() {
+        QTemporaryDir dir;
+        DeferredTransport transport;
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        core.setBackoffMs(30);
+        core.search("old search", "old-token");
+        transport.completions[0]({429, "{}"});
+        core.pause();
+        core.search("new search", "fresh-token");
+        QCOMPARE(transport.requests.size(), 2);
+        QTest::qWait(60);
+        QCOMPARE(transport.requests.size(), 2);
+        transport.completions[1](page(0, 1, -1));
+        QCOMPARE(core.decks().first().toMap()["name"].toString(), QString("new search"));
+    }
+
+    void networkLossRetriesSavedOffsetWithoutLosingWorks() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        bool online = true;
+        transport.handler = [&](const dekki::Request &request) {
+            if (!online) return dekki::Response{0, {}, true};
+            const int offset = QUrlQuery(request.url).queryItemValue("offset").toInt();
+            return page(offset, 30, offset == 0 ? 30 : -1);
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(20);
+        core.setBackoffMs(100);
+        QSignalSpy progress(&core, &dekki::DeckCore::deckProgress);
+        QSignalSpy failed(&core, &dekki::DeckCore::failed);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("offline", "test-access");
+        QTRY_VERIFY(!progress.isEmpty());
+        online = false;
+        QTRY_COMPARE(failed.size(), 1);
+        const auto id = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.works(id).size(), 30);
+        QCOMPARE(core.decks().first().toMap()["status"].toString(), QString("indexing"));
+        online = true;
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(core.works(id).size(), 60);
+        QCOMPARE(QUrlQuery(transport.requests[1].url).queryItemValue("offset"), QString("30"));
+        QCOMPARE(transport.requests[1].url, transport.requests[2].url);
+    }
+
+    void firstPageRateLimitAutomaticallyRetriesWithoutSavingEmptyDeck() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [&](const dekki::Request &) {
+            return transport.requests.size() == 1 ? dekki::Response{429, "{}"} : page(0, 1, -1);
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        core.setBackoffMs(100);
+        QSignalSpy failed(&core, &dekki::DeckCore::failed);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("limited", "test-access");
+        QTRY_COMPARE(failed.size(), 1);
+        QVERIFY(core.decks().isEmpty());
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(core.decks().first().toMap()["count"].toInt(), 1);
+        QCOMPARE(transport.requests.size(), 2);
+    }
+
+    void expiredSessionPreservesProgressUntilFreshLogin() {
+        QTemporaryDir dir;
+        ScriptedTransport transport;
+        transport.handler = [](const dekki::Request &request) {
+            const int offset = QUrlQuery(request.url).queryItemValue("offset").toInt();
+            if (offset && request.headers.first().second == "Bearer expired")
+                return dekki::Response{401, "{}"};
+            return page(offset, 30, offset == 0 ? 30 : -1);
+        };
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy required(&core, &dekki::DeckCore::sessionRequired);
+        QSignalSpy finished(&core, &dekki::DeckCore::deckFinished);
+        core.search("session", "expired");
+        QTRY_COMPARE(required.size(), 1);
+        const auto id = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.works(id).size(), 30);
+        QCOMPARE(finished.size(), 0);
+        core.resume("fresh");
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(core.works(id).size(), 60);
+        QCOMPARE(transport.requests.size(), 3);
+        QCOMPARE(QUrlQuery(transport.requests.last().url).queryItemValue("offset"), QString("30"));
+    }
+
     void sessionRestoresFromKeyringAndRotatesToken() {
         FakeTransport transport;
         transport.response = {200, R"({"access_token":"new-access","refresh_token":"rotated-refresh","expires_in":3600})"};
@@ -113,6 +467,48 @@ private slots:
         QCOMPARE(vault.token, QByteArray("rotated-refresh"));
         QVERIFY(transport.last.body.contains("refresh_token=old%2Brefresh"));
         QCOMPARE(QUrlQuery(QString::fromUtf8(transport.last.body)).queryItemValue("grant_type"), QString("refresh_token"));
+    }
+    void logoutClearsSavedSessionAndCannotBeRestored() {
+        FakeTransport transport;
+        transport.response = {200, R"({"access_token":"access","refresh_token":"refresh","expires_in":3600})"};
+        MemoryVault vault;
+        vault.token = "saved";
+        dekki::Session session(transport, vault);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        session.logout();
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(!session.signedIn());
+        QVERIFY(vault.token.isEmpty());
+        session.restore();
+        QTRY_VERIFY(!session.busy());
+        QVERIFY(!session.signedIn());
+    }
+    void sessionExpiryKeepsVaultAndRequestsLogin() {
+        FakeTransport transport;
+        transport.response = {200, R"({"access_token":"access","refresh_token":"refresh","expires_in":3600})"};
+        MemoryVault vault;
+        vault.token = "saved";
+        dekki::Session session(transport, vault);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        session.requireLogin();
+        QVERIFY(!session.signedIn());
+        QCOMPARE(vault.token, QByteArray("refresh"));
+        QVERIFY(!session.loginUrl().isEmpty());
+    }
+    void sessionExpiryIgnoresAnOlderTokenResponse() {
+        FakeTransport transport;
+        transport.response = {200, R"({"access_token":"stale-access","refresh_token":"stale-refresh","expires_in":3600})"};
+        MemoryVault vault;
+        vault.token = "saved";
+        dekki::Session session(transport, vault);
+        session.restore();
+        session.requireLogin();
+        QTest::qWait(1);
+        QVERIFY(!session.signedIn());
+        QCOMPARE(vault.token, QByteArray("saved"));
+        QVERIFY(!session.loginUrl().isEmpty());
     }
     void keyringFailureDoesNotCreateASession() {
         FakeTransport transport;
@@ -162,7 +558,6 @@ private slots:
         const auto id = ready[0][0].toLongLong();
         core.search("A+B+A", "test-access");
         QTRY_COMPARE(ready.size(), 2);
-        QTRY_COMPARE(finished.size(), 2);
         QCOMPARE(ready[1][0].toLongLong(), id);
         QCOMPARE(core.decks().size(), 1);
         QCOMPARE(core.works(id).size(), 3);
@@ -205,6 +600,31 @@ private slots:
         QCOMPARE(reopened.decks().size(), 1);
         QCOMPARE(reopened.works(deckId).size(), 3);
         QCOMPARE(reopened.works(deckId).first().toMap()["title"].toString(), QStringLiteral("帰り道"));
+    }
+    void deckRemembersItsOwnSortAndIgnoresLaterDefaults() {
+        QTemporaryDir dir;
+        FakeTransport transport;
+        QFile fixture(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(fixture.open(QIODevice::ReadOnly));
+        transport.response = {200, fixture.readAll()};
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        QSignalSpy ready(&core, &dekki::DeckCore::deckReady);
+        core.search("alpha", "test-access", "newest");
+        QTRY_COMPARE(ready.size(), 1);
+        const qint64 alpha = core.decks().first().toMap()["id"].toLongLong();
+        QCOMPARE(core.deckSort(alpha), QString("newest"));
+        // Reopening the same Deck with another global default keeps its own sort.
+        core.search("alpha", "test-access", "views");
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(core.deckSort(alpha), QString("newest"));
+        // A new Deck takes the current default.
+        core.search("beta", "test-access", "views");
+        QTRY_COMPARE(ready.size(), 3);
+        qint64 beta = 0;
+        for (const auto &deck : core.decks()) if (deck.toMap()["name"].toString() == "beta") beta = deck.toMap()["id"].toLongLong();
+        QVERIFY(beta > 0);
+        QCOMPARE(core.deckSort(beta), QString("views"));
     }
     void crawlerEnumeratesPastOffsetCapWithoutDuplicateWorks() {
         QTemporaryDir dir;
@@ -359,6 +779,8 @@ private slots:
         core.search("sources", "test-access");
         QTRY_COMPARE(finished.size(), 1);
         const auto record = core.works(core.decks().first().toMap()["id"].toLongLong()).first().toMap();
+        QCOMPARE(record["createdAt"].toString(), QString("2026-01-01"));
+        QCOMPARE(record["views"].toLongLong(), qint64(4321));
         QCOMPARE(record["thumbnail"].toString(), QString("https://i.pximg.net/c/540x540_70/img-master/x.jpg"));
         QCOMPARE(record["full"].toString(), QString("https://i.pximg.net/img-master/x_master1200.jpg"));
         QCOMPARE(record["avatar"].toString(), QString("https://i.pximg.net/user/artist_170.jpg"));

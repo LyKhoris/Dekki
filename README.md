@@ -124,6 +124,15 @@ Without WebEngine the build warns and provides browser/code-paste login only.
 Re-run CMake after installing WebEngine to enable embedded login. The browser
 fallback explains how to capture Pixiv's short-lived callback code.
 
+Open **Settings** (Ctrl+,) to persist the cache limit, choose low effects,
+change the default sort, re-login or log out. `?` shows keyboard shortcuts;
+Ctrl+R refreshes the current Deck. Settings contain preferences only; refresh
+tokens stay in the system keyring. First run opens login automatically, while
+existing Decks remain browsable when signed out.
+
+Flatpak and AppImage build recipes, pinned dependencies and portability limits
+are documented in [packaging/README.md](packaging/README.md).
+
 The index lives under Qt's application data directory (normally
 `~/.local/share/Dekki/dekki/index.sqlite`). Cached thumbnails and avatars live
 under the cache directory in `art/`, governed by a 2 GiB LRU budget by default

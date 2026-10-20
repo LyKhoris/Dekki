@@ -12,6 +12,7 @@ public:
     virtual ~TokenVault() = default;
     virtual void load(Loaded done) = 0;
     virtual void save(QByteArray token, Saved done) = 0;
+    virtual void clear(Saved done) { save({}, std::move(done)); }
 };
 class Session : public QObject {
     Q_OBJECT
@@ -31,6 +32,8 @@ public:
     Q_INVOKABLE bool intercept(QUrl url);
     Q_INVOKABLE void submitCode(QString codeOrUrl);
     Q_INVOKABLE void cancelLogin();
+    Q_INVOKABLE void logout();
+    void requireLogin();
 signals:
     void changed();
 private:
@@ -42,5 +45,6 @@ private:
     QString m_message;
     QTimer m_refresh;
     bool m_busy = false;
+    quint64 m_generation = 0;
 };
 }
