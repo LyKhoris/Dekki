@@ -21,7 +21,16 @@ a summary, not a source.
 
 ## Current state
 
-The design is settled end to end. **Qt 6 + QML is decided.** `src/` contains the
+**Animation/runtime comparison:** when resuming the stack review or working on
+the comparison prototypes, first read
+`docs/prototypes/animation-comparison/RESUME.md`, then its accepted `SPEC.md` and
+`CONTRACT.md`. The owner reopened the runtime choice and approved independent
+Qt Quick, Flutter, React/Motion (Electron/Tauri), and GPUI prototypes. Work lives
+on `prototype/animation-comparison`; GitHub #18 and its children track execution.
+The catalog is `docs/research/animation-reference-catalog-2026.md`. No replacement
+stack is selected; production remains unchanged while prototypes are evaluated.
+
+The historical v1 implementation uses **Qt 6 + QML**. `src/` contains the
 headless core and Linux adapters, `qml/` the shell, and `tests/` the fake-transport
 checks. Build with CMake; commands are in `README.md`.
 
