@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Effects
 
@@ -63,6 +64,88 @@ ApplicationWindow {
         ? "image://dekki/thumb/" + selectedWork.id + (zoomPage > 0 ? "/" + zoomPage : "") : ""
     readonly property string zoomFullSource: zoomActive && selectedWork
         ? "image://dekki/full/" + selectedWork.id + (zoomPage > 0 ? "/" + zoomPage : "") : ""
+    property int focusedCard: -1
+    property int hoveredCard: -1
+    property int contextWorkId: 0
+    property var contextWork: contextWorkId > 0 ? findWork(contextWorkId) : null
+    property int paletteIndex: 0
+    property var paletteResults: []
+    property int downloadWorkId: 0
+    property string lastPaletteAction: ""
+    property bool wasInDeck: false
+    readonly property bool typing: search.activeFocus || palette.visible || loginOverlay.visible
+    function findWork(id) {
+        for (let i = 0; i < appController.artworks.length; ++i)
+            if (appController.artworks[i].id === id) return appController.artworks[i]
+        return null
+    }
+    function focusCard(index) {
+        if (!appController.inDeck || appController.artworks.length === 0) return
+        focusedCard = Math.max(0, Math.min(appController.artworks.length - 1, index))
+        const p = grid.arrangement.positions[focusedCard]
+        if (!p) return
+        if (p.y < grid.contentY + 70) grid.contentY = Math.max(0, p.y - 92)
+        else if (p.y + p.h > grid.contentY + grid.height - 36)
+            grid.contentY = Math.max(0, p.y + p.h - grid.height + 52)
+    }
+    function paletteWork() {
+        if (selectedWork) return selectedWork
+        const current = contextWork ||
+            (appController.artworks.length > 0 ? appController.artworks[Math.max(0, focusedCard)] : null)
+        return current || null
+    }
+    function workActions(work, query) {
+        if (!work) return []
+        const q = query.toLowerCase()
+        const actions = [
+            {label: "Open on Pixiv", kind: "open", workId: work.id},
+            {label: work.kept ? "Remove from kept" : "Keep", kind: "keep", workId: work.id},
+            {label: "Download", kind: "download", workId: work.id},
+            {label: "Copy link", kind: "copy", workId: work.id}
+        ]
+        return actions.filter(a => a.label.toLowerCase().includes(q))
+    }
+    function refreshPalette() {
+        const query = paletteInput.text.trim()
+        const q = query.toLowerCase()
+        let results = []
+        const decks = appController.library
+        for (let i = 0; i < decks.length; ++i) {
+            if (q.length === 0 || decks[i].name.toLowerCase().includes(q))
+                results.push({label: "Open Deck · " + decks[i].name, kind: "deck", deckId: decks[i].id})
+        }
+        if (query.length > 0)
+            results.push({label: "Search tag · " + query, kind: "search", query: query})
+        results = results.concat(workActions(paletteWork(), query))
+        paletteResults = results
+        paletteIndex = results.length > 0 ? 0 : -1
+    }
+    function activatePalette(result) {
+        if (!result) return
+        lastPaletteAction = result.kind
+        if (result.kind === "deck") appController.openDeck(result.deckId)
+        else if (result.kind === "search") appController.search(result.query)
+        else if (result.kind === "open") Qt.openUrlExternally(appController.pixivUrl(result.workId))
+        else if (result.kind === "keep") {
+            const target = appController.artworks.find(w => w.id === result.workId)
+            appController.setKept(result.workId, target ? !target.kept : true)
+        }
+        else if (result.kind === "download") appController.requestDownload(result.workId)
+        else if (result.kind === "copy") appController.copyLink(result.workId)
+        closePalette()
+    }
+    function openPalette() {
+        palette.visible = true
+        paletteInput.text = ""
+        refreshPalette()
+        paletteInput.forceActiveFocus()
+    }
+    function closePalette() {
+        palette.visible = false
+        paletteInput.focus = false
+        if (appController.inDeck) grid.forceActiveFocus()
+        else win.contentItem.forceActiveFocus()
+    }
     property bool fallback: !embeddedLoginAvailable
     property bool light: Qt.styleHints.colorScheme === Qt.Light
     readonly property color base: light ? "#f4f4f4" : "#0c0c0c"
@@ -257,33 +340,59 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsDialog.open() }
-    Shortcut { sequence: "?"; onActivated: helpDialog.open() }
     Shortcut { sequence: "Ctrl+R"; onActivated: appController.refresh() }
-    Shortcut { sequence: "/"; enabled: !loginOverlay.visible; onActivated: {
+    Shortcut { sequence: "/"; enabled: !loginOverlay.visible && !palette.visible && !cheatSheet.visible; onActivated: {
+        win.selected = -1
         if (appController.inDeck) appController.home()
         search.forceActiveFocus()
     } }
     Shortcut { sequence: "Escape"; onActivated: {
         deckLayer.interruptDeal()
-        if (suggestionPopup.visible) search.suggestionsDismissed = true
+        if (cheatSheet.visible) cheatSheet.visible = false
+        else if (palette.visible) win.closePalette()
+        else if (cardMenu.visible) cardMenu.close()
+        else if (suggestionPopup.visible) search.suggestionsDismissed = true
+        else if (selected >= 0 || zoomActive) win.closeZoom()
+        else if (loginOverlay.visible) session.cancelLogin()
+        else if (appController.inDeck) appController.home()
         else if (selected >= 0 || zoomActive) win.closeZoom()
         else if (loginOverlay.visible) session.cancelLogin()
         else if (appController.inDeck) appController.home()
     } }
-    Shortcut { sequence: "H"; enabled: !search.activeFocus && !loginOverlay.visible && appController.inDeck && selected < 0; onActivated: { deckLayer.interruptDeal(); appController.home() } }
-    Shortcut { sequence: "Left"; enabled: selected >= 0; onActivated: win.moveWork(-1) }
-    Shortcut { sequence: "Right"; enabled: selected >= 0; onActivated: win.moveWork(1) }
-    Shortcut { sequence: "H"; enabled: selected >= 0; onActivated: win.moveWork(-1) }
-    Shortcut { sequence: "L"; enabled: selected >= 0; onActivated: win.moveWork(1) }
-    Shortcut { sequence: "Up"; enabled: selected >= 0; onActivated: win.movePage(-1) }
-    Shortcut { sequence: "Down"; enabled: selected >= 0; onActivated: win.movePage(1) }
-    Shortcut { sequence: "K"; enabled: selected >= 0; onActivated: win.movePage(-1) }
-    Shortcut { sequence: "J"; enabled: selected >= 0; onActivated: win.movePage(1) }
+    Shortcut { sequence: "Ctrl+K"; enabled: !loginOverlay.visible; onActivated: palette.visible ? win.closePalette() : win.openPalette() }
+    Shortcut { sequence: "Meta+K"; enabled: !loginOverlay.visible; onActivated: palette.visible ? win.closePalette() : win.openPalette() }
+    Shortcut { sequence: "?"; enabled: !win.typing; onActivated: cheatSheet.visible = !cheatSheet.visible }
+    Shortcut { sequence: "Shift+/"; enabled: !win.typing; onActivated: cheatSheet.visible = !cheatSheet.visible }
+    Shortcut { sequence: "H"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: { deckLayer.interruptDeal(); appController.home() } }
+    Shortcut { sequence: "Return"; enabled: !win.typing && appController.inDeck && selected < 0 && focusedCard >= 0 && grid.activeFocus; onActivated: selected = focusedCard }
+    Shortcut { sequence: "Left"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(-1) }
+    Shortcut { sequence: "Right"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(1) }
+    Shortcut { sequence: "h"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(-1) }
+    Shortcut { sequence: "l"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(1) }
+    Shortcut { sequence: "Up"; enabled: !win.typing && selected >= 0; onActivated: win.movePage(-1) }
+    Shortcut { sequence: "Down"; enabled: !win.typing && selected >= 0; onActivated: win.movePage(1) }
+    Shortcut { sequence: "k"; enabled: !win.typing && selected >= 0; onActivated: win.movePage(-1) }
+    Shortcut { sequence: "j"; enabled: !win.typing && selected >= 0; onActivated: win.movePage(1) }
+    Shortcut { sequence: "Left"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard < 0 ? 0 : focusedCard - 1) }
+    Shortcut { sequence: "Right"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard < 0 ? 0 : focusedCard + 1) }
+    Shortcut { sequence: "h"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard < 0 ? 0 : focusedCard - 1) }
+    Shortcut { sequence: "l"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard < 0 ? 0 : focusedCard + 1) }
+    Shortcut { sequence: "j"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard + Math.max(2, Math.floor((win.width - 24) / 250))) }
+    Shortcut { sequence: "k"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard - Math.max(2, Math.floor((win.width - 24) / 250))) }
+    Shortcut { sequence: "Down"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard + Math.max(2, Math.floor((win.width - 24) / 250))) }
+    Shortcut { sequence: "Up"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: win.focusCard(focusedCard - Math.max(2, Math.floor((win.width - 24) / 250))) }
 
     Timer { id: ambientSettle; interval: 250; repeat: false; onTriggered: win.refreshAmbient() }
     Connections {
         target: appController
-        function onChanged() { ambientSettle.restart(); win.noteDeckChange() }
+        function onChanged() {
+            ambientSettle.restart()
+            win.noteDeckChange()
+            if (!appController.inDeck) win.focusedCard = -1
+            else win.focusedCard = Math.min(win.focusedCard, appController.artworks.length - 1)
+            if (appController.inDeck && !win.wasInDeck) grid.forceActiveFocus()
+            win.wasInDeck = appController.inDeck
+        }
     }
     // Auto-degradation: if the ambient path cannot hold the frame budget, keep
     // the art-derived accent but drop the animated gradient.
@@ -305,7 +414,10 @@ ApplicationWindow {
     onSelectedChanged: if (selected >= 0) zoomPage = 0
     onSelectedWorkChanged: {
         if (selectedWork) win.refreshAmbient()
-        else ambientSettle.restart()
+        else {
+            ambientSettle.restart()
+            if (appController.inDeck) grid.forceActiveFocus()
+        }
     }
     ParallelAnimation {
         id: openAnim
@@ -878,6 +990,15 @@ ApplicationWindow {
             property int windowStart: -1
             property int windowEnd: -1
             property real lastContentY: 0
+            Keys.onPressed: function(event) {
+                if (win.typing || selected >= 0) return
+                if (event.key === Qt.Key_G) {
+                    if (event.text === "G" || event.modifiers === Qt.ShiftModifier)
+                        win.focusCard(appController.artworks.length - 1)
+                    else win.focusCard(0)
+                    event.accepted = true
+                }
+            }
             onContentYChanged: {
                 if (contentY > lastContentY + 6 && contentY > 32) deckLayer.chromeVisible = false
                 else if (contentY < lastContentY - 6) deckLayer.chromeVisible = true
@@ -986,6 +1107,7 @@ ApplicationWindow {
                     ]
                     Accessible.name: work.title + " by " + work.artist + ", " + work.bookmarks + " bookmarks"
                     onClicked: {
+                        win.focusedCard = artIndex
                         deckLayer.interruptDeal()
                         if (!suppressClick) win.openZoom(artIndex, card)
                     }
@@ -1012,7 +1134,7 @@ ApplicationWindow {
                     }
                     background: Rectangle {
                         radius: 6; color: win.light ? "#e6e6e6" : "#181818"
-                        border.color: card.visualFocus ? win.ambientPrimary : "transparent"; border.width: 1
+                        border.color: card.visualFocus || win.focusedCard === artIndex ? win.ambientPrimary : "transparent"; border.width: 1
                     }
                     contentItem: Item {
                         Loader {
@@ -1054,17 +1176,66 @@ ApplicationWindow {
                             Accessible.name: "Very tall artwork, shown smaller"
                         }
                         Rectangle {
+                            id: actionRow
+                            objectName: "cardActions" + artIndex
                             anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                            height: 36; radius: 6
-                            color: win.light ? "#ccf4f4f4" : "#cc0c0c0c"
-                            visible: card.hovered || card.visualFocus
-                            Text {
-                                anchors.centerIn: parent
-                                text: card.work.bookmarks.toLocaleString() + " bookmarks"
-                                color: win.ink; font.pixelSize: 12
-                            }
-                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                            height: Math.min(88, card.height); radius: 6; clip: true
+                            color: win.light ? "#ddf4f4f4" : "#dd0c0c0c"
+                            visible: card.hovered || win.hoveredCard === artIndex || card.visualFocus || win.focusedCard === artIndex
                             opacity: visible ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+                            ColumnLayout {
+                                anchors.fill: parent; anchors.margins: 6; spacing: 4
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: card.work.bookmarks.toLocaleString() + " bookmarks"
+                                    color: win.ink; font.pixelSize: 12
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    QuietButton {
+                                        Layout.fillWidth: true; padding: 4
+                                        text: "Pixiv"; font.pixelSize: 10
+                                        Accessible.name: "Open on Pixiv"
+                                        objectName: "cardActionOpen" + artIndex
+                                        onClicked: Qt.openUrlExternally(appController.pixivUrl(card.work.id))
+                                    }
+                                    QuietButton {
+                                        Layout.fillWidth: true; padding: 4
+                                        text: card.work.kept ? "★ Kept" : "☆ Keep"; font.pixelSize: 10
+                                        Accessible.name: card.work.kept ? "Remove from kept" : "Keep this work"
+                                        objectName: "cardActionKeep" + artIndex
+                                        onClicked: appController.setKept(card.work.id, !card.work.kept)
+                                    }
+                                    QuietButton {
+                                        Layout.fillWidth: true; padding: 4
+                                        text: "Save"; font.pixelSize: 10
+                                        Accessible.name: "Download full-resolution art"
+                                        objectName: "cardActionDownload" + artIndex
+                                        onClicked: appController.requestDownload(card.work.id)
+                                    }
+                                    QuietButton {
+                                        Layout.fillWidth: true; padding: 4
+                                        text: "Copy"; font.pixelSize: 10
+                                        Accessible.name: "Copy link to artwork"
+                                        objectName: "cardActionCopy" + artIndex
+                                        onClicked: appController.copyLink(card.work.id)
+                                    }
+                                }
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            hoverEnabled: true
+                            onEntered: win.hoveredCard = card.artIndex
+                            onExited: if (win.hoveredCard === card.artIndex) win.hoveredCard = -1
+                            onClicked: {
+                                win.contextWorkId = card.work.id
+                                win.refreshPalette()
+                                cardMenu.popup()
+                            }
                         }
                         // Live arrivals get a brief accent edge rather than a re-deal.
                         Rectangle {
@@ -1157,6 +1328,14 @@ ApplicationWindow {
                         checked: appController.showR18
                         Accessible.name: appController.showR18 ? "Hide R-18 works" : "Include R-18 works"
                         onClicked: appController.showR18 = !appController.showR18
+                    }
+                    Chip {
+                        id: keptChip
+                        objectName: "keptChip"
+                        text: appController.showKept ? "Showing kept" : "Show kept"
+                        checked: appController.showKept
+                        Accessible.name: appController.showKept ? "Show all works" : "Show only kept works"
+                        onClicked: appController.showKept = !appController.showKept
                     }
                     Item { Layout.fillWidth: true }
                 }
@@ -1436,26 +1615,181 @@ ApplicationWindow {
                 Accessible.name: "Default sort"
                 onActivated: appController.settings.defaultSort = keys[currentIndex]
             }
-            Button { text: "Keyboard shortcuts"; onClicked: helpDialog.open() }
+            Button { text: "Keyboard shortcuts"; onClicked: { settingsDialog.close(); cheatSheet.visible = true } }
             RowLayout {
                 Button { text: session.signedIn ? "Re-login" : "Log in"; enabled: !session.busy; onClicked: { settingsDialog.close(); session.beginLogin() } }
                 Button { text: "Log out"; enabled: session.signedIn && !session.busy; onClicked: session.logout() }
             }
         }
     }
-    Dialog {
-        id: helpDialog
-        objectName: "shortcutsDialog"
-        title: "Keyboard shortcuts"
-        anchors.centerIn: parent
-        width: Math.min(440, win.width - 48)
-        modal: true
-        standardButtons: Dialog.Close
-        Label {
-            text: "/  Search a tag\nEnter  Submit search / activate focused control\nEsc  Close preview, cancel login, or return Home\n← / → or h / l  Previous / next preview\nTab / Shift+Tab  Move between controls\nCtrl+R  Refresh current Deck\nCtrl+,  Settings\n?  Keyboard shortcuts"
-            wrapMode: Text.WordWrap
+    Menu {
+        id: cardMenu
+        objectName: "cardContextMenu"
+        onClosed: win.contextWorkId = 0
+        MenuItem {
+            text: "Open on Pixiv"
+            enabled: win.contextWork !== null
+            onTriggered: Qt.openUrlExternally(appController.pixivUrl(win.contextWorkId))
+        }
+        MenuItem {
+            text: win.contextWork && win.contextWork.kept ? "Remove from kept" : "Keep"
+            enabled: win.contextWork !== null
+            onTriggered: appController.setKept(win.contextWorkId, !(win.contextWork && win.contextWork.kept))
+        }
+        MenuItem {
+            text: "Download"
+            enabled: win.contextWork !== null
+            onTriggered: appController.requestDownload(win.contextWorkId)
+        }
+        MenuItem {
+            text: "Copy link"
+            enabled: win.contextWork !== null
+            onTriggered: appController.copyLink(win.contextWorkId)
         }
     }
+
+    Rectangle {
+        id: palette
+        objectName: "commandPalette"
+        anchors.fill: parent; visible: false; z: 25
+        color: win.light ? "#66000000" : "#99000000"
+        MouseArea { anchors.fill: parent; onClicked: win.closePalette() }
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top; anchors.topMargin: 90
+            width: Math.min(620, parent.width - 48)
+            height: paletteColumn.implicitHeight + 24
+            radius: 12
+            color: win.light ? "#fafafa" : "#141414"
+            border.color: win.hairline; border.width: 1
+            MouseArea { anchors.fill: parent }
+            Column {
+                id: paletteColumn
+                anchors.fill: parent; anchors.margins: 12; spacing: 10
+                TextField {
+                    id: paletteInput
+                    objectName: "commandPaletteInput"
+                    width: parent.width
+                    placeholderText: "Jump to a Deck, search a tag, or run an action"
+                    selectByMouse: true; color: win.ink; placeholderTextColor: win.muted
+                    leftPadding: 12; rightPadding: 12; topPadding: 10; bottomPadding: 10
+                    background: Rectangle {
+                        radius: 8
+                        color: win.light ? "#ececec" : "#1c1c1c"
+                        border.color: paletteInput.activeFocus ? win.muted : win.hairline; border.width: 1
+                    }
+                    Accessible.name: "Command palette"
+                    onTextChanged: win.refreshPalette()
+                    onAccepted: if (!paletteInput.inputMethodComposing) win.activatePalette(win.paletteResults[win.paletteIndex])
+                    Keys.onPressed: function(event) {
+                        if (event.key === Qt.Key_Down) {
+                            win.paletteIndex = Math.min(win.paletteResults.length - 1, win.paletteIndex + 1)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Up) {
+                            win.paletteIndex = Math.max(0, win.paletteIndex - 1)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Escape) {
+                            win.closePalette()
+                            event.accepted = true
+                        }
+                    }
+                }
+                Text {
+                    visible: win.paletteResults.length === 0
+                    text: "No matching Decks or actions."
+                    color: win.muted; font.pixelSize: 12
+                    leftPadding: 4
+                }
+                ListView {
+                    id: paletteList
+                    width: parent.width
+                    height: Math.min(300, count * 38)
+                    model: win.paletteResults
+                    currentIndex: win.paletteIndex
+                    clip: true
+                    interactive: count > 8
+                    delegate: AbstractButton {
+                        id: paletteItem
+                        required property var modelData
+                        required property int index
+                        width: paletteList.width; height: 38
+                        onClicked: { win.paletteIndex = index; win.activatePalette(modelData) }
+                        background: Rectangle {
+                            radius: 7
+                            color: index === win.paletteIndex ? (win.light ? "#e4e4e4" : "#242424")
+                                 : paletteItem.hovered ? (win.light ? "#ededed" : "#1c1c1c") : "transparent"
+                        }
+                        contentItem: Text {
+                            text: paletteItem.modelData.label
+                            color: win.ink; font.pixelSize: 13
+                            leftPadding: 10; verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        id: cheatSheet
+        objectName: "cheatSheet"
+        anchors.fill: parent; visible: false; z: 26
+        color: win.light ? "#88000000" : "#aa000000"
+        MouseArea { anchors.fill: parent; onClicked: cheatSheet.visible = false }
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(480, parent.width - 48)
+            height: cheatColumn.implicitHeight + 40
+            radius: 14
+            color: win.light ? "#fafafa" : "#141414"
+            border.color: win.hairline; border.width: 1
+            MouseArea { anchors.fill: parent }
+            Column {
+                id: cheatColumn
+                anchors.fill: parent; anchors.margins: 20; spacing: 10
+                Text { text: "Keyboard"; color: win.ink; font.pixelSize: 20; font.weight: Font.DemiBold }
+                Repeater {
+                    model: [
+                        "⌘K / Ctrl+K   Command palette",
+                        "/   Search tags",
+                        "Esc   Close overlay or return to the library",
+                        "Enter   Open the focused card",
+                        "g / G   Jump to the first / last card",
+                        "h j k l / arrows   Move through the Deck",
+                        "← / → in the zoom   Previous / next work",
+                        "?   Show or hide this cheat sheet"
+                    ]
+                    Text {
+                        required property string modelData
+                        text: modelData; color: win.muted; font.pixelSize: 13
+                    }
+                }
+                Text {
+                    text: "Cards also expose Open on Pixiv · Keep · Download · Copy link on hover and right-click."
+                    color: win.muted; font.pixelSize: 12; wrapMode: Text.WordWrap; width: parent.width
+                }
+            }
+        }
+    }
+
+    FileDialog {
+        id: saveDialog
+        title: "Save artwork"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["Images (*.jpg *.jpeg *.png *.gif *.webp)", "All files (*)"]
+        onAccepted: if (win.downloadWorkId > 0) appController.saveDownload(win.downloadWorkId, selectedFile)
+    }
+
+    Connections {
+        target: appController
+        function onDownloadReady(workId, cachedPath) {
+            win.downloadWorkId = workId
+            saveDialog.selectedFile = appController.suggestedDownloadPath(workId)
+            saveDialog.open()
+        }
+    }
+
     // Resize from the edges without adding native window decoration.
     Repeater {
         model: [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge]

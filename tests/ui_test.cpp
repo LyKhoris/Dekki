@@ -5,7 +5,9 @@
 #include "ui/imageprovider.h"
 #include "ui/settings.h"
 #include <QBuffer>
+#include <QClipboard>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
@@ -216,8 +218,12 @@ private slots:
         dekki::Session session(transport, vault);
         dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
         core.setPacingMs(0);
-        dekki::Controller controller(core, session);
+        dekki::ImageCache images(dir.filePath("cache"), transport);
+        QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
+        dekki::Controller controller(core, session, &images);
         QQmlApplicationEngine engine;
+        engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+            [&controller](qint64 id, const QString &kind, int page) { return controller.artworkSource(id, kind, page); }));
         engine.rootContext()->setContextProperty("appController", &controller);
         engine.rootContext()->setContextProperty("session", &session);
         engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
@@ -311,7 +317,7 @@ private slots:
         QTRY_VERIFY(findVisual(window->contentItem(), "artworkCard0"));
         auto *card = findVisual(window->contentItem(), "artworkCard0");
         QTRY_VERIFY(card->width() > 0 && card->height() > 0);
-        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.9));
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.5));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
         QTRY_COMPARE(window->property("selected").toInt(), 0);
         auto *preview = window->findChild<QQuickItem *>("artworkPreview");
@@ -436,7 +442,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!window->property("ambientColors").toList().isEmpty(), 5000);
         QCOMPARE(window->property("ambientMode").toString(), QString("full"));
         auto *card = findVisual(window->contentItem(), "artworkCard0");
-        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.9));
+        const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.5));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
         QTRY_COMPARE(window->property("selected").toInt(), 0);
         auto *preview = window->findChild<QQuickItem *>("artworkPreview");
@@ -775,6 +781,259 @@ private slots:
         QTest::keyClick(harness.window, Qt::Key_Right);
         QCOMPARE(harness.window->property("selected").toInt(), 1);
         QCOMPARE(harness.window->property("passActive").toBool(), false);
+    }
+    void controllerFetchesFullArtAndSavesItAtomically() {
+        QTemporaryDir dir;
+        QFile file(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto json = QJsonDocument::fromJson(file.readAll()).object();
+        auto rows = json["illusts"].toArray();
+        FixtureTransport transport;
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            auto row = rows[i].toObject();
+            const auto id = row["id"].toInteger();
+            const auto medium = QString("https://i.pximg.net/c/540x540_70/img-master/%1.jpg").arg(id);
+            const auto large = QString("https://i.pximg.net/img-master/%1_master1200.jpg").arg(id);
+            const auto avatar = QString("https://i.pximg.net/user/%1_170.jpg").arg(id);
+            row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}, {"square", avatar}};
+            row["user"] = QJsonObject{{"name", "Artist"},
+                {"profile_image_urls", QJsonObject{{"px_170x170", avatar}}}};
+            transport.images[large] = pngBytes(Qt::blue);
+            rows[i] = row;
+        }
+        json["illusts"] = rows;
+        transport.page = QJsonDocument(json).toJson();
+        TestVault vault;
+        dekki::Session session(transport, vault);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        dekki::ImageCache images(dir.filePath("cache"), transport);
+        dekki::Controller controller(core, session, &images);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+        controller.search(QStringLiteral("初音ミク"));
+        QTRY_VERIFY(controller.inDeck());
+        QTRY_COMPARE(controller.artworks().size(), 3);
+        QSignalSpy ready(&controller, &dekki::Controller::downloadReady);
+        QSignalSpy failed(&controller, &dekki::Controller::downloadFailed);
+        controller.requestDownload(303);
+        QTRY_COMPARE(ready.size(), 1);
+        QCOMPARE(failed.size(), 0);
+        QCOMPARE(ready.first().first().toLongLong(), qint64(303));
+        // The full tier is fetched asynchronously, not the grid thumbnail.
+        QVERIFY(!transport.imageRequests.isEmpty());
+        for (const auto &url : transport.imageRequests)
+            QVERIFY2(url.path().contains("_master1200"),
+                     qPrintable(QString("download fetched a render-sized image: %1").arg(url.toString())));
+        const QString destination = dir.filePath("saved-art");
+        QVERIFY(controller.saveDownload(303, QUrl::fromLocalFile(destination)));
+        QVERIFY(QFileInfo::exists(destination + ".jpg"));
+        QVERIFY(QFileInfo(destination + ".jpg").size() > 0);
+    }
+    void controllerKeepsKeptArtOutOfCacheEviction() {
+        UiHarness harness;
+        fillDeck(harness, 5, pngBytes(Qt::gray));
+        QSignalSpy finished(&harness.core, &dekki::DeckCore::deckFinished);
+        harness.session.restore();
+        QTRY_VERIFY(harness.session.signedIn());
+        harness.controller.search(QStringLiteral("tag"));
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(harness.controller.inDeck());
+        QCOMPARE(harness.controller.artworks().size(), 5);
+
+        auto source = [&](qint64 id) {
+            return harness.controller.artworkSource(id, QStringLiteral("thumbnail"));
+        };
+        auto fetch = [&](qint64 id, QString *out) {
+            const QUrl url = source(id);
+            QVERIFY2(url.isValid(), qPrintable(QString("no source for work %1").arg(id)));
+            int done = 0;
+            harness.images.request(url, dekki::ImageCache::Tier::Thumbnail, id, [&](QString ready) {
+                *out = ready;
+                ++done;
+            });
+            QTRY_COMPARE(done, 1);
+        };
+        QString first, second, third, fourth, fifth;
+        fetch(100, &first);
+        fetch(101, &second);
+        fetch(102, &third);
+        QVERIFY(!first.isEmpty() && !second.isEmpty() && !third.isEmpty());
+        const qint64 oneFile = harness.images.usedBytes() / 3;
+        QCOMPARE(oneFile * 3, harness.images.usedBytes());
+
+        // Controller::setKept must update the cache's protected set before the
+        // cap shrinks; the Kept work is oldest and would otherwise go first.
+        harness.controller.setKept(100, true);
+        harness.images.setCapacityBytes(oneFile * 2);
+        QVERIFY(!harness.images.cachedPath(source(100)).isEmpty());
+        QVERIFY(harness.images.cachedPath(source(101)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(102)).isEmpty());
+
+        fetch(103, &fourth);
+        QVERIFY(!harness.images.cachedPath(source(100)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(103)).isEmpty());
+
+        // Unkeeping through the Controller makes it evictable again.
+        harness.controller.setKept(100, false);
+        fetch(104, &fifth);
+        QVERIFY(harness.images.cachedPath(source(100)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(103)).isEmpty());
+        QVERIFY(!harness.images.cachedPath(source(104)).isEmpty());
+    }
+    void actionsKeepPaletteAndCheatSheet() {
+        QTemporaryDir dir;
+        QFile file(QStringLiteral(FIXTURE_DIR "/search.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto json = QJsonDocument::fromJson(file.readAll()).object();
+        auto rows = json["illusts"].toArray();
+        FixtureTransport transport;
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            auto row = rows[i].toObject();
+            const auto id = row["id"].toInteger();
+            const auto medium = QString("https://i.pximg.net/c/540x540_70/img-master/%1.jpg").arg(id);
+            const auto large = QString("https://i.pximg.net/img-master/%1_master1200.jpg").arg(id);
+            const auto avatar = QString("https://i.pximg.net/user/%1_170.jpg").arg(id);
+            row["image_urls"] = QJsonObject{{"medium", medium}, {"large", large}, {"square", avatar}};
+            row["user"] = QJsonObject{{"name", "Artist"},
+                {"profile_image_urls", QJsonObject{{"px_170x170", avatar}}}};
+            transport.images[medium] = pngBytes(Qt::red);
+            transport.images[large] = pngBytes(Qt::blue);
+            transport.images[avatar] = pngBytes(Qt::green);
+            rows[i] = row;
+        }
+        json["illusts"] = rows;
+        transport.page = QJsonDocument(json).toJson();
+        TestVault vault;
+        dekki::Session session(transport, vault);
+        dekki::DeckCore core(dir.filePath("index.sqlite"), transport);
+        core.setPacingMs(0);
+        dekki::ImageCache images(dir.filePath("cache"), transport);
+        QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
+        dekki::Controller controller(core, session, &images);
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
+            [&controller](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
+        engine.rootContext()->setContextProperty("appController", &controller);
+        engine.rootContext()->setContextProperty("session", &session);
+        engine.rootContext()->setContextProperty("embeddedLoginAvailable", false);
+        engine.rootContext()->setContextProperty("ambientOverride", "off");
+        engine.load(QUrl("qrc:/qml/Main.qml"));
+        QCOMPARE(engine.rootObjects().size(), 1);
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        session.restore();
+        QTRY_VERIFY(session.signedIn());
+
+        controller.search(QStringLiteral("初音ミク"));
+        QTRY_VERIFY(controller.inDeck());
+        QTRY_COMPARE(controller.artworks().size(), 3);
+        auto *card = findVisual(window->contentItem(), "artworkCard0");
+        QTRY_VERIFY(card);
+        const QPoint center = card->mapToScene(QPointF(card->width() / 2, card->height() / 2)).toPoint();
+
+        // Hover reveals the four actions; the first work (303) is top-ranked.
+        // The offscreen platform does not synthesize compositor hover, so set
+        // the same property the card's hover handler writes.
+        window->setProperty("hoveredCard", 0);
+        auto *actions = findVisual(window->contentItem(), "cardActions0");
+        QTRY_VERIFY(actions && actions->isVisible());
+        for (const auto &name : {"cardActionOpen0", "cardActionKeep0", "cardActionDownload0", "cardActionCopy0"})
+            QVERIFY2(findVisual(window->contentItem(), name), name);
+
+        auto *copy = findVisual(window->contentItem(), "cardActionCopy0");
+        QVERIFY(copy);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          copy->mapToScene(QPointF(copy->width() / 2, copy->height() / 2)).toPoint());
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(),
+                     QStringLiteral("https://www.pixiv.net/artworks/303"));
+
+        // Right-click exposes the same four actions through the context menu.
+        window->setProperty("hoveredCard", 0);
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, center);
+        QTRY_COMPARE(window->property("contextWorkId").toInt(), 303);
+        auto *menu = window->findChild<QObject *>("cardContextMenu");
+        QVERIFY(menu);
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Keep persists through the controller and the star filters the Deck.
+        window->setProperty("hoveredCard", 0);
+        auto *keep = findVisual(window->contentItem(), "cardActionKeep0");
+        QTRY_VERIFY(keep && keep->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          keep->mapToScene(QPointF(keep->width() / 2, keep->height() / 2)).toPoint());
+        QTRY_VERIFY(controller.artworks().first().toMap()["kept"].toBool());
+        auto *chip = findVisual(window->contentItem(), "keptChip");
+        QVERIFY(chip);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2)).toPoint());
+        QTRY_VERIFY(controller.showKept());
+        QTRY_COMPARE(controller.artworks().size(), 1);
+        QCOMPARE(controller.artworks().first().toMap()["id"].toLongLong(), qint64(303));
+
+        // Ctrl+K jumps to an existing Deck.
+        controller.home();
+        QTRY_VERIFY(!controller.inDeck());
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        auto *palette = findVisual(window->contentItem(), "commandPalette");
+        QTRY_VERIFY(palette && palette->isVisible());
+        auto *paletteInput = findVisual(window->contentItem(), "commandPaletteInput");
+        QVERIFY(paletteInput);
+        paletteInput->setProperty("text", QStringLiteral("初音ミク"));
+        QTRY_VERIFY(window->property("paletteResults").toList().size() >= 1);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(controller.inDeck());
+        QCOMPARE(controller.deckName(), QStringLiteral("初音ミク"));
+
+        // The palette also reaches a work action; the tag-search row lists
+        // first, so step down to "Copy link".
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        paletteInput = findVisual(window->contentItem(), "commandPaletteInput");
+        QVERIFY(paletteInput);
+        QTRY_VERIFY(paletteInput->hasActiveFocus());
+        paletteInput->setProperty("text", QStringLiteral("copy"));
+        QTRY_VERIFY(window->property("paletteResults").toList().size() >= 2);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(window->property("lastPaletteAction").toString(), QString("copy"));
+        QCOMPARE(QGuiApplication::clipboard()->text(),
+                 QStringLiteral("https://www.pixiv.net/artworks/303"));
+
+        // The same palette runs the existing tag search.
+        controller.home();
+        QTRY_VERIFY(!controller.inDeck());
+        QTest::keyClick(window, Qt::Key_K, Qt::ControlModifier);
+        palette = findVisual(window->contentItem(), "commandPalette");
+        QTRY_VERIFY(palette && palette->isVisible());
+        paletteInput = findVisual(window->contentItem(), "commandPaletteInput");
+        QVERIFY(paletteInput);
+        QTRY_VERIFY(paletteInput->hasActiveFocus());
+        paletteInput->setProperty("text", QStringLiteral("newtag"));
+        QTRY_VERIFY(window->property("paletteResults").toList().size() >= 1);
+        QCOMPARE(window->property("paletteResults").toList().first().toMap()["kind"].toString(), QString("search"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(window->property("lastPaletteAction").toString(), QString("search"));
+        QTRY_COMPARE(controller.deckName(), QStringLiteral("newtag"));
+        QVERIFY2(controller.message().isEmpty(), qPrintable(controller.message()));
+
+        // ? lists the keymap, and the app-wide binds reach the grid.
+        QCOMPARE(window->property("typing").toBool(), false);
+        QTest::keyClick(window, Qt::Key_Slash, Qt::ShiftModifier);
+        auto *cheat = findVisual(window->contentItem(), "cheatSheet");
+        QVERIFY(cheat);
+        QTRY_VERIFY(cheat->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!cheat->isVisible());
+        {
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_G, Qt::ShiftModifier, QStringLiteral("G"));
+            QCoreApplication::sendEvent(window, &press);
+        }
+        QCOMPARE(window->property("focusedCard").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_G);
+        QCOMPARE(window->property("focusedCard").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(window->property("selected").toInt(), 0);
     }
 };
 int main(int argc, char **argv) {

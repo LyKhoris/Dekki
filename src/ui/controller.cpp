@@ -3,6 +3,13 @@
 #include <QDateTime>
 #include <algorithm>
 #include "core/palette.h"
+#include <QClipboard>
+#include <QFile>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QPointer>
+#include <QSaveFile>
+#include <QStandardPaths>
 
 namespace dekki {
 Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QObject *parent)
@@ -31,13 +38,21 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     m_message = core.storageError();
     m_homeSort = core.homeSort();
     reloadLibrary();
+    if (m_images) {
+        // Kept art is exempt from LRU eviction. Seed the cache from the index at
+        // startup and refresh protection whenever Keep changes.
+        m_images->setProtectedWorkIds(m_core.keptWorkIds());
+        connect(&core, &DeckCore::keptChanged, this, [this](qint64, bool) {
+            if (m_images) m_images->setProtectedWorkIds(m_core.keptWorkIds());
+        });
+    }
     connect(&core, &DeckCore::deckReady, this, [this](qint64 id) {
         m_busy = false; m_message.clear(); reloadLibrary(); openDeck(id);
     });
     connect(&core, &DeckCore::deckProgress, this, [this](qint64 id, int indexed, QString status) {
         m_busy = false; m_message.clear(); reloadLibrary();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id, m_showR18);
+            m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
             sortArtworks();
             indexWorks(m_artworks);
@@ -49,7 +64,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     connect(&core, &DeckCore::deckFinished, this, [this](qint64 id, QString status) {
         m_busy = false; reloadLibrary();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id, m_showR18);
+            m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
             sortArtworks();
             indexWorks(m_artworks);
@@ -61,7 +76,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
     connect(&core, &DeckCore::deckRefreshed, this, [this](qint64 id, int) {
         reloadLibrary();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id, m_showR18);
+            m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
             sortArtworks();
             indexWorks(m_artworks);
@@ -215,8 +230,9 @@ void Controller::openDeck(qint64 id) {
             m_deckStatus = deck["status"].toString();
             m_deckSort = m_core.deckSort(id);
             m_showR18 = false;
+            m_showKept = false;
             m_newSince = m_core.lastViewedAt(id);
-            m_artworks = m_core.works(id, m_showR18);
+            m_artworks = m_core.works(id, m_showR18, m_showKept);
             annotateNew(m_artworks);
             m_core.markDeckViewed(id);
             sortArtworks();
@@ -231,7 +247,7 @@ void Controller::openDeck(qint64 id) {
 void Controller::moveWork(qint64 workId, qint64 anchorWorkId) {
     if (m_deckId == 0 || workId == anchorWorkId) return;
     m_core.moveWork(m_deckId, workId, anchorWorkId);
-    m_artworks = m_core.works(m_deckId, m_showR18);
+    m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
     annotateNew(m_artworks);
     indexWorks(m_artworks);
     m_deckSort = m_core.deckSort(m_deckId);
@@ -241,7 +257,7 @@ void Controller::setShowR18(bool show) {
     if (m_showR18 == show) return;
     m_showR18 = show;
     if (m_deckId != 0) {
-        m_artworks = m_core.works(m_deckId, m_showR18);
+        m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
         annotateNew(m_artworks);
         sortArtworks();
         indexWorks(m_artworks);
@@ -287,5 +303,98 @@ void Controller::updateSuggestions() {
 }
 void Controller::refresh() {
     if (m_deckId) m_core.refresh(m_deckId, m_session.accessToken());
+}
+QString Controller::pixivUrl(qint64 workId) const {
+    return QString("https://www.pixiv.net/artworks/%1").arg(workId);
+}
+void Controller::setKept(qint64 workId, bool kept) {
+    if (workId <= 0) return;
+    m_core.setKept(workId, kept);
+    if (m_deckId != 0) {
+        m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
+        annotateNew(m_artworks);
+        indexWorks(m_artworks);
+    }
+    emit changed();
+}
+void Controller::setShowKept(bool show) {
+    if (m_showKept == show) return;
+    m_showKept = show;
+    if (m_deckId != 0) {
+        m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
+        annotateNew(m_artworks);
+        indexWorks(m_artworks);
+    }
+    emit changed();
+}
+void Controller::copyLink(qint64 workId) {
+    if (workId <= 0) return;
+    if (auto *clipboard = QGuiApplication::clipboard()) clipboard->setText(pixivUrl(workId));
+}
+QString Controller::suggestedDownloadPath(qint64 workId) const {
+    QString suffix;
+    {
+        QReadLocker lock(&m_sourceLock);
+        const auto it = m_sources.constFind(workId);
+        if (it != m_sources.constEnd()) suffix = QFileInfo(QUrl(it->full).path()).suffix();
+    }
+    if (suffix.isEmpty()) suffix = "jpg";
+    QString base = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if (base.isEmpty()) base = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+    return QUrl::fromLocalFile(base + QString("/pixiv-%1.%2").arg(workId).arg(suffix)).toString();
+}
+void Controller::requestDownload(qint64 workId) {
+    if (!m_images) { emit downloadFailed("The image cache is unavailable."); return; }
+    QUrl source;
+    {
+        QReadLocker lock(&m_sourceLock);
+        const auto it = m_sources.constFind(workId);
+        if (it != m_sources.constEnd()) source = QUrl(it->full);
+    }
+    if (!source.isValid()) { emit downloadFailed("No downloadable art for this work."); return; }
+    const QPointer<Controller> guard(this);
+    m_images->request(source, ImageCache::Tier::Full, workId, [guard, workId](QString path) {
+        if (!guard) return;
+        if (path.isEmpty()) {
+            emit guard->downloadFailed("Could not download the full-resolution art.");
+            return;
+        }
+        guard->m_downloads.insert(workId, path);
+        emit guard->downloadReady(workId, path);
+    });
+}
+bool Controller::saveDownload(qint64 workId, QUrl destination) {
+    const QString source = m_downloads.value(workId);
+    if (source.isEmpty() || !QFileInfo::exists(source)) {
+        emit downloadFailed("The downloaded art is no longer cached. Try again.");
+        return false;
+    }
+    QString target = destination.isLocalFile() ? destination.toLocalFile() : destination.toString();
+    if (target.isEmpty()) return false;
+    if (QFileInfo(target).suffix().isEmpty()) {
+        QString suffix;
+        {
+            QReadLocker lock(&m_sourceLock);
+            const auto it = m_sources.constFind(workId);
+            if (it != m_sources.constEnd()) suffix = QFileInfo(QUrl(it->full).path()).suffix();
+        }
+        target += QString(".%1").arg(suffix.isEmpty() ? QString("jpg") : suffix);
+    }
+    QFile input(source);
+    QSaveFile output(target);
+    if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+        emit downloadFailed("Could not write the image to the chosen path.");
+        return false;
+    }
+    bool ok = true;
+    while (!input.atEnd()) {
+        const QByteArray chunk = input.read(1 << 16);
+        if (chunk.isEmpty() || output.write(chunk) != chunk.size()) { ok = false; break; }
+    }
+    if (!ok || !output.commit()) {
+        emit downloadFailed("Could not write the image to the chosen path.");
+        return false;
+    }
+    return true;
 }
 } // namespace dekki

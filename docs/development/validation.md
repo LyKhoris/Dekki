@@ -696,3 +696,110 @@ shell; only the upstream engine is used for each feature.
 
 Final compatibility check after Home pinning/sorting (`b6eaa31`): both Release
 CTest suites pass (9.67 s), including the combined Home and session-expiry path.
+## Actions, Keep & ⌘K palette validation (2026-10-19)
+
+Issue #12 adds the hover/right-click action row, the shared Keep flag with its
+per-Deck filter, app-wide keyboard navigation, a `?` cheat sheet, and a ⌘K
+palette that reaches Decks, tag search and the four work actions.
+
+### Automated checks
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 4
+ctest --test-dir build --output-on-failure
+```
+
+Result: `core` and `ui` both pass (`100% tests passed, 0 failed`).
+
+**Core evidence.** `core_test::keptFlagIsSharedAcrossDecksAndFiltersEachDeck`
+indexes two Decks whose pages share work `1`. Keeping `1` once marks it kept in
+both Decks (`works(deck, false, true)` returns only that work in each), proves
+the flag survives reopening the SQLite file in a new `DeckCore`, and shows that
+unkeeping removes it from the filter while leaving both Deck links intact. The
+schema migrates older walking-skeleton databases by adding `works.kept`
+(`INTEGER NOT NULL DEFAULT 0`); no existing row is rewritten.
+
+**UI evidence.** `ui_test::actionsKeepPaletteAndCheatSheet` drives the real QML
+shell with the fake transport, in-process clipboard and local images:
+
+- Hover state exposes `cardActions0` and all four named actions. The offscreen
+  QPA platform does not synthesize compositor hover, so the test sets the same
+  `hoveredCard` property the card's hover handler writes, then asserts the row
+  is visible. This is a test seam, not a substitute for a manual hover check.
+- Copy link puts `https://www.pixiv.net/artworks/303` on
+  `QGuiApplication::clipboard()` without spawning a process.
+- Right-click sets the context work and opens the four-item menu.
+- Keep through the hovering star marks work `303`; the **Show kept** chip
+  filters the Deck to exactly that work.
+- `Ctrl+K` opens the palette, matching the Deck name and jumping into it; a
+  `copy` query plus Down/Enter runs the current work's **Copy link** action, and
+  a `newtag` query runs the existing tag search and opens the new Deck. The
+  palette reports its activated kind (`copy`, then `search`) in the test.
+- `?` shows the cheat sheet and `Esc` hides it; `G` / `g` move the keyboard
+  focus to the last / first card and `Enter` opens it in the zoom.
+- `ui_test::controllerFetchesFullArtAndSavesItAtomically` requests a download
+  through `Controller`, verifies only the `_master1200` full tier is fetched,
+  and saves it to a suffix-less path through `QSaveFile`; the resulting `.jpg`
+  exists and is non-empty.
+
+### Manual checks still worth doing
+
+- Hover on real hardware (X11/Wayland) and a right-click menu near screen edges.
+- A complete Download through the native `FileDialog`: choose a path and confirm
+  the saved file opens. The automated suite already exercises the asynchronous
+  full-tier fetch and the `QSaveFile` copy, but not the platform dialog.
+- Real IBus composition in the palette field (`inputMethodComposing` guards
+  Enter) and the `?` key on a JIS layout.
+- Intel UHD remains unavailable; nothing here adds per-frame work, but this is
+  not hardware-floor certification.
+
+### Scope notes
+
+Keep is shared per work and survives reopening the index. Deleting a Deck has no
+UI in this build, so "Keep survives Deck deletion" is not exercised here; the
+shared `works` row already holds the flag independently of `deck_works`. Custom
+manual order and grid virtualization remain issue #6, and the zoom was not
+rewritten.
+
+# #15 cache protection validation
+
+Cache eviction now consults the Keep set. `ImageCache` stores the owning
+`work_id` on every metadata row (avatars use `0`, meaning no owner), and
+`DeckCore::keptWorkIds()` supplies the protected set. `Controller` seeds it at
+construction and refreshes it from the `DeckCore::keptChanged` signal, so
+startup and every Keep toggle stay in sync. Existing cache databases are
+upgraded in place with `ALTER TABLE entries ADD COLUMN work_id INTEGER NOT NULL
+DEFAULT 0`; rows written before this change have no known owner, so they remain
+evictable until a later request touches them with a work id.
+
+**Cap-versus-Keep trade-off.** The LRU pass skips protected rows and keeps
+walking to unprotected ones. If protected files alone exceed the byte cap, the
+eviction loop runs out of eligible rows and the cache deliberately stays over
+budget. Kept art is never purged to honour the cap; the owner can clear Keep or
+delete the Deck to make the files evictable again. Unkeeping triggers an
+immediate eviction pass, so the store returns under budget as soon as enough
+unprotected rows exist.
+
+**Core evidence.** `core_test::imageCacheNeverEvictsKeptWorks` caches two works
+and an avatar, protects the oldest work, then shrinks the cap and inserts newer
+images. It asserts the protected file survives while the unprotected
+least-recently-used rows are evicted, that unkeeping it makes it the next
+victim, and that a cap smaller than the protected file is exceeded rather than
+purging it. `core_test::imageCacheMigratesMetadataWithoutWorkId` builds a
+pre-`work_id` cache database, reopens it through `ImageCache`, confirms the
+legacy row still counts toward usage, stores a new image, and verifies the
+`work_id` column was added. The existing Keep test also checks
+`DeckCore::keptWorkIds()` across a reopen and after unkeeping.
+
+**Integration evidence.**
+`ui_test::controllerKeepsKeptArtOutOfCacheEviction` indexes a Deck, caches three
+thumbnails, keeps work `100` through `Controller::setKept`, shrinks the cap, and
+inserts more art. The oldest Kept file survives; unkeeping through the
+Controller makes it the next eviction. This exercises the Core → Controller →
+ImageCache wiring without loading QML.
+
+**Not covered here.** Deck deletion/purge UX (no UI in this build), explicit
+"download this Deck", and settings packaging (#14) are untouched. Old cache rows
+cannot be retroactively attributed to works until they are requested again.
+

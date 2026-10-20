@@ -47,9 +47,25 @@ ImageCache::ImageCache(QString directory, Transport &transport, QObject *parent)
     QSqlQuery schema(m_db);
     if (!schema.exec("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, path TEXT NOT NULL, "
                      "bytes INTEGER NOT NULL, tier TEXT NOT NULL, last_used INTEGER NOT NULL, "
-                     "palette_done INTEGER NOT NULL DEFAULT 0)")) {
+                     "palette_done INTEGER NOT NULL DEFAULT 0, work_id INTEGER NOT NULL DEFAULT 0)")) {
         m_error = "Cannot initialize the image cache.";
         return;
+    }
+    // Older caches predate ownership tracking. Their rows keep work_id 0 and are
+    // evictable until they are touched again by a request that knows the work.
+    bool hasWorkId = false;
+    QSqlQuery columns(m_db);
+    if (columns.exec("PRAGMA table_info(entries)")) {
+        while (columns.next()) {
+            if (columns.value(1).toString() == "work_id") { hasWorkId = true; break; }
+        }
+    }
+    if (!hasWorkId) {
+        QSqlQuery alter(m_db);
+        if (!alter.exec("ALTER TABLE entries ADD COLUMN work_id INTEGER NOT NULL DEFAULT 0")) {
+            m_error = "Cannot upgrade the image cache.";
+            return;
+        }
     }
     QSqlQuery clock(m_db);
     if (clock.exec("SELECT COALESCE(MAX(last_used),0) FROM entries") && clock.next()) {
@@ -93,11 +109,25 @@ void ImageCache::setCapacityBytes(qint64 bytes) {
     evict();
 }
 
-void ImageCache::touch(const QString &key) {
+void ImageCache::setProtectedWorkIds(QSet<qint64> ids) {
+    if (m_protected == ids) return;
+    m_protected = std::move(ids);
+    // Losing protection may put the store over budget; reclaim at once.
+    evict();
+}
+
+void ImageCache::touch(const QString &key, qint64 workId) {
     QSqlQuery query(m_db);
-    query.prepare("UPDATE entries SET last_used=? WHERE key=?");
-    query.addBindValue(++m_clock);
-    query.addBindValue(key);
+    if (workId > 0) {
+        query.prepare("UPDATE entries SET last_used=?, work_id=? WHERE key=?");
+        query.addBindValue(++m_clock);
+        query.addBindValue(workId);
+        query.addBindValue(key);
+    } else {
+        query.prepare("UPDATE entries SET last_used=? WHERE key=?");
+        query.addBindValue(++m_clock);
+        query.addBindValue(key);
+    }
     query.exec();
 }
 
@@ -110,7 +140,7 @@ void ImageCache::request(QUrl source, Tier tier, qint64 workId, std::function<vo
     if (!m_downloads.contains(key)) {
         const QString cached = cachedPath(source, tier);
         if (!cached.isEmpty()) {
-            touch(key);
+            touch(key, workId);
             ensurePalette(key, cached, tier, workId);
             ready(cached);
             return;
@@ -150,14 +180,16 @@ void ImageCache::store(const QString &key, Tier tier, qint64 workId, const QByte
         if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit()) {
             path = file.fileName();
             QSqlQuery insert(m_db);
-            insert.prepare("INSERT INTO entries(key,path,bytes,tier,last_used,palette_done) "
-                           "VALUES(?,?,?,?,?,0) ON CONFLICT(key) DO UPDATE SET "
-                           "path=excluded.path,bytes=excluded.bytes,last_used=excluded.last_used");
+            insert.prepare("INSERT INTO entries(key,path,bytes,tier,last_used,palette_done,work_id) "
+                           "VALUES(?,?,?,?,?,0,?) ON CONFLICT(key) DO UPDATE SET "
+                           "path=excluded.path,bytes=excluded.bytes,last_used=excluded.last_used,"
+                           "work_id=excluded.work_id");
             insert.addBindValue(key);
             insert.addBindValue(path);
             insert.addBindValue(bytes.size());
             insert.addBindValue(tierName(tier));
             insert.addBindValue(++m_clock);
+            insert.addBindValue(workId > 0 ? workId : 0);
             if (!insert.exec()) path.clear();
         }
     }
@@ -175,20 +207,31 @@ void ImageCache::deliver(const QString &path, const QList<std::function<void(QSt
 void ImageCache::evict() {
     if (!m_db.isOpen()) return;
     qint64 used = usedBytes();
-    while (used > m_capacity) {
-        QSqlQuery oldest(m_db);
-        if (!oldest.exec("SELECT key,path,bytes FROM entries ORDER BY last_used ASC LIMIT 1") || !oldest.next()) break;
-        const QString key = oldest.value(0).toString();
-        const QString path = oldest.value(1).toString();
+    if (used <= m_capacity) return;
+
+    // Walk from least-recently-used to newest and pick unprotected rows until
+    // the budget is met. Deleting waits until the read cursor is finished so
+    // the SELECT cannot skip rows. Protected rows are skipped entirely; if
+    // they alone exceed the cap the loop runs out of candidates and the store
+    // stays over budget. That is the deliberate trade-off: Kept art wins.
+    struct Candidate { QString key, path; qint64 bytes; };
+    QList<Candidate> candidates;
+    QSqlQuery oldest(m_db);
+    if (!oldest.exec("SELECT key,path,bytes,work_id FROM entries ORDER BY last_used ASC")) return;
+    while (used > m_capacity && oldest.next()) {
+        const qint64 workId = oldest.value(3).toLongLong();
+        if (workId > 0 && m_protected.contains(workId)) continue;
         const qint64 bytes = oldest.value(2).toLongLong();
-        oldest.finish();
+        candidates.append({oldest.value(0).toString(), oldest.value(1).toString(), bytes});
+        used -= bytes;
+    }
+    oldest.finish();
+    for (const auto &candidate : candidates) {
         QSqlQuery remove(m_db);
         remove.prepare("DELETE FROM entries WHERE key=?");
-        remove.addBindValue(key);
+        remove.addBindValue(candidate.key);
         remove.exec();
-        QFile::remove(path);
-        used -= bytes;
-        if (m_capacity <= 0) used = 0;
+        QFile::remove(candidate.path);
     }
 }
 
