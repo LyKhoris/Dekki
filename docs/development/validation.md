@@ -696,6 +696,23 @@ shell; only the upstream engine is used for each feature.
 
 Final compatibility check after Home pinning/sorting (`b6eaa31`): both Release
 CTest suites pass (9.67 s), including the combined Home and session-expiry path.
+
+Final reconciliation with actions/Keep/palette, ambient, cache protection and
+the reconciled reader (`13dda71`): both Release CTest suites pass again. The
+standards/spec review was rerun; its findings drove three fixes: a new Deck now
+takes the settings default sort while an open Deck keeps its own stored sort,
+Low effects forces instant motion as well as accent-only ambient, and dead
+Escape branches were removed. Autocomplete work counts remain best-effort: they
+come from the public artwork-count endpoint and are filled asynchronously, so
+offline/rate-limited sessions show "count unavailable"; the counts reflect
+public visibility rather than the Deck's SFW filter. This is a recorded
+limitation, not a claim of exact filtered totals.
+
+Distribution artifacts were rebuilt from `13dda71`: Flatpak 95,579,688 bytes
+and AppImage 243,931,640 bytes. Desktop and AppStream metadata validate (only
+the optional developer-info notice). The Flatpak installed and stayed alive
+headless; the AppImage ran for 5.4 s with `DEKKI_SECONDS=4` and exited 0. These
+checks establish startup and metadata, not interactive login or GPU rendering.
 ## Actions, Keep & ⌘K palette validation (2026-10-19)
 
 Issue #12 adds the hover/right-click action row, the shared Keep flag with its
