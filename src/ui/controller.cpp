@@ -59,10 +59,7 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         m_busy = false; m_message.clear(); reloadLibrary();
         reseedProtection();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id, m_showR18, m_showKept);
-            annotateNew(m_artworks);
-            sortArtworks();
-            indexWorks(m_artworks);
+            reloadArtworks();
             m_indexedCount = indexed;
             m_deckStatus = status;
         }
@@ -72,23 +69,20 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
         m_busy = false; reloadLibrary();
         reseedProtection();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id, m_showR18, m_showKept);
-            annotateNew(m_artworks);
-            sortArtworks();
-            indexWorks(m_artworks);
-            m_indexedCount = m_artworks.size();
+            reloadArtworks();
+            m_indexedCount = m_core.workCount(id);
             m_deckStatus = status;
         }
         emit changed();
     });
-    connect(&core, &DeckCore::deckRefreshed, this, [this](qint64 id, int) {
+    connect(&core, &DeckCore::deckRefreshed, this, [this](qint64 id, int newWorks) {
+        // New arrivals mean a downloaded Deck is no longer a complete local copy.
+        if (newWorks > 0 && m_core.deckDownloaded(id)) m_core.setDeckDownloaded(id, false);
         reloadLibrary();
         reseedProtection();
         if (id == m_deckId) {
-            m_artworks = m_core.works(id, m_showR18, m_showKept);
-            annotateNew(m_artworks);
-            sortArtworks();
-            indexWorks(m_artworks);
+            reloadArtworks();
+            m_indexedCount = m_core.workCount(id);
         }
         emit changed();
     });
@@ -135,6 +129,13 @@ Controller::Controller(DeckCore &core, Session &session, ImageCache *images, QOb
             m_core.refreshAll(m_session.accessToken());
         }
     });
+}
+void Controller::reloadArtworks() {
+    if (m_deckId <= 0) { m_artworks.clear(); return; }
+    m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
+    annotateNew(m_artworks);
+    sortArtworks();
+    indexWorks(m_artworks);
 }
 void Controller::sortArtworks() {
     if (m_deckSort == "custom") return;
@@ -405,14 +406,13 @@ void Controller::openDeck(qint64 id) {
             m_showR18 = false;
             m_showKept = false;
             m_newSince = m_core.lastViewedAt(id);
-            m_artworks = m_core.works(id, m_showR18, m_showKept);
-            annotateNew(m_artworks);
+            reloadArtworks();
             m_core.markDeckViewed(id);
-            sortArtworks();
-            indexWorks(m_artworks);
-            m_indexedCount = m_artworks.size();
-            if (m_session.signedIn() && deck["status"].toString() != "indexing")
-                m_core.refresh(id, m_session.accessToken());
+            m_indexedCount = m_core.workCount(id);
+            if (m_session.signedIn()) {
+                if (deck["status"].toString() == "indexing") m_core.resume(m_session.accessToken(), id);
+                else m_core.refresh(id, m_session.accessToken());
+            }
             emit changed(); return;
         }
     }
@@ -420,21 +420,14 @@ void Controller::openDeck(qint64 id) {
 void Controller::moveWork(qint64 workId, qint64 anchorWorkId) {
     if (m_deckId == 0 || workId == anchorWorkId) return;
     m_core.moveWork(m_deckId, workId, anchorWorkId);
-    m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
-    annotateNew(m_artworks);
-    indexWorks(m_artworks);
     m_deckSort = m_core.deckSort(m_deckId);
+    reloadArtworks();
     emit changed();
 }
 void Controller::setShowR18(bool show) {
     if (m_showR18 == show) return;
     m_showR18 = show;
-    if (m_deckId != 0) {
-        m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
-        annotateNew(m_artworks);
-        sortArtworks();
-        indexWorks(m_artworks);
-    }
+    if (m_deckId != 0) reloadArtworks();
     emit changed();
 }
 void Controller::home() {
@@ -483,21 +476,13 @@ QString Controller::pixivUrl(qint64 workId) const {
 void Controller::setKept(qint64 workId, bool kept) {
     if (workId <= 0) return;
     m_core.setKept(workId, kept);
-    if (m_deckId != 0) {
-        m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
-        annotateNew(m_artworks);
-        indexWorks(m_artworks);
-    }
+    if (m_deckId != 0) reloadArtworks();
     emit changed();
 }
 void Controller::setShowKept(bool show) {
     if (m_showKept == show) return;
     m_showKept = show;
-    if (m_deckId != 0) {
-        m_artworks = m_core.works(m_deckId, m_showR18, m_showKept);
-        annotateNew(m_artworks);
-        indexWorks(m_artworks);
-    }
+    if (m_deckId != 0) reloadArtworks();
     emit changed();
 }
 void Controller::copyLink(qint64 workId) {

@@ -49,10 +49,6 @@ private:
         qint64 workId = 0;
         QList<std::function<void(QString)>> waiters;
     };
-    struct Entry {
-        qint64 bytes = 0;
-        bool paletteDone = false;
-    };
 
     QString keyFor(const QUrl &source, Tier tier) const;
     QString pathFor(const QString &key) const;

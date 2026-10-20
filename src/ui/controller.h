@@ -93,6 +93,7 @@ private:
     };
     void reloadLibrary();
     void sortArtworks();
+    void reloadArtworks();
     void indexWorks(const QVariantList &works);
     void annotateNew(QVariantList &works);
     void reseedProtection();

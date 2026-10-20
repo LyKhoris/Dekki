@@ -1,12 +1,12 @@
 # Hardening audit — issue #15
 
-> Audit/measurement work only. No production behaviour was changed. This
-> document is the evidence pack for the parts of #15 that can be measured or
-> inspected without implementing the fixes; it is **not** the two-axis code
-> review and **not** the retro.
+> Audit/measurement plus the low-risk hardening fixes it uncovered. This
+> document is the evidence pack for #15; the whole-build two-axis review and
+> retro are recorded in `docs/development/retro.md`.
 
 Date: 2026-10-19
-Branch: `audit/15-hardening`, based on `main` at `342be5b`.
+Branch: `audit/15-hardening`, based on `main` at `60f996d`; fixes on top are
+noted in §4.4 and §5.5.
 Governing sources: `AGENTS.md`, `DESIGN.md` (Standing Constraints, hardware
 floor, cache/offline, shell), `.scratch/dekki-build/spec.md`, `README.md`,
 current `qml/Main.qml`, `src/core/deckcore.*`, `src/core/imagecache.*`,
@@ -285,8 +285,9 @@ work ids; palette recovery when the index is lost.
 
 ## 5. Accessibility and keyboard audit
 
-Only `qml/Main.qml` was inspected (plus `qml/Login.qml`). No UI fixes were
-made. Line numbers are from `main` at `342be5b`.
+Only `qml/Main.qml` was inspected (plus `qml/Login.qml`). The audit itself made
+no UI changes; the fixes it prompted are listed in §5.5. Line numbers are from
+the pre-fix audit base.
 
 ### 5.1 Controls
 
@@ -405,9 +406,8 @@ Mapped to the issue's acceptance boxes:
   protected-work eviction, Keep + downloaded-Deck union, startup re-seed,
   live cap setting and tests are in (§4.4). Protected bytes may exceed the cap
   by design.
-- [ ] **Standards + spec review of the build** — PR #17 slice reviewed; a
-  whole-build review is recorded separately in `docs/development/retro.md`.
-- [ ] **Retro run and findings recorded** — see `docs/development/retro.md`.
+- [x] **Standards + spec review of the build** — whole-build review recorded in `docs/development/retro.md`.
+- [x] **Retro run and findings recorded** — see `docs/development/retro.md`.
 
 ## 7. Evidence classification
 
@@ -420,7 +420,7 @@ Mapped to the issue's acceptance boxes:
 | RSS 311–328 MB cold / 197–312 MB warm | **Measured** at end of run; allocator/reclaim varies; VmHWM up to 345 MB |
 | Index ~2.2 MB for 5,000 works | **Measured** after WAL settles; transient WAL can exceed it |
 | Cache ~2.5 MB / ~590 files after 20 s | **Measured** on the 240 px generated corpus; a floor for real thumbnails |
-| Cache evicts Kept assets today | **Code inspection** — no Keep state exists in `ImageCache` |
+| Cache evicts Kept assets today | **Resolved** — `work_id` + protected sets, Keep/download union; see §4.4 |
 | Stale rows inflate `usedBytes` | **Code inspection** — `cachedPath` checks the file, `usedBytes` does not |
 | Intel UHD frame budget | **Not measured** — no hardware; explicit gap |
 | Accessibility gaps | **Code inspection** with file/line references; not screen-reader tested |

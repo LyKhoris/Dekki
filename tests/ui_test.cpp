@@ -476,10 +476,19 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!window->property("ambientColors").toList().isEmpty(), 5000);
         QCOMPARE(window->property("ambientMode").toString(), QString("full"));
         auto *card = findVisual(window->contentItem(), "artworkCard0");
+        // Keyboard: arrow focuses a card, Enter lifts it without a delegate reference.
+        QTest::keyClick(window, Qt::Key_Right);
+        QCOMPARE(window->property("focusedCard").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(window->property("selected").toInt(), 0);
+        auto *preview = window->findChild<QQuickItem *>("artworkPreview");
+        QVERIFY(preview && preview->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(window->property("selected").toInt(), -1);
+        QTRY_VERIFY_WITH_TIMEOUT(!preview->isVisible(), 3000);
         const auto center = card->mapToScene(QPointF(card->width() / 2, card->height() * 0.5));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
         QTRY_COMPARE(window->property("selected").toInt(), 0);
-        auto *preview = window->findChild<QQuickItem *>("artworkPreview");
         QVERIFY(preview && preview->isVisible());
         auto *frame = window->findChild<QQuickItem *>("zoomFrame");
         auto *thumb = window->findChild<QQuickItem *>("zoomThumb");

@@ -670,6 +670,7 @@ private slots:
         QVERIFY(transport.requests.size() > 170);
         for (const auto &request : transport.requests) {
             QCOMPARE(request.url.path(), QStringLiteral("/v1/search/illust"));
+            QCOMPARE(QUrlQuery(request.url).queryItemValue("filter"), QStringLiteral("for_android"));
             QVERIFY(!request.url.path().contains("ajax"));
             QVERIFY(!request.url.path().contains("detail"));
             QVERIFY(!request.url.query().contains("illust_id"));

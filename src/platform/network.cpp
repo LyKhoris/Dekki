@@ -51,25 +51,4 @@ void NetworkTransport::next() {
         });
     }
 }
-namespace {
-class ImageNetwork : public QNetworkAccessManager {
-public:
-    explicit ImageNetwork(QObject *parent) : QNetworkAccessManager(parent) {
-        auto *disk = new QNetworkDiskCache(this);
-        disk->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbnails");
-        disk->setMaximumCacheSize(256 * 1024 * 1024);
-        setCache(disk);
-    }
-protected:
-    QNetworkReply *createRequest(Operation op, const QNetworkRequest &original, QIODevice *out) override {
-        auto request = original;
-        request.setRawHeader("Referer", "https://www.pixiv.net/");
-        request.setTransferTimeout(30000);
-        request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-        return QNetworkAccessManager::createRequest(op, request, out);
-    }
-};
-}
-QNetworkAccessManager *ImageNetworkFactory::create(QObject *parent) { return new ImageNetwork(parent); }
-}
+} // namespace dekki

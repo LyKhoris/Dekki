@@ -46,9 +46,7 @@ int main(int argc, char **argv) {
     dekki::ImageCache images(cacheDir, imageTransport);
     QObject::connect(&images, &dekki::ImageCache::paletteReady, &core, &dekki::DeckCore::savePalette);
     dekki::Controller controller(core, session, &images);
-    dekki::ImageNetworkFactory legacyImages;
     QQmlApplicationEngine engine;
-    engine.setNetworkAccessManagerFactory(&legacyImages);
     engine.addImageProvider("dekki", new dekki::ArtworkImageProvider(images,
         [&controller](qint64 workId, const QString &kind, int page) { return controller.artworkSource(workId, kind, page); }));
     engine.rootContext()->setContextProperty("appController", &controller);

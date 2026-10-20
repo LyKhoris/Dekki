@@ -1,7 +1,6 @@
 #pragma once
 #include "core/transport.h"
 #include <QNetworkAccessManager>
-#include <QQmlNetworkAccessManagerFactory>
 #include <QQueue>
 #include <QTimer>
 #include <algorithm>
@@ -23,9 +22,5 @@ private:
     int m_pacingMs = -1;
     int m_maxConcurrent = 1;
     int m_active = 0;
-};
-class ImageNetworkFactory : public QQmlNetworkAccessManagerFactory {
-public:
-    QNetworkAccessManager *create(QObject *parent) override;
 };
 }

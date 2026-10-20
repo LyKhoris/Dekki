@@ -391,10 +391,20 @@ void DeckCore::search(QString input, QByteArray accessToken, QString defaultSort
     requestPage(window);
 }
 
-void DeckCore::resume(QByteArray accessToken) {
+int DeckCore::workCount(qint64 deckId) const { return deckCount(deckId); }
+
+void DeckCore::resume(QByteArray accessToken, qint64 deckId) {
     if (!m_storageError.isEmpty() || m_crawling || m_refreshing || accessToken.isEmpty()) return;
     QSqlQuery deck(m_db);
-    if (!deck.exec("SELECT id,tags FROM decks WHERE status='indexing' ORDER BY id DESC LIMIT 1") || !deck.next()) return;
+    if (deckId > 0) {
+        deck.prepare("SELECT id,tags FROM decks WHERE id=? AND status='indexing'");
+        deck.addBindValue(deckId);
+        if (!deck.exec()) return;
+    } else {
+        deck.prepare("SELECT id,tags FROM decks WHERE status='indexing' ORDER BY id DESC LIMIT 1");
+        if (!deck.exec()) return;
+    }
+    if (!deck.next()) return;
     const qint64 id = deck.value(0).toLongLong();
     const QString canonical = deck.value(1).toString();
     deck.finish();
@@ -465,7 +475,7 @@ void DeckCore::requestPage(const Window &window) {
     query.addQueryItem("word", m_canonical.split(" + ").join(' '));
     query.addQueryItem("search_target", "exact_match_for_tags");
     query.addQueryItem("sort", "date_desc");
-    query.addQueryItem("filter", "for_ios");
+    query.addQueryItem("filter", "for_android");
     query.addQueryItem("start_date", window.start.toString(Qt::ISODate));
     query.addQueryItem("end_date", window.end.toString(Qt::ISODate));
     query.addQueryItem("offset", QString::number(window.nextOffset));
@@ -844,7 +854,7 @@ void DeckCore::requestRefreshPage() {
     query.addQueryItem("word", m_refresh.canonical.split(" + ").join(' '));
     query.addQueryItem("search_target", "exact_match_for_tags");
     query.addQueryItem("sort", "date_desc");
-    query.addQueryItem("filter", "for_ios");
+    query.addQueryItem("filter", "for_android");
     query.addQueryItem("start_date", m_refresh.start.toString(Qt::ISODate));
     query.addQueryItem("end_date", QDate::currentDate().toString(Qt::ISODate));
     query.addQueryItem("offset", QString::number(m_refresh.nextOffset));

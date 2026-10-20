@@ -216,11 +216,20 @@ ApplicationWindow {
     }
     function openZoom(index, cardItem) {
         deckLayer.interruptDeal()
-        if (index < 0 || index >= appController.artworks.length || !cardItem) return
+        if (index < 0 || index >= appController.artworks.length) return
         const work = appController.artworks[index]
-        // Map the packed card slot, not its deal/pass transform.
-        const origin = grid.mapToItem(zoom, cardItem.x, cardItem.y)
-        slotX = origin.x; slotY = origin.y; slotW = cardItem.width; slotH = cardItem.height
+        // Map the packed card slot, not its deal/pass transform. Keyboard opens
+        // have no delegate reference; use the packed geometry instead.
+        let origin, originW, originH
+        if (cardItem) {
+            origin = grid.mapToItem(zoom, cardItem.x, cardItem.y)
+            originW = cardItem.width; originH = cardItem.height
+        } else {
+            const packed = grid.arrangement.positions[index] || {x: 0, y: 0, w: 1, h: 1}
+            origin = grid.mapToItem(zoom, packed.x, packed.y)
+            originW = packed.w; originH = packed.h
+        }
+        slotX = origin.x; slotY = origin.y; slotW = originW; slotH = originH
         const target = frameTarget(work)
         targetX = target.x; targetY = target.y; targetW = target.w; targetH = target.h
         zoomWork = work
@@ -234,7 +243,7 @@ ApplicationWindow {
             zoomActive = true; zoomExpanded = true
             return
         }
-        frameX = origin.x; frameY = origin.y; frameW = cardItem.width; frameH = cardItem.height
+        frameX = origin.x; frameY = origin.y; frameW = originW; frameH = originH
         zoomActive = true
         openAnim.start()
     }
@@ -381,7 +390,7 @@ ApplicationWindow {
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: cheatSheet.visible = !cheatSheet.visible }
     Shortcut { sequence: "Shift+/"; enabled: !win.typing; onActivated: cheatSheet.visible = !cheatSheet.visible }
     Shortcut { sequence: "H"; enabled: !win.typing && appController.inDeck && selected < 0; onActivated: { deckLayer.interruptDeal(); appController.home() } }
-    Shortcut { sequence: "Return"; enabled: !win.typing && appController.inDeck && selected < 0 && focusedCard >= 0 && grid.activeFocus; onActivated: selected = focusedCard }
+    Shortcut { sequence: "Return"; enabled: !win.typing && appController.inDeck && selected < 0 && focusedCard >= 0 && grid.activeFocus; onActivated: win.openZoom(focusedCard) }
     Shortcut { sequence: "Left"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(-1) }
     Shortcut { sequence: "Right"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(1) }
     Shortcut { sequence: "h"; enabled: !win.typing && selected >= 0; onActivated: win.moveWork(-1) }
@@ -422,7 +431,7 @@ ApplicationWindow {
             frames++
             total += frameTime
             if (frames >= 120) {
-                if (total / frames > 16.67) win.ambientDegraded = true
+                if (total / frames > 20) win.ambientDegraded = true
                 frames = 0; total = 0
             }
         }
@@ -1258,6 +1267,19 @@ ApplicationWindow {
                                 cardMenu.popup()
                             }
                         }
+                        Rectangle {
+                            anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.margins: 8
+                            visible: card.work.pages > 1
+                            width: pagesLabel.implicitWidth + 12; height: 18; radius: 9
+                            color: win.light ? "#e6ffffff" : "#e60c0c0c"
+                            border.color: win.hairline; border.width: 1
+                            Text {
+                                id: pagesLabel
+                                anchors.centerIn: parent
+                                text: card.work.pages + "p"
+                                color: win.muted; font.pixelSize: 9
+                            }
+                        }
                         // Live arrivals get a brief accent edge rather than a re-deal.
                         Rectangle {
                             anchors.fill: parent; radius: 6
@@ -1322,7 +1344,10 @@ ApplicationWindow {
                             elide: Text.ElideRight; Layout.maximumWidth: win.width - 320
                         }
                         Text {
-                            text: appController.artworks.length + " works · " + win.deckStatusLabel(appController.deckStatus)
+                            text: appController.indexedCount + " works"
+                                + (appController.artworks.length !== appController.indexedCount
+                                   ? " · " + appController.artworks.length + " shown" : "")
+                                + " · " + win.deckStatusLabel(appController.deckStatus)
                             color: win.muted; font.pixelSize: 12
                         }
                         Text {

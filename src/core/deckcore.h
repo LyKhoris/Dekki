@@ -21,7 +21,7 @@ public:
     void suggestTags(QString query, QByteArray accessToken);
     QStringList recentSearches() const;
     void pause();
-    void resume(QByteArray accessToken);
+    void resume(QByteArray accessToken, qint64 deckId = 0);
     void refresh(qint64 deckId, QByteArray accessToken);
     void refreshAll(QByteArray accessToken);
     int newCount(qint64 deckId) const;
@@ -40,6 +40,7 @@ public:
     // LRU eviction and the state survives restarts.
     bool deckDownloaded(qint64 deckId) const;
     void setDeckDownloaded(qint64 deckId, bool downloaded);
+    int workCount(qint64 deckId) const;
     QVariantList works(qint64 deckId, bool includeR18 = false, bool keptOnly = false) const;
     void setKept(qint64 workId, bool kept);
     QSet<qint64> keptWorkIds() const;
