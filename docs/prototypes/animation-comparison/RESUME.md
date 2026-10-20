@@ -7,6 +7,8 @@
 3. GitHub parent and child issues — authoritative assignment/status; URLs will
    be added below after creation.
 4. Each candidate README, EFFORT and RESULTS — commands and actual evidence.
+5. EVIDENCE.md — integrated coverage and limitations; launch guide at
+   `prototypes/animation-comparison/README.md`.
 
 ## Authorization and constraints
 
@@ -18,6 +20,24 @@ research and prototype work on `prototype/animation-comparison`.
 Canonical research index: `docs/research/animation-reference-catalog-2026.md`.
 Current goal is runnable comparison prototypes and honest evidence, not choosing
 a winner from a build, automated screenshots or a callback FPS counter.
+
+## Implementation handoff
+
+All candidate source directories now exist, including real native GPUI CE with
+its compatible motion adapter. Each host has completed a native full-corpus
+stress run. Read current RESULTS for correction-round evidence and exceptions.
+Shared assets are generated locally and excluded from Git. Build outputs are
+also excluded; a fresh checkout must install the candidate toolchain and build.
+
+`run.py prepare` generates the corpus; `run.py <candidate>` builds/launches.
+`measure.py` runs serial resource/event collection; `--skip-build` uses existing
+binaries. Raw measurements live under ignored `results/raw/`; committed state
+evidence and summaries preserve relevant observations. Do not confuse local
+callback timings with display FPS, or the AMD host with Intel UHD.
+
+Next decision work is hands-on owner evaluation plus closing recorded parity
+gaps and matching viewport/GPU/cache conditions before performance ranking.
+Neither the research nor successful launch selects a replacement stack.
 
 ## Work ownership
 

@@ -113,9 +113,9 @@ to anything that reads as "better sorting."
 - **Progress is committed to disk continuously.** Quitting/rebooting resumes
   from the last indexed page.
 - **Freshness:** decks catch up when opened, and all decks quietly catch up on
-  app launch. New arrivals get a subtle **NEW** ribbon and a *"N new since your
-  last visit"* line. **No nagging desktop notifications** — it would break the
-  calm/premium feel. Manual Refresh always available. A continuous background
+  app launch. New arrivals get a visible **NEW** ribbon and a *"N new since your
+  last visit"* line. **No nagging desktop notifications** — freshness belongs in the app,
+  where it can be reviewed without interruption. Manual Refresh always available. A continuous background
   daemon is *not* v1.
 
 ### Cards — grid face
@@ -267,12 +267,12 @@ to anything that reads as "better sorting."
   figures. No display face.
 - **Window chrome:** **custom client-side chrome** — the header is part of the
   themed surface, not a stock GNOME bar.
-- **Home:** a calm, **library-first** grid of **cover-art-first Deck tiles**
+- **Home:** a **library-first** grid of **cover-art-first Deck tiles**
   (cover · name · quiet work-count + completeness dot), **floating in the
   centre** of an otherwise quiet surface, with a slim persistent search field;
   ⌘K for power. Minimal chrome beyond the Decks themselves.
-- **Card physicality:** softly dimensional and restrained — soft shadow, subtle
-  hover lift, faint edge highlight. No paper texture, no thickness, no fanned
+- **Card physicality:** dimensional and responsive — springy hover lift,
+  clear press feedback and expressive movement, with artwork staying legible. No paper texture, no thickness, no fanned
   stacks.
 - **Motion:** frequent, responsive, interruptible animation, with spring-driven
   movement and tasteful overshoot allowed. Deal, lift, zoom, and transitions
@@ -422,6 +422,10 @@ to anything that reads as "better sorting."
   lateral detail navigation, and ambient color changes. Record the exact runtime,
   renderer, compositor, driver and hardware. No prototype in this review has yet
   established a winner for that workload.
+  The accepted [comparison contract](docs/prototypes/animation-comparison/CONTRACT.md)
+  now has [five native launch targets](prototypes/animation-comparison/README.md).
+  [Recorded evidence](docs/prototypes/animation-comparison/EVIDENCE.md) separates
+  runnable feasibility from visual approval and hardware-floor certification.
 
 ### Schema & crawler
 

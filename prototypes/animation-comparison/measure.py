@@ -44,15 +44,18 @@ def interval_summary(path):
         caveat="Field names retain producer meaning. These are not measured display FPS; intervals may include intentional idle gaps.")
 
 
-def run(candidate, count, seconds, output):
+def run(candidate, count, seconds, output, skip_build=False):
     output.mkdir(parents=True, exist_ok=True)
     raw = output / "events.jsonl"
+    raw.unlink(missing_ok=True)
     console = output / "console.log"
     command = [sys.executable,str(ROOT/"run.py"),candidate,"--count",str(count),
                "--autorun","--seconds",str(seconds),"--log",str(raw)]
     samples=[]
     with console.open("w") as log:
-        process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+        env=os.environ.copy()
+        if skip_build: env["DEKKI_SKIP_BUILD"]="1"
+        process=subprocess.Popen(command,stdout=log,stderr=subprocess.STDOUT,start_new_session=True,env=env)
         observed={}
         started=time.monotonic()
         timeout=seconds+60
@@ -110,6 +113,7 @@ def main():
     parser.add_argument("--count",type=int,default=5000)
     parser.add_argument("--seconds",type=float,default=20)
     parser.add_argument("--runs",type=int,default=1)
+    parser.add_argument("--skip-build",action="store_true",help="Launch already-built binaries; fails if unavailable.")
     parser.add_argument("--output",type=Path,default=ROOT/"results/raw"/time.strftime('%Y%m%d-%H%M%S'))
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
@@ -122,7 +126,7 @@ def main():
     for index in range(args.runs):
         order=args.candidates[index%len(args.candidates):]+args.candidates[:index%len(args.candidates)]
         for candidate in order:
-            results.append(run(candidate,args.count,args.seconds,args.output/f"run-{index+1}-{candidate}"))
+            results.append(run(candidate,args.count,args.seconds,args.output/f"run-{index+1}-{candidate}",args.skip_build))
     return int(any(r['exit_code']!=0 or r['timed_out'] for r in results))
 
 

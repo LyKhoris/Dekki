@@ -1,0 +1,26 @@
+{"action":"reset","available":4500,"energetic":false,"event":"state","mounted":15,"performance":false,"reduced":false,"scroll":0,"selected":-1,"timestamp_ms":1792531368618,"viewport":[1280,800]}
+{"count":5000,"event":"environment","measurement":"frameSwapped callback; not compositor presentation","platform":"wayland","qt":"6.11.2","timestamp_ms":1792531368618}
+{"action":"deal","available":4500,"energetic":false,"event":"state","mounted":32,"performance":false,"reduced":false,"scroll":0,"selected":-1,"timestamp_ms":1792531369161,"viewport":[1280,1335]}
+{"action":"stress_start","available":4500,"energetic":false,"event":"state","mounted":32,"performance":false,"reduced":false,"scroll":0,"selected":-1,"timestamp_ms":1792531369161,"viewport":[1280,1335]}
+{"action":"stream","available":4500,"energetic":false,"event":"state","mounted":32,"performance":false,"reduced":false,"scroll":0,"selected":-1,"timestamp_ms":1792531370373,"viewport":[1280,1335]}
+{"action":"arrival","available":4501,"energetic":false,"event":"state","mounted":39,"performance":false,"reduced":false,"scroll":443,"selected":-1,"timestamp_ms":1792531371318,"viewport":[1280,1335]}
+{"action":"arrival","available":4502,"energetic":false,"event":"state","mounted":42,"performance":false,"reduced":false,"scroll":1880,"selected":-1,"timestamp_ms":1792531372199,"viewport":[1280,1335]}
+{"action":"arrival","available":4503,"energetic":false,"event":"state","mounted":39,"performance":false,"reduced":false,"scroll":3236,"selected":-1,"timestamp_ms":1792531373044,"viewport":[1280,1335]}
+{"action":"arrival","available":4504,"energetic":false,"event":"state","mounted":41,"performance":false,"reduced":false,"scroll":3771,"selected":-1,"timestamp_ms":1792531373870,"viewport":[1280,1335]}
+{"action":"arrival","available":4505,"energetic":false,"event":"state","mounted":38,"performance":false,"reduced":false,"scroll":3241,"selected":-1,"timestamp_ms":1792531374682,"viewport":[1280,1335]}
+{"action":"arrival","available":4506,"energetic":false,"event":"state","mounted":42,"performance":false,"reduced":false,"scroll":1964,"selected":-1,"timestamp_ms":1792531375494,"viewport":[1280,1335]}
+{"action":"arrival","available":4507,"energetic":false,"event":"state","mounted":40,"performance":false,"reduced":false,"scroll":658,"selected":-1,"timestamp_ms":1792531376295,"viewport":[1280,1335]}
+{"action":"arrival","available":4508,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":12,"selected":-1,"timestamp_ms":1792531377095,"viewport":[1280,1335]}
+{"action":"zoom","available":4508,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0.20604899828405177,"selected":0,"timestamp_ms":1792531377162,"viewport":[1280,1335]}
+{"action":"back","available":4508,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0.20604899828405177,"selected":0,"timestamp_ms":1792531377350,"viewport":[1280,1335]}
+{"action":"zoom","available":4508,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0.20604899828405177,"selected":0,"timestamp_ms":1792531377511,"viewport":[1280,1335]}
+{"action":"arrival","available":4509,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531377885,"viewport":[1280,1335]}
+{"action":"next","available":4509,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0,"selected":4500,"timestamp_ms":1792531377968,"viewport":[1280,1335]}
+{"action":"previous","available":4509,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531378256,"viewport":[1280,1335]}
+{"action":"arrival","available":4510,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531378672,"viewport":[1280,1335]}
+{"action":"back","available":4510,"energetic":false,"event":"state","mounted":31,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531378712,"viewport":[1280,1335]}
+{"action":"filter","available":4510,"energetic":false,"event":"state","mounted":32,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531379244,"viewport":[1280,1335]}
+{"action":"arrival","available":4511,"energetic":false,"event":"state","mounted":32,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531379471,"viewport":[1280,1335]}
+{"action":"shuffle","available":4511,"energetic":false,"event":"state","mounted":35,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531379711,"viewport":[1280,1335]}
+{"action":"arrival","available":4512,"energetic":false,"event":"state","mounted":35,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531380225,"viewport":[1280,1335]}
+{"action":"stress_end","available":4512,"energetic":false,"event":"state","mounted":35,"performance":false,"reduced":false,"scroll":0,"selected":0,"timestamp_ms":1792531384165,"viewport":[1280,1335]}

@@ -32,3 +32,5 @@ target/
 /prototypes/animation-comparison/**/.flutter-plugins-dependencies
 /prototypes/animation-comparison/results/raw/
 /prototypes/animation-comparison/**/__pycache__/
+
+/prototypes/animation-comparison/web/src-tauri/gen/

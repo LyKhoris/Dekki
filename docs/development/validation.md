@@ -881,3 +881,18 @@ ImageCache wiring without loading QML.
 "download this Deck", and settings packaging (#14) are untouched. Old cache rows
 cannot be retroactively attributed to works until they are requested again.
 
+
+# Animation/runtime comparison — 2026-10-20
+
+Production implementation is unchanged. Independent native Qt Quick, Flutter,
+React/Motion Electron, React/Motion Tauri and GPUI CE/motion prototypes use a
+shared generated 5,000-work corpus. Each has completed release/native functional
+stress; correction passes and precise parity exceptions are recorded in candidate
+RESULTS files. Shared fixture validation, Python syntax and launcher shell syntax
+checks pass. No production regression test claim follows from isolated prototypes.
+
+See [integrated evidence](../prototypes/animation-comparison/EVIDENCE.md) and
+[launch guide](../../prototypes/animation-comparison/README.md). The AMD host,
+compositor-assigned unequal viewports and other active workloads prevent a fair
+performance verdict. Owner feel review and Intel UHD certification remain pending;
+no stack replacement is selected.

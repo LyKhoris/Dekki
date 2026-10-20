@@ -1,0 +1,46 @@
+{
+  "source": "/tmp/dekki-flutter-corrected-final.jsonl",
+  "result": "native release smoke only",
+  "actions": {
+    "reset": 1,
+    "deal": 1,
+    "stress-start": 1,
+    "stream": 1,
+    "arrival": 12,
+    "zoom": 2,
+    "back": 2,
+    "full-request": 1,
+    "next": 1,
+    "previous": 1,
+    "Filter": 1,
+    "Shuffle": 1,
+    "stress-finish": 1
+  },
+  "final": {
+    "timestamp": "2026-10-20T21:24:18.488006Z",
+    "event": "action",
+    "action": "stress-finish",
+    "available": 4512,
+    "mounted": 31,
+    "selected": -1,
+    "viewport": [
+      1280.0,
+      1267.0
+    ],
+    "window": [
+      1280.0,
+      1321.0
+    ],
+    "scroll": 0.0,
+    "energetic": false,
+    "reduced": false,
+    "performance": false
+  },
+  "max_mounted_in_actions": 39,
+  "limitations": [
+    "compositor changed requested viewport",
+    "other desktop workloads active",
+    "not compositor presentation measurements",
+    "no Intel UHD certification"
+  ]
+}

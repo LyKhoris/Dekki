@@ -11,6 +11,11 @@ collection of cards. Local-first. No server, ever.
 
 ## Status
 
+The runtime choice is reopened for Dekki's playful, energetic motion direction.
+Five isolated native comparison targets are available in the
+[animation comparison guide](prototypes/animation-comparison/README.md).
+No replacement stack is selected; the implementation described below remains Qt.
+
 **The Qt 6 + QML walking skeleton is complete (issue #2, closed).**
 
 The app has a search field, an art-first masonry view, a saved Deck library, and

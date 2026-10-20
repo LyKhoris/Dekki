@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(dekki_qt_comparison LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Quick QuickControls2)
+qt_add_executable(dekki-qt main.cpp)
+qt_add_resources(dekki-qt ui PREFIX / FILES Main.qml)
+target_link_libraries(dekki-qt PRIVATE Qt6::Quick Qt6::QuickControls2)
