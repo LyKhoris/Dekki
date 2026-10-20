@@ -31,3 +31,4 @@ target/
 /prototypes/animation-comparison/**/.dart_tool/
 /prototypes/animation-comparison/**/.flutter-plugins-dependencies
 /prototypes/animation-comparison/results/raw/
+/prototypes/animation-comparison/**/__pycache__/
