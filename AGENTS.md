@@ -35,7 +35,12 @@ with auto-hiding overlay chrome, dark-first colour, and an in-Deck R-18 filter.
 Settled Decks catch up shallowly on open and on launch, new arrivals carry a NEW
 badge, and cards stream into ranked order while indexing. Ambient colour is
 blended from cached artwork palettes on a settle timer and degrades to an
-accent-only fallback. Remaining tickets fill in the grid, zoom and motion. Test
+accent-only fallback. The ticketed v1 scope is complete: virtualized masonry with
+Custom order, zoom with pages and progressive full art, the Deal/lateral pass,
+actions/Keep/⌘K, offline Deck downloads, settings/onboarding, and pinned
+Flatpak/AppImage recipes. Known limits and waivers (no Intel UHD certification,
+best-effort autocomplete counts, deferred full sort/filter set and Deck
+rename/delete/cover override) are recorded in `docs/development/retro.md`. Test
 and measurement evidence lives in `docs/development/validation.md`; issue state,
 assignees, and blockers live only on GitHub.
 
