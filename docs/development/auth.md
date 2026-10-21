@@ -89,3 +89,32 @@ with fake HTTP/vault/time adapters and no user data:
 ./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-count-tests --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/suggestions.test.ts
 node --test /tmp/dekki-count-tests/tests/suggestions.test.js
 ```
+
+
+## First-page failures and authorization cancellation
+
+Malformed JSON/non-object API or token responses return a plain protocol error;
+upstream response bodies never become parser-error text in the renderer. An
+empty search page with a continuation is a protocol failure, not a confirmed
+zero result. An unsupported-only first page (for example, animated ugoira)
+explains that no supported illustrations/manga were returned and saves no Deck.
+This does not claim the entire query has no results.
+
+Vault operations are serialized. Logout invalidates in-flight authorization,
+queues credential deletion after an already-started write, and prevents a stale
+write/cleanup from erasing a later sign-in. A canceled authorization rejects
+instead of reporting success and resuming Decks. Starting a new authorization
+also invalidates older restoration responses so they cannot replace that session.
+
+Focused first-Deck regression checks exercise the existing search/snapshot
+command boundary with real disposable SQLite and fake external HTTP/vault
+adapters. Authorization/logout use the existing privileged operation entry points;
+no private token/cache/schema assertion is introduced. To run both focused files:
+
+```sh
+./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts
+NODE_PATH="$PWD/node_modules" node --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js
+```
+
+These checks do not establish OS-vault/browser behavior or live account logout,
+re-login, challenge or passkey support.

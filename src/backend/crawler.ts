@@ -18,6 +18,9 @@ export class Crawler {
     const end = new Date().toISOString().slice(0, 10)
     const page = await this.api.search(normalized, '1970-01-01', end)
     if (!page.works.length) throw Error('No artworks match these tags. No empty Deck was saved.')
+    if (!page.works.some((work: any) => work && (work.type === 'illust' || work.type === 'manga'))) {
+      throw Error('No supported illustrations or manga were returned on the first page. No Deck was saved.')
+    }
     let id = ''
     this.store.db.transaction(() => {
       id = this.store.create(normalized)
