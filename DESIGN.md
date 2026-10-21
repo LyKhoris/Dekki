@@ -5,7 +5,7 @@
 > Motion/Vite is the UI direction. Expressive, energetic, interruptible motion
 > with springs/overshoot supersedes the former restrained/no-overshoot brief.
 > The dark-only minimal Home is recorded in `docs/design/ui-ux.md`.
-> See [the implementation handoff](docs/development/desktop-migration-plan.md)
+> See [the desktop release specification](https://github.com/LyKhoris/Dekki/issues/32)
 > for first-release scope and defaults; broader ideas below do not automatically
 > become rebuild requirements.
 > The fresh implementation is under src/; prior testing evidence

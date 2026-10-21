@@ -1,7 +1,7 @@
 # Desktop implementation
 
-The release contract remains [the migration handoff](desktop-migration-plan.md).
-GitHub rebuild issues #24–#31 carry execution status and build evidence.
+The release contract is [GitHub spec #32](https://github.com/LyKhoris/Dekki/issues/32).
+Its execution sub-issues #24–#31 carry status, blocking relationships and build evidence.
 
 ## Development and packages
 
@@ -24,8 +24,8 @@ tooling only.
 | macOS x64 | `npm run package -- --mac --x64 --publish never` | App and DMG |
 
 The desktop workflow runs these on native OS runners. Building on another OS
-would not establish runtime compatibility. The source must be committed/pushed
-before those remote jobs can run; this working session does not publish changes.
+would not establish runtime compatibility. Pushes affecting the desktop
+implementation or workflow, and manual dispatch, run those native builds. Consult GitHub for the latest job/artifact results.
 
 Electron 45 supports Windows 10+, macOS 13 Ventura+, and supported modern Linux
 distributions, per its [platform README](https://github.com/electron/electron#platform-support).
@@ -149,7 +149,7 @@ is retained in the package.
 
 Build/typecheck/package commands are implementation evidence. No product test
 suite, comparison corpus, live account journey, native Windows/macOS installation
-or Intel UHD performance check was run. Follow the handoff's validation policy
+or Intel UHD performance check was run. Follow the release spec’s validation policy
 when requesting further verification. Release delivery remains open until those
 applicable external checks are actually accounted for.
 

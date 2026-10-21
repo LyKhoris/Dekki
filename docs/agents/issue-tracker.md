@@ -49,4 +49,6 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 Create new rebuild tickets on GitHub; the original build/comparison issues are
 history. Keep specs and status on GitHub rather than creating local issue files.
-Rebuild slices are issues #24–#31; query their current state before continuing.
+The canonical release spec is #32; its execution sub-issues are #24–#31.
+Read the spec with `gh issue view 32`, then query ticket state, assignees and native
+blocking relationships before continuing. Historical comments retain their dated evidence.

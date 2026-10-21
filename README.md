@@ -36,8 +36,8 @@ provides the indexing/download queue. No separate backend service is required.
 | Target | Format | Current evidence |
 |---|---|---|
 | Linux x64 | AppImage, Debian package | Produced locally; desktop journeys unverified |
-| Windows x64 | NSIS installer | Native CI recipe; build/runtime unverified |
-| macOS arm64 and x64 | App and DMG | Native CI recipes; build/runtime/signing unverified |
+| Windows x64 | NSIS installer | Produced by native CI; installed runtime unverified |
+| macOS arm64 and x64 | App and DMG | Produced by native CI; installed runtime/signing unverified |
 
 Dependency baselines: Windows 10+, macOS 13+, modern supported Linux
 distributions; Linux CI builds on Ubuntu 24.04. See
@@ -59,7 +59,7 @@ display variant; Save original obtains the original bytes.
 
 - [Design decisions](DESIGN.md)
 - [UI/UX direction](docs/design/ui-ux.md)
-- [Desktop release contract](docs/development/desktop-migration-plan.md)
+- [Desktop release specification (GitHub #32)](https://github.com/LyKhoris/Dekki/issues/32)
 - [Implementation and packaging](docs/development/desktop.md)
 - [GitHub execution status](https://github.com/LyKhoris/Dekki/issues)
 

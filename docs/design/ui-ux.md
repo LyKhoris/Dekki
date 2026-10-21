@@ -1,12 +1,12 @@
 # Dekki UI/UX
 
 Status: accepted ideas and open choices for the full cross-platform rebuild.
-Product decisions live in `DESIGN.md`; delivery lives in
-`docs/development/desktop-migration-plan.md`.
+Product decisions live in `DESIGN.md`; release scope and delivery are defined by
+[GitHub spec #32](https://github.com/LyKhoris/Dekki/issues/32).
 
 ## Sources and precedence
 
-`DESIGN.md` holds product intent; the desktop rebuild plan holds delivery scope.
+`DESIGN.md` holds product intent; the GitHub release spec holds delivery scope.
 This file retains accepted interface ideas, not implementation or test evidence.
 Old preview commands and Qt-specific techniques have been retired.
 
@@ -126,7 +126,7 @@ External testimony informs that choice; no old local test result is evidence.
 ## Implementation choices and retained optional ideas
 
 The initial rebuild uses Gallery-like gutters and a framed, uncropped detail
-surface. The handoff's overlay-on-hover/scroll-up rule resolves the older chrome
+surface. The release spec’s overlay-on-hover/scroll-up rule resolves the older chrome
 visibility question. Home names also reveal on keyboard focus. The empty library
 uses the add card and first-Deck prompt; normal Home retains no metadata rail.
 

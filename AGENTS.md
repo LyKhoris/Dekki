@@ -7,8 +7,8 @@ borderless full-art cards, ranked by bookmark count. Hardware floor: Intel UHD.
 
 - `DESIGN.md`: product intent, constraints and deferred scope.
 - `docs/design/ui-ux.md`: accepted visual direction and unresolved UI choices.
-- `docs/development/desktop-migration-plan.md`: implementation handoff; release
-  scope, architecture defaults, slices, completion criteria and validation policy.
+- [GitHub release spec #32](https://github.com/LyKhoris/Dekki/issues/32): release scope, architecture,
+  completion criteria and validation policy; read with `gh issue view 32`.
 - `README.md`: human-facing overview, not an authoritative status tracker.
 
 ## Rebuild state
@@ -19,8 +19,8 @@ Linux, Windows and macOS remain first-release targets. For development/native
 packaging and implementation limits read docs/development/desktop.md.
 
 The shell build is available; live Pixiv journeys and native platform release
-verification remain open on GitHub. Continue the handoff's slices from their
-current tickets. Treat build/package production separately from runtime evidence.
+verification remain open on GitHub. Continue the release spec’s execution slices
+from their current tickets. Treat build/package production separately from runtime evidence.
 Fresh storage never imports or deletes legacy user data.
 
 Previous tests, fixtures, benchmarks and testing reports were deleted at the
@@ -40,8 +40,9 @@ gh issue view <n>
 GitHub is authoritative for status, assignees and blockers. Take the
 lowest-numbered open, unassigned `ready-for-agent` issue without open blockers,
 and claim it with `gh issue edit <n> --add-assignee @me`. Work within its agreed
-scope and record results in the issue. Legacy closed tickets are history, not
-the rebuild's execution plan.
+scope and record results in the issue. For the desktop rebuild, select from
+spec #32’s execution sub-issues; the spec itself is not an implementation ticket.
+Legacy closed tickets are history.
 
 ## Workflow references
 
