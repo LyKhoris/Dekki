@@ -27,7 +27,7 @@ export class Crawler {
       const w = this.store.db.prepare('SELECT id FROM windows WHERE deck=?').get(id) as any
       this.store.commitPage(id, w.id, page.works, page.next)
       this.store.recent(normalized)
-      if (page.next === null) this.store.db.prepare("UPDATE decks SET state='idle',completeness='Complete' WHERE id=?").run(id)
+      if (page.next === null) this.store.db.prepare("UPDATE decks SET state='idle',completeness='Complete',freshness='current',last_checked=? WHERE id=?").run(Date.now(), id)
     })()
     this.thumbs(page.works.filter((w: any) => w.x_restrict === 0).map((w: any) => String(w.id)))
     this.changed(); this.wake()
@@ -62,8 +62,8 @@ export class Crawler {
         // Inclusive one-day overlap protects boundary dates; membership deduplicates IDs.
         const middle = new Date(start + Math.floor((end - start) / 86400000 / 2) * 86400000).toISOString().slice(0, 10)
         this.store.db.prepare("UPDATE windows SET status='split' WHERE id=?").run(w.id)
-        this.store.addWindow(w.deck, w.start, middle)
-        this.store.addWindow(w.deck, end - start <= 86400000 ? w.end : middle, w.end)
+        this.store.addWindow(w.deck, w.start, middle, w.kind)
+        this.store.addWindow(w.deck, end - start <= 86400000 ? w.end : middle, w.end, w.kind)
       }
     })()
   }
@@ -75,7 +75,7 @@ export class Crawler {
       // Once selected, finish one Deck before moving to the next.
       w = this.store.db.prepare(`SELECT w.*,d.tags FROM windows w JOIN decks d ON d.id=w.deck
         WHERE w.status='pending' AND d.state IN ('queued','running','backoff')
-        ORDER BY CASE WHEN d.state IN ('running','backoff') THEN 0 ELSE 1 END,d.rowid,w.end DESC,w.start DESC LIMIT 1`).get()
+        ORDER BY CASE WHEN d.state IN ('running','backoff') THEN 0 ELSE 1 END,d.rowid,CASE WHEN w.kind='catchup' THEN 0 ELSE 1 END,w.end DESC,w.start DESC LIMIT 1`).get()
       if (!w || w.retry_at > Date.now()) return
       this.store.db.prepare("UPDATE decks SET state='running' WHERE id=?").run(w.deck)
       this.changed()
@@ -86,11 +86,19 @@ export class Crawler {
         this.store.commitPage(w.deck, w.id, page.works, page.next)
         this.thumbs(page.works.filter((a: any) => !a.x_restrict).map((a: any) => String(a.id)))
       }
-      const remaining = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND status='pending'").get(w.deck) as any
-      if (!remaining.n) {
-        const unresolved = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND status='unresolved'").get(w.deck) as any
-        this.store.db.prepare("UPDATE decks SET state=CASE WHEN state IN ('paused','needs-login') THEN state ELSE 'idle' END,completeness=?,reason=? WHERE id=?")
-          .run(unresolved.n ? 'Partial' : 'Complete', unresolved.n ? 'Some date windows remain saturated; available API coverage is incomplete' : null, w.deck)
+      const remaining = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='history' AND status='pending'").get(w.deck) as any
+      const unresolved = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='history' AND status='unresolved'").get(w.deck) as any
+      this.store.db.prepare("UPDATE decks SET completeness=?,reason=CASE WHEN ? THEN 'Some date windows remain saturated; available API coverage is incomplete' ELSE reason END WHERE id=?")
+        .run(unresolved.n ? 'Partial' : remaining.n ? 'Indexing' : 'Complete', unresolved.n, w.deck)
+      const catchup = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='catchup' AND status='pending'").get(w.deck) as any
+      const gaps = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='catchup' AND status='unresolved'").get(w.deck) as any
+      if (w.kind === 'catchup' && !catchup.n) {
+        this.store.db.prepare("UPDATE decks SET freshness=?,last_checked=CASE WHEN ? THEN ? ELSE last_checked END WHERE id=?")
+          .run(gaps.n ? 'stale' : 'current', Number(!gaps.n), Date.now(), w.deck)
+      }
+      if (!remaining.n && !catchup.n) {
+        this.store.db.prepare("UPDATE decks SET state=CASE WHEN state IN ('paused','needs-login') THEN state ELSE 'idle' END,reason=CASE WHEN ? THEN reason ELSE NULL END WHERE id=?")
+          .run(unresolved.n || gaps.n, w.deck)
       }
       this.changed()
     } catch (error) {

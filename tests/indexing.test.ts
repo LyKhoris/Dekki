@@ -42,3 +42,21 @@ test('failed automatic catch-up retains Complete coverage and cards while report
   assert.equal(d.completeness,'Complete');assert.equal(d.freshness,'stale');assert.equal(d.count,1)
  }finally{app.close()}
 })
+test('catch-up runs before unfinished history, deduplicates arrivals and resumes the exact saved offset',async()=>{
+ const urls:URL[]=[]
+ const app=await library(url=>{urls.push(url);return urls.length===1?page([1,2],30):urls.length===2?page([2,3]):page([4])})
+ try{
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  await app.run({op:'job',deck,action:'pause'})
+  await app.run({op:'search',tags:['example']})
+  await app.run({op:'job',deck,action:'resume'})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
+  assert.equal(urls.length,3)
+  assert.equal(urls[1]!.searchParams.get('start_date'),'2026-10-19')
+  assert.equal(urls[1]!.searchParams.get('offset'),'0')
+  assert.equal(urls[2]!.searchParams.get('start_date'),'1970-01-01')
+  assert.equal(urls[2]!.searchParams.get('offset'),'30')
+  const d=(await app.snapshot()).decks[0]!
+  assert.equal(d.count,4);assert.equal(d.completeness,'Complete');assert.equal(d.freshness,'current');assert.ok(d.lastChecked)
+ }finally{app.close()}
+})
