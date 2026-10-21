@@ -2,6 +2,7 @@ import { Store } from './store'
 import { Pixiv } from './pixiv'
 import { Crawler } from './crawler'
 import { Images } from './images'
+import { command } from './commands'
 import { validate, type Command } from '../shared/contract'
 
 const port = process.parentPort!
@@ -36,25 +37,7 @@ async function initialize(data: string, cache: string) {
     crawler.wake(); changed()
   })
 }
-async function command(c: Command) {
-  switch (c.op) {
-    case 'snapshot': return { revision: store.revision, decks: store.decks(), preferences: store.preferences(), recents: store.recents(), session: api.session }
-    case 'preferences': store.setPreferences(c.value); await images.evict(); break
-    case 'search': return { deck: await crawler.first(c.tags) }
-    case 'suggest': return api.suggest(c.text)
-    case 'works':
-      if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
-      return store.works(c.deck, c.offset, c.limit, c.anchor)
-    case 'view': store.view(c.deck); if (store.deck(c.deck).state === 'idle') crawler.refresh(c.deck, true); break
-    case 'filters': store.filters(c.deck, c.sort, c.adult, c.kept); break
-    case 'keep': store.keep(c.work, c.value); break
-    case 'reorder': store.reorder(c.deck, c.work, c.before); break
-    case 'job': crawler.action(c.deck, c.action); break
-    case 'download': await images.download(c.deck, c.action === 'start'); break
-  }
-  changed()
-  return null
-}
+
 let ready: Promise<void> | undefined
 port.on('message', async ({ data: m }: { data: any }) => {
   if (m.vaultResult) {
@@ -87,7 +70,7 @@ port.on('message', async ({ data: m }: { data: any }) => {
       store.db.prepare("UPDATE decks SET state='needs-login' WHERE state IN ('running','queued','backoff')").run()
       changed()
     } else if (m.image) result = await images.get(m.work, m.page, m.kind)
-    else { validate(m.command); result = await command(m.command as Command) }
+    else { validate(m.command); result = await command(m.command as Command, { store, api, crawler, images, changed }) }
     port.postMessage({ id: m.id, result })
   } catch (error) {
     // Never serialize upstream payloads, token responses or private parameters.

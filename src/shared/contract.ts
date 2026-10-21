@@ -26,7 +26,7 @@ export type Command =
   | { op: 'snapshot' }
   | { op: 'preferences'; value: Preferences }
   | { op: 'search'; tags: string[] }
-  | { op: 'suggest'; text: string }
+  | { op: 'suggest'; text: string; counts?: boolean }
   | { op: 'works'; deck: string; offset: number; limit: number; revision?: number; anchor?: string }
   | { op: 'view'; deck: string }
   | { op: 'filters'; deck: string; sort: Sort; adult: boolean; kept: boolean }
@@ -67,7 +67,7 @@ export function validate(value: unknown): asserts value is Command | HostCommand
       if (!Array.isArray(c.tags) || c.tags.length < 1 || c.tags.some(t => typeof t !== 'string' || !t.trim() || t.length > 200 || /\s/.test(t))) throw Error('Enter individual tags without spaces')
       return
     case 'suggest':
-      if (typeof c.text !== 'string' || c.text.length > 200) throw Error('Invalid search')
+      if (typeof c.text !== 'string' || c.text.length > 200 || (c.counts !== undefined && typeof c.counts !== 'boolean')) throw Error('Invalid search')
       return
     case 'works':
       if (c.anchor !== undefined && !id(c.anchor)) throw Error('Invalid anchor')

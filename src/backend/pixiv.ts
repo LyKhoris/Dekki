@@ -10,6 +10,9 @@ const userAgent = 'PixivIOSApp/7.19.1 (iOS 16.7.2; iPhone12,8)'
 export class RemoteError extends Error {
   constructor(public kind: 'auth' | 'offline' | 'throttle' | 'protocol', message: string, public retry = 60_000) { super(message) }
 }
+interface ExternalIO { fetch: typeof fetch; sleep: (ms: number) => Promise<void> }
+const externalIO: ExternalIO = { fetch: (...args) => fetch(...args), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) }
+
 export class Pixiv {
   private access = ''
   private expires = 0
@@ -18,13 +21,15 @@ export class Pixiv {
   private generation = 0
   private blockedUntil = 0
   private suggestionGeneration = 0
+  private suggestions = new Map<string, { names: string[]; expires: number }>()
+  private counts = new Map<string, { count: number | null; expires: number }>()
   session = 'Signed out'
-  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void) {}
+  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO) {}
   private async token(params: Record<string, string>, generation = this.generation) {
     const time = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00')
     let response: Response
     try {
-      response = await fetch('https://oauth.secure.pixiv.net/auth/token', {
+      response = await this.io.fetch('https://oauth.secure.pixiv.net/auth/token', {
         method: 'POST', signal: AbortSignal.timeout(25_000),
         headers: { 'User-Agent': userAgent, 'X-Client-Time': time, 'X-Client-Hash': createHash('md5').update(time + hashSalt).digest('hex') },
         body: new URLSearchParams({ client_id, client_secret, include_policy: 'true', ...params })
@@ -52,27 +57,28 @@ export class Pixiv {
   }
   async logout() {
     this.generation++
+    this.suggestionGeneration++
     this.access = ''; this.expires = 0; this.session = 'Signed out'
     await this.vault('delete')
     this.changed()
   }
-  private async request(path: string, params: Record<string, string>, valid: () => boolean): Promise<any> {
+  private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
     if (!valid()) return { tags: [] }
     if (Date.now() < this.blockedUntil) throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
-    if (!this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
-    if (Date.now() > this.expires - 120_000) await this.restore()
+    if (!web && !this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
+    if (!web && Date.now() > this.expires - 120_000) await this.restore()
     const wait = Math.max(0, this.last + 1000 - Date.now())
-    if (wait) await new Promise(r => setTimeout(r, wait))
+    if (wait) await this.io.sleep(wait)
     if (!valid()) return { tags: [] }
     this.last = Date.now()
     let response: Response
     try {
-      response = await fetch('https://app-api.pixiv.net' + path + '?' + new URLSearchParams(params), {
-        headers: { Authorization: 'Bearer ' + this.access, 'User-Agent': userAgent, 'App-OS': 'ios', 'App-OS-Version': '16.7.2', 'App-Version': '7.19.1' },
+      response = await this.io.fetch((web ? 'https://www.pixiv.net' : 'https://app-api.pixiv.net') + path + '?' + new URLSearchParams(params), {
+        headers: web ? { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.pixiv.net/' } : { Authorization: 'Bearer ' + this.access, 'User-Agent': userAgent, 'App-OS': 'ios', 'App-OS-Version': '16.7.2', 'App-Version': '7.19.1' },
         signal: AbortSignal.timeout(25_000)
       })
     } catch { throw new RemoteError('offline', 'Network unavailable. Indexing will retry automatically.') }
-    if (response.status === 401 || response.status === 403) {
+    if (!web && (response.status === 401 || response.status === 403)) {
       this.access = ''; this.session = 'Sign in again'; this.changed()
       throw new RemoteError('auth', 'Pixiv needs you to sign in again')
     }
@@ -88,8 +94,8 @@ export class Pixiv {
     if (data.error) throw new RemoteError('protocol', 'Pixiv rejected this request. Progress is preserved.')
     return data
   }
-  call(path: string, params: Record<string, string>, valid = () => true) {
-    const result = this.tail.then(() => this.request(path, params, valid))
+  call(path: string, params: Record<string, string>, valid = () => true, web = false) {
+    const result = this.tail.then(() => this.request(path, params, valid, web))
     this.tail = result.catch(() => {})
     return result
   }
@@ -108,13 +114,52 @@ export class Pixiv {
     }
     return { works: data.illusts, next }
   }
-  async suggest(text: string) {
+  async suggest(text: string, counts = true) {
     const generation = ++this.suggestionGeneration
-    const data = await this.call('/v2/search/autocomplete', { word: text, merge_plain_keyword_results: 'true' }, () => generation === this.suggestionGeneration)
-    if (generation !== this.suggestionGeneration) return []
-    if (!Array.isArray(data.tags)) return []
-    return data.tags.filter((t: any) => typeof t.name === 'string').slice(0, 12).map((t: any) => ({
-      tag: t.name, count: Number.isFinite(t.illust_count) ? t.illust_count : null
-    })).sort((a: any, b: any) => (b.count ?? -1) - (a.count ?? -1))
+    const valid = () => generation === this.suggestionGeneration
+    // A settled query gets at most six aggregate summaries, never artwork pagination.
+    // Superseded work is checked both before and after the shared request queue.
+    if (!text.trim()) return []
+    await this.io.sleep(300)
+    if (!valid()) return []
+    const previous = this.suggestions.get(text)
+    let names = previous && previous.expires > Date.now() ? previous.names : undefined
+    if (!names) {
+      const data = await this.call('/v2/search/autocomplete', { word: text, merge_plain_keyword_results: 'true' }, valid)
+      if (!valid() || !Array.isArray(data.tags)) return []
+      names = [...new Set<string>(data.tags.filter((t: any) => typeof t.name === 'string' && t.name.trim()).map((t: any) => t.name))].slice(0, 6)
+      this.suggestions.delete(text)
+      this.suggestions.set(text, { names, expires: Date.now() + 60_000 })
+      while (this.suggestions.size > 32) this.suggestions.delete(this.suggestions.keys().next().value!)
+    }
+    const results: { tag: string; count: number | null }[] = []
+    let sourceUnavailable = false
+    for (const tag of names) {
+      if (!valid()) return []
+      const cached = this.counts.get(tag)
+      let count = cached && cached.expires > Date.now() ? cached.count : null
+      if (counts && (!cached || cached.expires <= Date.now()) && !sourceUnavailable) {
+        try {
+          // Pixiv's own search overview exposes separate illustration and manga
+          // totals. Ignore novels/collections and never infer totals from samples.
+          const summary = await this.call('/ajax/search/top/' + encodeURIComponent(tag), {
+            word: tag, s_mode: 's_tag_full', mode: 'all', lang: 'en'
+          }, valid, true)
+          if (!valid()) return []
+          const illustration = summary.body?.illust?.total
+          const manga = summary.body?.manga?.total
+          if (Number.isSafeInteger(illustration) && illustration >= 0 && Number.isSafeInteger(manga) && manga >= 0 && Number.isSafeInteger(illustration + manga)) count = illustration + manga
+        } catch {
+          // Keep autocomplete useful offline or when the public count source fails.
+          // A source-wide error must not fan out into five further failed requests.
+          sourceUnavailable = true
+        }
+        this.counts.delete(tag)
+        this.counts.set(tag, { count, expires: Date.now() + (count === null ? 60_000 : 15 * 60_000) })
+        while (this.counts.size > 256) this.counts.delete(this.counts.keys().next().value!)
+      }
+      results.push({ tag, count })
+    }
+    return valid() ? results.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)) : []
   }
 }

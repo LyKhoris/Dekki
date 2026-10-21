@@ -49,3 +49,40 @@ page and must never be left visible as raw server HTML.
 Implementation references for the protected Linux formats:
 [Freedesktop provider](https://github.com/chromium/chromium/blob/main/components/os_crypt/async/browser/freedesktop_secret_key_provider.cc)
 and [portal provider](https://github.com/chromium/chromium/blob/main/components/os_crypt/async/browser/secret_portal_key_provider.h).
+
+## Tag artwork totals
+
+Mobile `/v2/search/autocomplete` supplies tag names, but its observed response has
+no artwork totals. Suggestions therefore use Pixiv's public search overview:
+`https://www.pixiv.net/ajax/search/top/{encoded-tag}` with `word`,
+`s_mode=s_tag_full`, `mode=all` and `lang=en`. Its `body.illust.total` and
+`body.manga.total` are added; `novel` and `collection` are excluded. These are
+Pixiv's anonymous accessible illustration/manga totals, not a promise to count
+account-restricted works. No app bearer token or browser cookies are sent to the
+web source. Missing/malformed totals remain unknown, separately from zero.
+
+A direct anonymous source observation on 2026-10-21 for `レゼ` returned HTTP 200:
+`illust.total=14873`, `manga.total=984`, sum `15857`. A separate one-off source
+cross-check against `/ajax/search/artworks/レゼ` returned
+`illustManga.total=15857`. Production uses only the overview and never paginates
+or searches artwork listings to count tags. This is upstream-source evidence;
+a real authenticated app suggestion journey is separate validation.
+
+The suggest command accepts `counts:false` to return names and cached totals
+promptly, then its default `counts:true` enriches that same list. Names are cached
+for one minute (32 queries maximum), avoiding a duplicate autocomplete request.
+At most six distinct autocomplete tags are shown per settled query. Overview
+requests share the mobile client's sequential one-second pacing and rate-limit
+backoff. Known totals are cached for 15 minutes (256 entries maximum); unknown
+lookups for one minute. Superseded/cleared queries invalidate queued work and
+ignore in-flight responses. A count-source outage stops remaining lookups in
+that query but preserves usable tag names. Known totals sort descending, with
+Unicode-stable tag ties and unknown totals last.
+
+The focused suggestion checks run at the existing public command/query seam,
+with fake HTTP/vault/time adapters and no user data:
+
+```sh
+./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-count-tests --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/suggestions.test.ts
+node --test /tmp/dekki-count-tests/tests/suggestions.test.js
+```
