@@ -8,6 +8,7 @@ export interface Preferences {
 export const defaults: Preferences = { cacheGiB: 2, effects: 'auto', reducedMotion: false, defaultSort: 'popular' }
 export interface Deck {
   id: string; name: string; tags: string[]; count: number; cover: string | null; palette: string | null
+  freshness: 'unchecked' | 'checking' | 'current' | 'stale'; lastChecked: number | null
   completeness: 'Indexing' | 'Complete' | 'Partial'
   state: string; reason: string | null; sort: Sort; adult: boolean; kept: boolean
   lastViewed: number; newCount: number; downloadState: string; downloadError: string | null; downloaded: number; downloadTotal: number
