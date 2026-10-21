@@ -125,7 +125,8 @@ export class Images {
     for (const row of rows) {
       used += row.size
       if (used <= budget || row.file === exclude) continue
-      await this.io.unlink(join(this.directory, row.file)).catch(() => {})
+      try { await this.io.unlink(join(this.directory, row.file)) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.') }
       this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
     }
   }
