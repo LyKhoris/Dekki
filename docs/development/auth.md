@@ -113,8 +113,9 @@ no private token/cache/schema assertion is introduced. To run both focused files
 
 ```sh
 ./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts
-NODE_PATH="$PWD/node_modules" node --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js
+ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js
 ```
 
+Use Electron’s Node runtime because better-sqlite3 is rebuilt for Electron’s ABI.
 These checks do not establish OS-vault/browser behavior or live account logout,
 re-login, challenge or passkey support.
