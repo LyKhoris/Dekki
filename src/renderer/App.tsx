@@ -720,9 +720,10 @@ function App() {
       if (e.defaultPrevented) return
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || (e.target as HTMLElement)?.isContentEditable
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay('palette'); return }
-      if (typing || selected || overlay) return
-      if (e.key === '/') { e.preventDefault(); setOverlay('search') }
-      if (e.key === '?') setOverlay('help')
+      if (typing || overlay) return
+      if (e.key === '/') { e.preventDefault(); setOverlay('search'); return }
+      if (e.key === '?') { e.preventDefault(); setOverlay('help'); return }
+      if (selected) return
       if (e.key === 'Escape' || e.key === 'H') setDeckId(null)
     }
     window.addEventListener('keydown', key)
