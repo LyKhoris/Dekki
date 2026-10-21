@@ -56,11 +56,16 @@ export class Images {
     if (this.stopping) throw Error('Application is closing')
     const key = [work, page, kind].join(':')
     const existing = this.pending.get(key)
-    if (existing) return existing
-    if (kind === 'full') for (const [other, controller] of this.controllers) if (other.endsWith(':full')) controller.abort()
+    if (existing && !this.controllers.get(key)?.signal.aborted) return existing
+    if (kind === 'full') for (const [other, controller] of this.controllers) if (other !== key && other.endsWith(':full')) controller.abort()
     const controller = new AbortController()
     this.controllers.set(key, controller)
-    const promise = this.load(work, page, kind, controller.signal).finally(() => { this.pending.delete(key); this.controllers.delete(key) })
+    // Let superseded work clean up its part file before this demand uses that path.
+    const load = () => { controller.signal.throwIfAborted(); return this.load(work, page, kind, controller.signal) }
+    const promise = (existing ? existing.catch(() => {}).then(load) : load()).finally(() => {
+      if (this.pending.get(key) === promise) this.pending.delete(key)
+      if (this.controllers.get(key) === controller) this.controllers.delete(key)
+    })
     this.pending.set(key, promise)
     return promise
   }
