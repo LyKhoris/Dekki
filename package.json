@@ -1,0 +1,98 @@
+{
+  "name": "dekki",
+  "version": "0.1.0",
+  "description": "Local-first Pixiv artwork Decks",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && electron-vite build",
+    "postinstall": "node node_modules/electron/install.js && electron-builder install-app-deps",
+    "package": "npm run build && electron-builder",
+    "package:dir": "npm run build && electron-builder --dir"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LyKhoris/Dekki.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/LyKhoris/Dekki/issues"
+  },
+  "homepage": "https://github.com/LyKhoris/Dekki#readme",
+  "dependencies": {
+    "better-sqlite3": "13.0.3",
+    "motion": "14.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "electron": "45.0.0",
+    "electron-builder": "26.15.3",
+    "electron-vite": "6.0.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.5"
+  },
+  "private": true,
+  "author": "Dekki contributors",
+  "build": {
+    "appId": "io.github.LyKhoris.Dekki.Rebuild",
+    "productName": "Dekki",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "fonts/OFL.txt",
+      "packaging/io.github.LyKhoris.Dekki.svg"
+    ],
+    "asarUnpack": [
+      "**/*.node",
+      "**/sharp/**/*",
+      "**/@img/**/*"
+    ],
+    "npmRebuild": true,
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Graphics",
+      "icon": "packaging/io.github.LyKhoris.Dekki.svg",
+      "maintainer": "LyKhoris <109323189+LyKhoris@users.noreply.github.com>",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.graphics-design",
+      "hardenedRuntime": true
+    }
+  },
+  "desktopName": "io.github.LyKhoris.Dekki.Rebuild.desktop"
+}

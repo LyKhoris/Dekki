@@ -1,30 +1,16 @@
 # Dekki UI/UX
 
-Status: **in progress — vision grilling.** This is the dedicated visual/UX
-decision record for the polish milestone. `DESIGN.md` remains the source for
-product decisions; this file records how those decisions become a concrete
-interface. `docs/development/ui-polish-plan.md` holds the delivery plan.
+Status: accepted ideas and open choices for the full cross-platform rebuild.
+Product decisions live in `DESIGN.md`; delivery lives in
+`docs/development/desktop-migration-plan.md`.
 
-## Sources
+## Sources and precedence
 
-- `DESIGN.md` — north star, locked product and visual decisions, hardware floor.
-- `.scratch/dekki-build/spec.md` — user stories and implementation decisions.
-- `docs/development/retro.md` — the 2026-10-19 whole-build review.
-- `docs/development/ui-polish-plan.md` — ticket graph and evidence rules.
-- The throwaway preview in `prototype/` — real QML, generated corpus, no
-  credentials. Run it with:
+`DESIGN.md` holds product intent; the desktop rebuild plan holds delivery scope.
+This file retains accepted interface ideas, not implementation or test evidence.
+Old preview commands and Qt-specific techniques have been retired.
 
-  ```sh
-  cmake -S prototype -B build-prototype -G Ninja -DCMAKE_BUILD_TYPE=Release
-  cmake --build build-prototype
-  ./build-prototype/dekki-prototype
-  ```
-
-  `V` cycles variants, `L` toggles scheme, `H` / `D` / `Z` switch surfaces.
-  Screenshot mode: `--surface deck --variant 0 --scheme light --no-switcher
-  --screenshot out.png`.
-
-## Preview set (current state, 2026-10-19)
+## Visual directions retained from the earlier design discussion
 
 | Surface | Variants | Current direction |
 |---|---|---|
@@ -32,10 +18,9 @@ interface. `docs/development/ui-polish-plan.md` holds the delivery plan.
 | Deck | Gallery · Immersive · Salon | **Gallery** shown; under critique. |
 | Zoom | Framed print · Edge to edge | **Framed print** shown; under critique. |
 
-### Home — settled and implemented in the real shell
+### Home — accepted design
 
-The minimal Home is now in `qml/Main.qml`; the prototype was only the preview.
-The Home surface is **art and nothing else**. This deliberately overrides the
+The intended Home surface is **art and nothing else**. This deliberately overrides the
 earlier "library-first grid with a slim persistent search field" reading of
 `DESIGN.md`.
 
@@ -67,9 +52,6 @@ earlier "library-first grid with a slim persistent search field" reading of
   dimmed Home, with existing Decks, recents, and Pixiv tag suggestions from the
   real controller. `⌘K` remains the command palette; `/` and the add card open
   this overlay; `Esc` closes it.
-- Rounded tile shadows use a separate blurred rounded rectangle behind the
-  tile, not a `MultiEffect` shadow on the clipped tile. The latter produced a
-  square shadow silhouette that made the corners read as square.
 
 Rejected: the Shelf/Grid/Rows variants with a library header, tile metadata,
 and persistent search. They were the first preview; the critique was "too much
@@ -112,27 +94,79 @@ Zoom scrim carries.
 - Ambient from cached art; slow, low-saturation, never per-frame processing.
 - Borderless full-art cards, true aspect ratio, never cropped; tall works capped.
 - Custom client-side chrome, single window, no sidebar; Home is navigation.
-- Motion precise and dry; restrained card weight; no bounce, no 3D.
+- Motion is expressive and energetic; springs and overshoot are allowed.
+  Transitions remain interruptible and preserve artwork identity. No 3D.
 - No rarity, grades, or game mechanics; Keep is a filter aid.
 - Intel UHD is the floor; motion/material degrade gracefully.
 - One bundled neutral grotesque (Inter), tabular figures.
 
-## Stack reassessment (2026-10-19)
+## Motion and inspiration
 
-Three cited reports live in `docs/research/`:
+- Deal the first visible screen into place; avoid animating every offscreen item.
+- Preserve artwork identity/aspect ratio through zoom, reverse and rapid reopen.
+- Use a lateral pass for neighboring works, with progressive image replacement
+  and a palette transition tied to the displayed artwork.
+- Animate live ranking/reordering without losing focus or the user's place.
+- Respect OS reduced motion independently of a low-effects/performance mode.
+- Owner-selected references: [Seanime](https://github.com/5rahim/seanime) and
+  [Tatakai](https://github.com/Snozxyx/Tatakai). Expressive shell references include
+  [Quickshell](https://quickshell.org/) and [Caelestia](https://github.com/caelestia-dots/shell);
+  these are aesthetic references, not backend or framework requirements.
 
-- `tauri-evaluation.md`
-- `gpui-evaluation.md`
-- `qt-baseline-2026.md`
+## Optional design ideas
 
-**Decision: stay on Qt 6 + QML for v1.** Tauri fails true Linux vibrancy,
-roughly quadruples the memory baseline, and needs a 4–6 month rewrite. GPUI
-has no webview (the embedded Pixiv login is lost), no upstream general blur,
-and is still pre-1.0 with unpublished platform crates. The real risks are
-implementation and evidence: the O(n) masonry pack, delegate churn,
-per-card `clip`, the oversized `Main.qml`, and the missing Intel UHD
-certification. Fix those rather than rewrite.
+Clear loading/empty/error states, legible overlays over arbitrary artwork,
+consistent spacing/type/color roles and a small coherent icon set are useful
+starting points. Exact token values and material treatments remain design work.
+Focus trapping/restoration and keyboard access must accompany overlays.
 
-Re-open the Tauri question only if embedded login is dropped or a web/mobile
-target appears. Re-open GPUI only with a published stable API, upstream blur,
-a webview story, and UHD/IME/AT-SPI evidence.
+The selected Electron/React/Motion direction is documented in the rebuild plan.
+External testimony informs that choice; no old local test result is evidence.
+
+## Implementation choices and retained optional ideas
+
+The initial rebuild uses Gallery-like gutters and a framed, uncropped detail
+surface. The handoff's overlay-on-hover/scroll-up rule resolves the older chrome
+visibility question. Home names also reveal on keyboard focus. The empty library
+uses the add card and first-Deck prompt; normal Home retains no metadata rail.
+
+Useful ideas rescued from the retired polish/reference documents:
+
+- Accepted: legible scrims over arbitrary art; shared motion vocabulary; content
+  readiness independent of choreography; stable identity through interruption;
+  bounded decode work; idle decoration kept small; focus trapping/restoration.
+- Accepted: static placeholders are appropriate when effects are reduced; image
+  failures should offer retry. Sorting remains functional, never a status-only chip.
+- Optional polish: centralize the current type/spacing/material roles further,
+  use a small licensed icon family if the custom stroke set grows, and refine
+  empty/loading distinctions without adding normal Home chrome.
+- Deferred by release scope: avatars/same-artist rail, queue reordering, expanded
+  sort/filter sets and Deck management. The queue is visible and pauseable.
+- Superseded: light theme, Qt material implementation recipes, dry/no-overshoot
+  timing limits, library headers and alternative Home layouts.
+- Retired: generated comparison corpus, parity/stress replay, toolkit tournament,
+  screenshot/performance matrices and numerical comparison gates.
+
+The source-only stack research remains under docs/research. Visual references
+include [Seanime](https://github.com/5rahim/seanime),
+[Tatakai](https://github.com/Snozxyx/Tatakai),
+[Caelestia](https://github.com/caelestia-dots/shell) and
+[Quickshell](https://quickshell.org/); these supply inspiration, not runtime
+evidence for Dekki.
+
+## Settings refinement
+
+Settings retain the neutral floating panel and bundled Inter. Section names use
+sentence case, and each setting keeps its description beneath its label. Selects
+and numeric inputs share one right-aligned control column; the cache unit sits
+inside its input group. Reduced motion uses a keyboard-accessible switch.
+
+The account row has one primary sign-in action while disconnected; Sign out
+appears only after connection. Both Home and Settings open the Pixiv flow
+directly. Browser/code fallback stays behind the troubleshooting affordance.
+Remote login failures return to a plain-language retry dialog.
+
+Layout reference:
+[Linear preferences](https://linear.app/docs/account-preferences), consulted for
+paired label/description rows and control alignment, without adopting its theme
+controls or sidebar.

@@ -1,0 +1,170 @@
+# Desktop implementation
+
+The release contract remains [the migration handoff](desktop-migration-plan.md).
+GitHub rebuild issues #24–#31 carry execution status and build evidence.
+
+## Development and packages
+
+Use Node 24 LTS or a newer compatible Node and npm. Run `npm ci`, then
+`npm run dev`. `npm run build` runs strict TypeScript checking and builds all
+three entry points with electron-vite. Postinstall explicitly runs Electron's
+installer before native dependency preparation: Electron 45's lazy binary
+download is not triggered by electron-vite's path.txt lookup. `npm start` launches the production
+bundle. There is no production HTTP listener; the Vite listener is development
+tooling only.
+
+`npm run package` builds the native host's configured artifacts.
+`npm run package:dir` creates an unpacked application. Explicit native commands:
+
+| Host | Command | Output |
+|---|---|---|
+| Linux x64 | `npm run package -- --linux --x64 --publish never` | AppImage and Debian package |
+| Windows x64 | `npm run package -- --win --x64 --publish never` | NSIS installer |
+| macOS arm64 | `npm run package -- --mac --arm64 --publish never` | App and DMG |
+| macOS x64 | `npm run package -- --mac --x64 --publish never` | App and DMG |
+
+The desktop workflow runs these on native OS runners. Building on another OS
+would not establish runtime compatibility. The source must be committed/pushed
+before those remote jobs can run; this working session does not publish changes.
+
+Electron 45 supports Windows 10+, macOS 13 Ventura+, and supported modern Linux
+distributions, per its [platform README](https://github.com/electron/electron#platform-support).
+The initial Linux build baseline in CI is Ubuntu 24.04 x64. These are dependency
+baselines, not an observed Dekki runtime support matrix. On Linux retain Chromium's
+sandbox and provide a working desktop Secret Service/KWallet; unprivileged user
+namespaces or the distribution's supported sandbox installation are necessary.
+No `--no-sandbox` launch recipe is supplied.
+
+## Dependencies and process boundaries
+
+Exact versions are in package.json and package-lock.json. Electron, React, Motion,
+Vite/electron-vite and TypeScript implement the settled UI stack.
+
+- [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) provides synchronous
+  transactions solely in the utility process. `postinstall` invokes
+  electron-builder's native rebuild for the selected Electron ABI. Do not load
+  this rebuilt binary using the host Node executable.
+- [sharp](https://sharp.pixelplumbing.com/install/) uses Node-API and OS/CPU
+  specific optional native packages. Keep optional dependencies enabled.
+  Packaging unpacks native modules, sharp and @img libraries from ASAR.
+  Build each OS/CPU in its native CI job. Source rebuilds may require Python,
+  a compiler and platform development tools when a prebuild is unavailable.
+- [Electron utilityProcess](https://www.electronjs.org/docs/latest/api/utility-process)
+  runs the sole SQLite writer, sequential API client, crawler and image jobs.
+  Native database/image work stays out of the renderer and host event loop.
+- The sandboxed preload exposes only command/result and subscription operations.
+  The host validates arguments and the sending top-level frame. The renderer
+  cannot choose SQL, filesystem paths, network destinations or external URLs.
+- Artwork uses a known-ID protocol. The host streams cache bytes separately
+  from control messages. Only thumbnail/full variants are renderer-addressable.
+  Original files are obtained internally for explicit download/save actions.
+- OS credential protection uses asynchronous
+  [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+  Linux v10/unknown ciphertext formats fail closed; asynchronous protection is
+  probed independently of the legacy synchronous provider name. The host owns encrypted refresh
+  token storage; the backend keeps access credentials in memory. No credentials
+  reach the renderer or SQLite.
+
+## Durable data and resources
+
+The application namespace is `Dekki-Rebuild-v1` under the OS application-data
+directory. The database is `library-v1.sqlite`, with versioned migrations and
+WAL. The OS cache directory contains a separate artwork folder; on Linux this
+respects XDG_CACHE_HOME. Legacy namespaces are never opened or removed. A
+single-instance lock prevents competing database writers.
+
+Deck query identity sorts and deduplicates exact Unicode tag strings without
+case folding or Unicode normalization. Individual tags cannot contain whitespace:
+Pixiv uses whitespace as an AND separator. Metadata and memberships are shared
+by string Pixiv IDs. Page metadata, membership and cursor commit together.
+Keep is global. Custom positions are per Deck; new arrivals append. Entering a
+Deck advances the previous-visit cutoff once; NEW compares membership first-seen
+to that cutoff throughout the visit.
+
+One API request at a time, initially at least one second apart. Network and rate
+failures back off with persisted retry times; authentication failures need login.
+Pause, logout and failed refresh preserve committed data. On launch/open a
+completed Deck catches up from its latest known date with overlap. Manual refresh
+walks history again. Historical pending windows remain ahead of catch-up work.
+
+Enumeration starts from 1970 and bisects saturated date ranges with overlap.
+The API's advertised offset continuation is validated; offsets at/above 5000
+trigger splitting rather than false exhaustion. Saturated single dates remain
+unresolved and Partial. Complete means required date windows were exhausted by
+this strategy, not a transactionally consistent Pixiv snapshot. Account visibility,
+API filtering, date-boundary semantics and changes during enumeration constrain
+coverage. Current reference:
+[gallery-dl search pagination](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py).
+No live pagination/date-boundary observation has been made for this rebuild.
+
+Image jobs persist independently of crawl checkpoints. Network transfers have
+three concurrent slots; sharp uses one worker and a small native cache. Thumbnails
+fit within 480×960, detail images within 2560×2560, preserving aspect. Original
+downloads preserve bytes. Compressed source files and input pixels have safety
+bounds. Detail is a progressively loaded display variant; the save action
+obtains the original. Palettes are computed from cached thumbnails once and
+stored with Works. Renderer artwork residency covers the visible grid and
+overscan, not the entire Deck.
+
+The evictable image budget defaults to 2 GiB. Keep and explicit download manifests
+protect images independently of that budget. Missing files invalidate download
+completion on reopen or access. New membership invalidates a previous complete
+download. Retry extends the manifest; cancel retains downloaded files and their
+protection. Metadata remains available after image eviction; unavailable images
+offer retry. Offline completeness requires an explicit finished Deck download.
+
+Masonry keeps at most three metadata pages plus measured block heights. Queries
+have revisions and stable ID tie-breakers; ranking refresh locates the visible
+artwork anchor. Geometry estimates for unvisited blocks are refined as they are
+browsed. The viewer follows the current filtered order, ignores superseded
+navigation responses and keys progressive images by work/page.
+
+## Authorization protocol
+
+Protocol identifiers and flow were rechecked against primary implementation
+sources on 2026-10-21:
+[gallery-dl authorization](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/oauth.py)
+and [mobile API client](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py).
+This is source verification, not successful live authorization.
+
+The host creates a fresh PKCE attempt and ephemeral login window with no preload.
+It intercepts only the fixed HTTPS Pixiv callback, exchanges promptly, then
+disposes of the login window. Browser/code paste uses the same verifier and an
+attempt expiry; PKCE rejects codes from unrelated attempts. Embedded 2FA, captcha
+and passkeys remain unverified. The manual fallback needs the browser Network
+panel because Pixiv's redirect is not a localhost URL.
+
+## Release policy and remaining evidence
+
+Initial updates are manual download/install replacements. There is no updater
+service. Ordinary uninstall retains the library; the Windows installer explicitly
+preserves application data. Linux/macOS removal also leaves OS user-data paths.
+Explicit data removal is a user operation.
+
+Release signing/notarization needs owner-provided credentials and native release
+jobs. Local Linux artifacts are unsigned. macOS Keychain identity across updates
+also requires consistent signing. Do not describe unsigned builds as frictionless
+consumer releases. Project license selection remains with the owner; Inter's OFL
+is retained in the package.
+
+Build/typecheck/package commands are implementation evidence. No product test
+suite, comparison corpus, live account journey, native Windows/macOS installation
+or Intel UHD performance check was run. Follow the handoff's validation policy
+when requesting further verification. Release delivery remains open until those
+applicable external checks are actually accounted for.
+
+## Live UI iteration
+
+Keep `npm run dev` running during visual critique. CSS updates in place; the
+exported App component is a React refresh boundary so renderer edits can preserve
+the open view. Changes to main/preload/backend need an Electron restart.
+
+For agent-driven window captures and renderer inspection, use
+`npm run dev -- --remoteDebuggingPort 19347` with a free local port. The inspection
+endpoint is development-only and must remain bound to loopback. Capture only the
+local app renderer; avoid logging login forms, callback codes or credentials.
+Inspect current logs/captures when acting on feedback; a running dev process does
+not mean the agent continuously watches between messages.
+
+Ambient color is absent until artwork supplies a palette. A small static tiled
+grain image dithers artwork-derived gradients without per-frame noise generation.

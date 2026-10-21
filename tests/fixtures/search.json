@@ -1,5 +1,0 @@
-{"illusts":[
- {"id":101,"title":"Quiet morning","total_bookmarks":12,"width":600,"height":900,"page_count":1,"type":"illust","tags":[{"name":"風景"}],"user":{"name":"A"},"image_urls":{"medium":"https://i.pximg.net/img-master/a.jpg"}},
- {"id":303,"title":"帰り道","total_bookmarks":950,"width":1200,"height":800,"page_count":2,"type":"manga","tags":[{"name":"初音ミク","translated_name":"Hatsune Miku"},{"name":"Vocaloid"}],"user":{"name":"B"},"image_urls":{"medium":"https://i.pximg.net/img-master/b.jpg"}},
- {"id":202,"title":"Blue hour","total_bookmarks":400,"width":800,"height":800,"page_count":1,"type":"illust","tags":[{"name":"青"}],"user":{"name":"C"},"image_urls":{"medium":"https://i.pximg.net/img-master/c.jpg"}}
-]}

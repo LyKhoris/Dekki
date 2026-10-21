@@ -1,41 +1,51 @@
 # Pixiv session protocol
 
-The native implementation uses Pixiv's mobile login with PKCE (SHA-256), then
-exchanges the callback code immediately. There is no password grant. Pixiv's
-callback domain is fixed; it is not a localhost redirect.
+Rechecked against source on 2026-10-21. Live authorization, 2FA, captcha and
+passkeys have not been observed for this rebuild.
 
-Protocol references checked on 2026-10-19:
+Primary implementation references:
 
-- [gallery-dl's Pixiv authorization flow](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/oauth.py): login endpoint, PKCE parameters, fixed redirect URI, and code exchange.
-- [gallery-dl's mobile client](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py): public mobile-client identifiers, refresh endpoint, request headers, and timestamp hash.
-- [Qt's off-the-record profile](https://doc.qt.io/qt-6/qml-qtwebengine-webengineprofile.html#offTheRecord-prop): cookies, cache, and browser storage remain in memory.
-- [Qt navigation requests](https://doc.qt.io/qt-6/qml-qtwebengine-webenginenavigationrequest.html): reject the exact Pixiv callback before navigation.
+- [gallery-dl authorization](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/oauth.py):
+  PKCE challenge, mobile login endpoint, fixed callback and code exchange.
+- [gallery-dl Pixiv client](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py):
+  public mobile client identifiers, timestamp/hash headers, token refresh,
+  tag search and pagination.
+- [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage):
+  asynchronous OS-protected credential encryption and Linux provider limitations.
 
-The public mobile-client identifiers are protocol constants shared with existing
-clients, not an application-owned confidential secret. User credentials are never
-configuration values. Real tokens must not be copied into fixtures, screenshots,
-issue comments, terminal output, or logs.
+The host in src/main creates a random PKCE verifier for the active attempt.
+The ephemeral real-Pixiv login window has no preload, Node integration or
+privileged bridge. It intercepts the exact HTTPS app-api.pixiv.net callback path,
+exchanges the code immediately and destroys the window. No password grant exists.
 
-`Session` uses the same transport seam as the data core. Its other external seam
-is `TokenVault`; the Linux adapter invokes `secret-tool` without a shell. Refresh
-tokens travel through stdin and are stored under the Secret Service attributes
-`application=dekki`, `credential=pixiv-refresh`. Process output is captured, never
-forwarded. Keyring storage failure leaves the app signed out, with an error.
+Browser fallback reuses that attempt's verifier. The user captures the callback
+URL or code in the browser Network panel and pastes it promptly; source guidance
+places code lifetime around 30 seconds. Attempts expire after ten minutes.
+Unrelated codes fail PKCE without clearing the library.
 
-Access tokens remain in memory. On launch the keyring refresh token obtains a
-new access token; rotated refresh tokens are saved before the session becomes
-available. A timer refreshes shortly before expiry. Failure leaves saved Decks
-intact and asks the user to reconnect. There is no plaintext-token fallback.
+The public mobile client identifiers are protocol constants shared with existing
+clients, not application-owned confidential secrets. Credentials must not appear
+in SQLite, preferences, logs, screenshots, fixtures or issue comments.
 
-The embedded browser has no QML bridge exposed to remote JavaScript. Its profile
-is off the record and the view is destroyed after the code is captured. Only the
-exact HTTPS Pixiv callback host/path is accepted, with a verifier generated for
-the current login attempt. The manual fallback accepts either that URL or a raw
-code from the same attempt. Certificate checks are never bypassed.
+The host writes only encrypted refresh-token bytes in the fresh app-data
+namespace, using asynchronous safeStorage. Linux protection is checked using an asynchronous encryption/decryption probe.
+The emitted ciphertext must use the protected v11 (Secret Service) or v12
+(portal) format; v10 and unknown formats are rejected. The legacy synchronous
+backend name is not used to judge the independent asynchronous provider. Storage failure leaves the
+session unavailable with an actionable error. Access credentials live in backend
+memory. Token rotation is persisted before the session becomes usable. Requests
+refresh shortly before access expiry. Logout removes this session and preserves
+Decks.
 
-API requests are sequential and paced, with timeouts and no disk HTTP cache.
-Artwork requests use a separate network manager with Pixiv's image Referer and a
-bounded disk cache; access tokens are never attached to artwork requests.
+API requests are sequential and paced. Artwork requests have separate headers,
+no access token, bounded concurrency and validated pximg.net destinations.
+See [desktop implementation](desktop.md) for module boundaries and release limits.
 
-Live 2FA, captcha and passkey behavior must be verified with the account owner.
-An embedded Chromium view alone is not evidence that every challenge succeeds.
+The login window stays hidden until its page finishes loading. HTTP error
+responses, network failures and a bounded timeout close that window and show a
+plain-language retry dialog in Dekki. A remote HTTP 503 is not a successful login
+page and must never be left visible as raw server HTML.
+
+Implementation references for the protected Linux formats:
+[Freedesktop provider](https://github.com/chromium/chromium/blob/main/components/os_crypt/async/browser/freedesktop_secret_key_provider.cc)
+and [portal provider](https://github.com/chromium/chromium/blob/main/components/os_crypt/async/browser/secret_portal_key_provider.h).

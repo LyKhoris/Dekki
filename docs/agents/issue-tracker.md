@@ -45,15 +45,8 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
 
-## Legacy tickets in `.scratch/`
+## Rebuild work
 
-The 15 original build tickets were **migrated to GitHub issues #1–#15**, in the
-same order and with the same blocking graph wired as native GitHub issue
-dependencies. The local ticket files were removed after migration; GitHub is the
-only tracker. `.scratch/dekki-build/migrated-to-github.md` retains the historical
-map.
-
-Do not create issue files under `.scratch/`. All new tickets go to GitHub issues.
-
-`.scratch/dekki-build/` also holds the design spikes (`spike-iced/`, `spike-qml/`)
-and `gen_assets.py`. Those are source artifacts, not tracker state.
+Create new rebuild tickets on GitHub; the original build/comparison issues are
+history. Keep specs and status on GitHub rather than creating local issue files.
+Rebuild slices are issues #24–#31; query their current state before continuing.

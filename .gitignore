@@ -1,11 +1,5 @@
 # Build artifacts
 target/
-.scratch/dekki-build/spike-qml/build/
-
-# Generated spike corpus — regenerate with:
-#   python3 .scratch/dekki-build/gen_assets.py
-.scratch/dekki-build/assets/
-
 # Local env / secrets
 .env
 .env.*
@@ -21,3 +15,9 @@ target/
 
 # Throwaway UI/UX prototype build
 /build-prototype/
+
+# Electron rebuild
+node_modules/
+/out/
+/release/
+*.tsbuildinfo

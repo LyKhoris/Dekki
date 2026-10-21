@@ -1,13 +1,15 @@
 # Dekki — Design Decisions
 
-> Working design log for **Dekki**, a native Linux app for browsing Pixiv tags as
-> collectible card decks.
->
-> **Method:** frontend vision is being grilled first. Stack, backend,
-> authentication internals, and API concerns are deliberately deferred to later
-> rounds. Visual identity/motion gets its own dedicated round.
->
-> Name origin: *Dekki* — katakana pronunciation of "Deck," as in a deck of cards.
+> **Current direction, 2026-10-21:** Full UI/backend rebuild for Linux, Windows
+> and macOS, with fresh storage and sign-in. Electron + React + TypeScript +
+> Motion/Vite is the UI direction. Expressive, energetic, interruptible motion
+> with springs/overshoot supersedes the former restrained/no-overshoot brief.
+> The dark-only minimal Home is recorded in `docs/design/ui-ux.md`.
+> See [the implementation handoff](docs/development/desktop-migration-plan.md)
+> for first-release scope and defaults; broader ideas below do not automatically
+> become rebuild requirements.
+> The fresh implementation is under src/; prior testing evidence
+> has been removed and its results are withdrawn. Runtime release verification remains open.
 
 ---
 
@@ -194,8 +196,9 @@ to anything that reads as "better sorting."
 ### Home
 
 - Home is the **Deck library**.
-- Presented as **deck-box tiles** — the physical deck-box metaphor — each showing
-  cover card, name, set symbol, work count, and a completeness dot.
+- Presented as minimal cover-art tiles; names reveal on hover/focus and no
+  metadata is shown at rest. The newer UI/UX brief supersedes the older
+  deck-box metadata treatment.
 - **No user-created folders/categories in v1.** A flat, sortable, pinnable,
   searchable list is enough at personal scale.
 
@@ -245,30 +248,29 @@ to anything that reads as "better sorting."
 - **The app is themed by the artworks themselves.** Colour is extracted from the
   art on screen and carried through blurred / translucent surfaces — *not* a
   predefined brand palette.
-- **The only predefined themes are dark and light mode.**
+- **Dark-only.** The accepted UI/UX brief supersedes the old light-theme idea.
 - **Scope: everywhere, locally sourced.** Each screen's ambient derives from the
   art visible on *that* screen — Deck view → the artworks; Home → the visible
   Deck covers; the zoom → the single opened work (the boldest moment). Colour
   disappears only where there is no art at all.
 - **Source:** reactive to the artworks **visible on screen**, blended slowly and
   subtly so it never flickers (performance design below).
-- **Base:** a **true neutral** (no warm/cool tint). **Dark mode comes first** —
-  dark is the default, with light following the system when chosen. Never flat —
+- **Base:** a **true neutral** (no warm/cool tint). **Dark-only** —
+  the system light preference does not add a second scheme. Never flat —
   depth comes from subtle elevation, hairlines, and typography. Empty states are
   **designed**, not blank.
 - **Typography:** one **bundled neutral grotesque** (Inter-class) with tabular
   figures. No display face.
 - **Window chrome:** **custom client-side chrome** — the header is part of the
   themed surface, not a stock GNOME bar.
-- **Home:** a calm, **library-first** grid of **cover-art-first Deck tiles**
-  (cover · name · quiet work-count + completeness dot), **floating in the
-  centre** of an otherwise quiet surface, with a slim persistent search field;
-  ⌘K for power. Minimal chrome beyond the Decks themselves.
+- **Home:** minimal, dark-only, centered cover tiles with an add-card entry;
+  hover/focus reveals names and controls. No persistent search or metadata rail.
+  See `docs/design/ui-ux.md` for accepted detail.
 - **Card physicality:** softly dimensional and restrained — soft shadow, subtle
   hover lift, faint edge highlight. No paper texture, no thickness, no fanned
   stacks.
-- **Motion:** precise and dry for the interface; restrained physical weight for
-  the cards (deal, lift, zoom). No bounce or overshoot.
+- **Motion:** expressive and energetic, with springs/overshoot allowed. Deal,
+  lift, zoom and lateral transitions preserve identity and remain interruptible.
 - **Sound:** subtle card sounds (deal / settle / lift), **opt-in, off by
   default**.
 - Pending (Identity rounds): the neutral base palette, typography, materials,
@@ -279,8 +281,7 @@ to anything that reads as "better sorting."
 > per artwork** at index/thumbnail time (free — we already decode the
 > thumbnail), cache it, then compute the ambient as a **throttled blend of the
 > cached palettes of the visible cards** (on scroll-settle / ~250 ms), composited
-> on a **low-resolution blurred layer**, crossfaded over ~1–3 s. Cost is
-> microseconds plus one cheap GPU layer. Degrades on weak hardware by lowering
+> on a **low-resolution blurred layer**, crossfaded over ~1–3 s. Actual cost remains an implementation concern. Degrades on weak hardware by lowering
 > the update rate, sampling fewer cards, shrinking the layer — or disabling
 > ambient and falling back to accent-only. Guardrail: **slow, low-saturation,
 > throttled** — otherwise it's a disco, which is the opposite of premium.
@@ -330,7 +331,8 @@ to anything that reads as "better sorting."
 ### Authentication (UX shape only)
 
 - **Embedded Pixiv login** inside a Dekki-styled native window rendering Pixiv's
-  *real* login page — so **2FA, reCAPTCHA, and passkeys all work**.
+  *real* login page. 2FA, captcha and passkey compatibility require actual
+  verification; embedding Chromium is not proof they all work.
 - Dekki silently watches navigation, catches the OAuth callback URL the instant
   it fires, and takes over. It never sees the password.
 - **Fallback:** system browser login + paste the code (the `gallery-dl` pattern),
@@ -373,49 +375,35 @@ to anything that reads as "better sorting."
 
 ### Stack
 
-- **GNOME-nativeness is no longer a requirement.**
-- **GPUI: rejected** — pre-1.0 / git-only, single-vendor, and critically **no
-  upstream backdrop blur or custom shader pass** (the one blur it ships is
-  KDE-only); deprioritized in 2026.
-- **Chosen: Qt 6 + QML** (6.8/6.12 LTS line) — the only stack where backdrop
-  blur, custom shaders (`QQEM`), spring animation, Wayland, accessibility,
-  virtualized views, and CJK text are all first-class today. LGPL is fine for an
-  open-source app.
-- **Hardware floor: Intel UHD integrated graphics** — Vulkan/GL-capable but
-  modest. The ambient blur layer stays low-res and throttled, and **degrades to
-  accent-only** below the floor.
-- **De-risking spike: DONE — decided in favour of Qt 6 + QML** (issue #1, closed).
-  Measured on a shared 5,000-image corpus with per-frame scroll: mean ≈ **5.6 ms**
-  (vsync-locked at ~180 Hz) on the discrete GPU, on the low-end **iGPU**, *and*
-  under **software rendering (llvmpipe)**. A live full-window `MultiEffect` blur
-  changed nothing (5.57 ms) because `layer.enabled` caches the effect. So
-  **performance does not discriminate between toolkits** — and the real costs are
-  honest and small: Qt has **no masonry container** (the grid needed ~250 lines of
-  custom C++, largely portable) and no built-in spring primitive.
-- **Not exercised, carried into #2 as acceptance criteria:** IME *composition*
-  (environment-blocked — the portal refuses to inject CJK literal text and Wayland
-  forbids a client raising its own window — not a Qt finding), and a blur that
-  changes *every frame* (nothing in the design needs one).
-- **Intel UHD could not be measured directly** — the dev machine is an RX 9070 XT
-  plus a Ryzen iGPU. The iGPU is the low-end proxy; llvmpipe is the pessimistic
-  bound. Full detail: `.scratch/dekki-build/spike-findings.md`.
-
-### Stack research — corrected conventional wisdom
-
-- **"Premium" is not a stack property.** Raycast v2 is a WebView app; Linear and
-  VS Code are Electron; Zed and Warp wrote custom GPU renderers. The
-  differentiator is discipline against the stack's failure modes.
-- **Blur/vibrancy is the strongest moat for native and custom-GPU stacks on
-  Linux.** Compositor blur is now mainstream, but **Qt is the only toolkit that
-  exposes it** — decisive for a blur-composited app.
-- **GTK4 is out:** no backdrop-blur path, no spring-animation model, and
-  libadwaita's HIG fights a bespoke minimal look.
-- **Electron on Wayland is fixed** (default since 38.2) — the reason to avoid it
-  is RAM/CPU/bundle size, not Wayland.
-- **Tauri's Linux backend is its weakest** (WebKitGTK: EGL/Wayland regressions,
-  DMABUF/NVIDIA quirks).
-- Small teams shipping premium Linux apps converge on **Rust** — either Rust GPU
-  toolkits (iced/COSMIC, Slint) or Rust + GTK4, shipped as Flatpaks.
+- **Delivery decided, 2026-10-21: packaged desktop app for a nontechnical audience.**
+  One installation and app launcher include the UI and backend; starting or
+  configuring a separate service is not a user task. A standalone browser UI/PWA
+  is not part of the current target. Linux, Windows and macOS are all first-release targets.
+- **Recommended UI stack: Electron + React + TypeScript + Motion, built with Vite.**
+  This is the external-research recommendation, not a completed migration or a
+  separate explicit owner selection of every implementation component. Keep
+  desktop integration and durable work behind the UI boundary. Sources are in
+  `docs/research/firsthand-animation-synthesis-2026.md`.
+- **Current implementation: Electron/React/Motion with a TypeScript backend.**
+  The utility process owns SQLite, indexing and image work. The full rebuild
+  uses fresh data and credentials with no compatibility/import requirement.
+  No Qt sidecar or production loopback service exists. Build/package availability
+  and runtime verification are recorded separately on GitHub.
+- **Local comparison retired, 2026-10-21.** The owner withdrew all local stack
+  tests, frame timings and resource figures as unreliable decision evidence.
+  Executable prototypes, benchmarks, rendering probes and generated assets were
+  deleted. Previous testing Markdown was deleted; useful reference ideas were
+  retained in the active UI/UX brief and the old in-tree references were removed.
+- **Hardware floor: Intel UHD integrated graphics.** Keep image residency bounded
+  and ambient effects inexpensive. External reports must identify hardware and
+  distinguish user impressions from measurements; a testimony-based decision
+  does not constitute certification of Dekki on that hardware.
+- **Qt has a SpringAnimation primitive.** Earlier local notes claiming otherwise
+  were incorrect. Variable-aspect masonry and stable identity during interrupted
+  artwork zoom still require application design.
+  [Qt SpringAnimation](https://doc.qt.io/qt-6/qml-qtquick-springanimation.html).
+- **No new local stack benchmark campaign is planned.** Implementation choice is
+  assessed from the external evidence and the owner's visual/tooling priorities.
 
 ### Schema & crawler
 
@@ -477,5 +465,8 @@ to anything that reads as "better sorting."
 
 ## Open Questions
 
-**None.** The design is settled end to end. The only remaining work is building
-it — starting with the two Backend II de-risking spikes.
+Desktop delivery is decided. Electron/React/TypeScript/Motion is the recommended
+UI direction. Full rebuild and first-release Linux/Windows/macOS support are
+decided. Backend dependencies, supported OS/CPU versions and installer/update
+policy remain to be selected. No implementation migration has begun; local stack benchmarking
+is retired.

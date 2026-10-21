@@ -1,0 +1,265 @@
+import { app, BrowserWindow, ipcMain, utilityProcess, safeStorage, shell, clipboard, dialog, protocol, net, Menu } from 'electron'
+import type { UtilityProcess } from 'electron'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { mkdir, readFile, writeFile, rename, unlink, copyFile } from 'node:fs/promises'
+import { randomBytes, createHash } from 'node:crypto'
+import { validate, type Command, type HostCommand } from '../shared/contract'
+import { callback } from '../backend/pixiv'
+
+app.setName('Dekki')
+app.setPath('userData', join(app.getPath('appData'), 'Dekki-Rebuild-v1'))
+protocol.registerSchemesAsPrivileged([{ scheme: 'artwork', privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true } }])
+let window: BrowserWindow | null = null
+let worker: UtilityProcess | undefined
+let login: BrowserWindow | null = null
+let attempt: { verifier: string; url: string; expires: number } | null = null
+let exchanging = false
+let next = 0
+let stopping = false
+let stopped = false
+let readyResolve: () => void
+let readyReject: (error: Error) => void
+const ready = new Promise<void>((resolve, reject) => { readyResolve = resolve; readyReject = reject })
+void ready.catch(() => {})
+const pending = new Map<number, { resolve: (x: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+const dataPath = app.getPath('userData')
+const cacheRoot = process.platform === 'linux' ? (process.env.XDG_CACHE_HOME || join(app.getPath('home'), '.cache'))
+  : process.platform === 'darwin' ? join(app.getPath('home'), 'Library', 'Caches') : (process.env.LOCALAPPDATA || app.getPath('appData'))
+const cachePath = join(cacheRoot, 'Dekki-Rebuild-v1', 'artwork')
+const vaultPath = join(dataPath, 'session.vault')
+const productionURL = pathToFileURL(join(__dirname, '../renderer/index.html')).href
+const devURL = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
+function send(message: Record<string, unknown>): Promise<any> {
+  if (!worker || stopping) return Promise.reject(Error('Backend is unavailable. Reopen Dekki to recover saved work.'))
+  const id = ++next
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(Error('Operation timed out. Check the library before retrying a write.')) }, 180_000)
+    pending.set(id, { resolve, reject, timer })
+    worker!.postMessage({ ...message, id })
+  })
+}
+const storageUnavailable = 'Your computer’s password manager is unavailable. Unlock it, then try signing in again.'
+async function encryptProtected(value: string) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error(storageUnavailable)
+  const encrypted = await safeStorage.encryptStringAsync(value)
+  // Async Linux providers use v11 (Secret Service) or v12 (portal).
+  // The legacy backend name does not describe the async provider. Reject v10,
+  // which can use Chromium's hardcoded fallback key, and unknown formats.
+  if (process.platform === 'linux' && !['v11', 'v12'].includes(encrypted.subarray(0, 3).toString('ascii'))) throw Error(storageUnavailable)
+  return encrypted
+}
+async function checkProtectedStorage() {
+  const probe = 'Dekki protected-storage capability check'
+  const encrypted = await encryptProtected(probe)
+  if ((await safeStorage.decryptStringAsync(encrypted)).result !== probe) throw Error(storageUnavailable)
+}
+async function vault(op: string, value?: string) {
+  if (op === 'delete') { await unlink(vaultPath).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e }); return null }
+  if (op === 'read') {
+    const bytes = await readFile(vaultPath).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e })
+    if (!bytes) return null
+    await checkProtectedStorage()
+    return (await safeStorage.decryptStringAsync(bytes)).result
+  }
+  if (op === 'write' && typeof value === 'string') {
+    const encrypted = await encryptProtected(value)
+    await writeFile(vaultPath + '.tmp', encrypted, { mode: 0o600 })
+    await rename(vaultPath + '.tmp', vaultPath)
+    return null
+  }
+  throw Error('Invalid vault operation')
+}
+function notify(error: string) { window?.webContents.send('dekki:change', { error }) }
+function accepted(url: string) {
+  try {
+    const u = new URL(url), expected = new URL(callback)
+    return u.origin === expected.origin && u.pathname === expected.pathname && !u.username && !u.password && !u.hash
+  } catch { return false }
+}
+async function exchange(input: string) {
+  const current = attempt
+  if (!current || Date.now() > current.expires) throw Error('Start a new sign-in attempt before pasting a callback')
+  if (exchanging) throw Error('Sign-in exchange is already in progress')
+  let code = input.trim()
+  if (code.startsWith('https://')) {
+    if (!accepted(code)) throw Error('This is not the Pixiv callback URL')
+    code = new URL(code).searchParams.get('code') || ''
+  }
+  if (!/^[A-Za-z0-9_\-]{8,1024}$/.test(code)) throw Error('Invalid callback code')
+  exchanging = true
+  try {
+    await send({ auth: true, code, verifier: current.verifier })
+    if (attempt === current) attempt = null
+    login?.destroy(); login = null
+  } finally { exchanging = false }
+}
+function loginUnavailable(message: string) { window?.webContents.send('dekki:change', { loginError: message }) }
+async function beginLogin(browser: boolean) {
+  try { await checkProtectedStorage() }
+  catch { loginUnavailable(storageUnavailable); return }
+  if (!attempt || Date.now() > attempt.expires) {
+    const verifier = randomBytes(32).toString('base64url')
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const url = new URL('https://app-api.pixiv.net/web/v1/login')
+    url.search = new URLSearchParams({ code_challenge: challenge, code_challenge_method: 'S256', client: 'pixiv-android' }).toString()
+    attempt = { verifier, url: url.href, expires: Date.now() + 10 * 60_000 }
+  }
+  if (browser) { login?.destroy(); login = null; await shell.openExternal(attempt.url); return }
+  if (login) { login.focus(); return }
+  login = new BrowserWindow({
+    width: 520, height: 760, parent: window || undefined, title: 'Sign in to Pixiv', show: false, backgroundColor: '#1b1b1b',
+    autoHideMenuBar: true,
+    webPreferences: { partition: 'dekki-login-' + randomBytes(8).toString('hex'), sandbox: true, contextIsolation: true, nodeIntegration: false }
+  })
+  const loginWindow = login
+  const contents = loginWindow.webContents
+  let failed = false
+  let canceled = false
+  const unavailable = 'We couldn’t load Pixiv’s sign-in page. Try again in a moment, or check that Pixiv opens in your browser.'
+  const fail = () => {
+    if (failed || canceled) return
+    failed = true
+    loginUnavailable(unavailable)
+    if (!loginWindow.isDestroyed()) loginWindow.destroy()
+  }
+  const timeout = setTimeout(fail, 20_000)
+  contents.session.webRequest.onHeadersReceived((details, done) => {
+    if (details.resourceType === 'mainFrame' && details.statusCode >= 400) {
+      done({ cancel: true }); fail()
+    } else done({})
+  })
+  contents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
+    if (mainFrame && code !== -3) fail()
+  })
+  contents.once('did-finish-load', () => {
+    clearTimeout(timeout)
+    if (!failed && !canceled) { loginWindow.show(); loginWindow.focus() }
+  })
+  contents.session.setPermissionRequestHandler((_wc, _permission, done) => done(false))
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  const navigate = (event: Electron.Event, url: string) => {
+    if (accepted(url)) {
+      event.preventDefault()
+      void exchange(url).catch((e: Error) => notify(e.message))
+      return
+    }
+    try { if (new URL(url).protocol !== 'https:') event.preventDefault() } catch { event.preventDefault() }
+  }
+  contents.on('will-navigate', navigate)
+  contents.on('will-redirect', navigate)
+  loginWindow.on('closed', () => {
+    canceled = true; clearTimeout(timeout)
+    if (login === loginWindow) login = null
+  })
+  try { await loginWindow.loadURL(attempt.url) }
+  catch (error) { if ((error as { code?: string }).code !== 'ERR_ABORTED') fail() }
+}
+async function host(c: HostCommand) {
+  switch (c.op) {
+    case 'login': await beginLogin(c.browser); break
+    case 'login-code': await exchange(c.code); break
+    case 'logout':
+      attempt = null; login?.destroy(); login = null
+      await send({ logout: true }); break
+    case 'window':
+      if (c.action === 'close') window?.close()
+      else if (c.action === 'minimize') window?.minimize()
+      else if (window?.isMaximized()) window.unmaximize(); else window?.maximize()
+      break
+    case 'copy': clipboard.writeText('https://www.pixiv.net/artworks/' + c.work); break
+    case 'external': await shell.openExternal('https://www.pixiv.net/artworks/' + c.work); break
+    case 'save': {
+      // Resolve a known original; no renderer-controlled URL or filesystem path.
+      const source: string = await send({ image: true, work: c.work, page: c.page, kind: 'original' })
+      const extension = source.slice(source.lastIndexOf('.'))
+      const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
+      if (!result.canceled && result.filePath) await copyFile(source, result.filePath)
+      break
+    }
+  }
+  return null
+}
+function createWindow() {
+  window = new BrowserWindow({
+    width: 1280, height: 820, minWidth: 640, minHeight: 480, frame: false,
+    backgroundColor: '#101010', show: false,
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true }
+  })
+  const contents = window.webContents
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  contents.on('will-navigate', event => event.preventDefault())
+  contents.session.setPermissionRequestHandler((_wc, _permission, done) => done(false))
+  window.once('ready-to-show', () => window?.show())
+  window.on('closed', () => { window = null })
+  void (devURL ? window.loadURL(devURL) : window.loadFile(join(__dirname, '../renderer/index.html')))
+}
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => { window?.restore(); window?.focus() })
+  app.whenReady().then(async () => {
+    Menu.setApplicationMenu(null)
+    await mkdir(dataPath, { recursive: true })
+    worker = utilityProcess.fork(join(__dirname, 'backend.js'), [], { serviceName: 'Dekki library', stdio: 'ignore' })
+    worker.on('message', async m => {
+      if (m.vault) {
+        try { worker?.postMessage({ vaultResult: m.vault, value: await vault(m.op, m.value) }) }
+        catch { worker?.postMessage({ vaultResult: m.vault, error: storageUnavailable }) }
+        return
+      }
+      if (m.ready) { readyResolve(); return }
+      if (m.fatal) { readyReject(Error(m.error)); notify(m.error); return }
+      if (m.stopped) { stopped = true; app.quit(); return }
+      if (m.event) { window?.webContents.send('dekki:change', m.event); return }
+      const p = pending.get(m.id)
+      if (p) {
+        clearTimeout(p.timer); pending.delete(m.id)
+        if (m.error) p.reject(Error(m.error)); else p.resolve(m.result)
+      }
+    })
+    worker.on('exit', () => {
+      if (stopping) { stopped = true; app.quit(); return }
+      const e = Error('The library process stopped. Reopen Dekki to resume from saved checkpoints.')
+      readyReject(e)
+      for (const p of pending.values()) { clearTimeout(p.timer); p.reject(e) }
+      pending.clear(); worker = undefined; notify(e.message)
+    })
+    worker.postMessage({ init: true, data: dataPath, cache: cachePath })
+    ipcMain.handle('dekki:command', async (event, c: unknown) => {
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+        event.senderFrame.url !== (devURL ? new URL(devURL).href : productionURL)) throw Error('Unauthorized sender')
+      validate(c)
+      if (c.op === 'window') return host(c)
+      await ready
+      if (['login', 'login-code', 'logout', 'external', 'copy', 'save', 'window'].includes(c.op)) return host(c as HostCommand)
+      return send({ command: c as Command })
+    })
+    protocol.handle('artwork', async request => {
+      try {
+        const u = new URL(request.url)
+        const match = /^\/(\d+)\/(thumb|full)\/(\d+)$/.exec(u.pathname)
+        if (u.hostname !== 'image' || !match || u.search || u.hash || Number(match[3]) > 10000) return new Response(null, { status: 400 })
+        await ready
+        const path = await send({ image: true, work: match[1], kind: match[2], page: Number(match[3]) })
+        const response = await net.fetch(pathToFileURL(path).href)
+        return new Response(response.body, { headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/octet-stream', 'Cache-Control': 'no-store' } })
+      } catch { return new Response(null, { status: 404 }) }
+    })
+    createWindow()
+  }).catch(() => {
+    dialog.showErrorBox('Dekki could not start', 'The library could not be opened. Check available disk space and application-folder permissions. Existing data has been preserved.')
+    app.quit()
+  })
+}
+app.on('activate', () => { if (!window && !stopping) createWindow() })
+app.on('window-all-closed', () => app.quit())
+app.on('before-quit', event => {
+  if (stopped || !worker) return
+  event.preventDefault()
+  if (stopping) return
+  stopping = true
+  login?.destroy()
+  worker.postMessage({ shutdown: true })
+  // A hung remote request is bounded; last committed pages remain durable.
+  setTimeout(() => { worker?.kill(); stopped = true; app.quit() }, 70_000).unref()
+})
