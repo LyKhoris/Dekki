@@ -415,9 +415,12 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
 function Viewer({ deck, selected, run, close, reduced, ambient, updated, revision, low }: { deck: Deck; selected: { work: Work; index: number; rect: DOMRect }; run: Run; close: () => void; reduced: boolean; ambient: (color: string) => void; updated: (work: Work, index: number, page: number) => void; revision: number; low: boolean }) {
   const [current, setCurrent] = useState(selected)
   const [page, setPage] = useState(0)
-  const [loaded, setLoaded] = useState(false)
-  const [fullError, setFullError] = useState(false)
   const [fullAttempt, setFullAttempt] = useState(0)
+  const [imageState, setImageState] = useState<{ identity: string; status: 'loaded' | 'error' } | null>(null)
+  const activeImage = useRef('')
+  const imageGeneration = useRef({ key: '', generation: 0 })
+  const [navigationError, setNavigationError] = useState<string | null>(null)
+  const [viewTotal, setViewTotal] = useState<number | null>(null)
   const [, resized] = useState(0)
   useEffect(() => {
     const listener = () => resized(n => n + 1)
@@ -430,57 +433,99 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
   const closeMenu = useCallback(() => setMenu(false), [])
   const sequence = useRef(0)
   const target = useRef(selected.index)
+  const currentRef = useRef(current)
+  currentRef.current = current
   useEffect(() => {
     const token = sequence.current
-    void window.dekki.command({ op: 'works', deck: deck.id, offset: 0, limit: 1, anchor: current.work.id }).then(result => {
-      if (sequence.current !== token) return
+    const identity = current.work.id
+    let canceled = false
+    void window.dekki.command({ op: 'works', deck: deck.id, offset: 0, limit: 1, anchor: identity }).then(result => {
+      if (canceled || sequence.current !== token || currentRef.current.work.id !== identity || target.current !== currentRef.current.index) return
       const data = result as WorkPage
-      if (data.works[0]?.id === current.work.id) {
+      setViewTotal(data.total)
+      if (data.works[0]?.id === identity) {
         target.current = data.offset
-        setCurrent(v => ({ ...v, index: data.offset }))
+        setCurrent(v => ({ ...v, index: data.offset, work: data.works[0] }))
       }
     }).catch(() => {})
-  }, [revision])
+    return () => { canceled = true }
+  }, [revision, current.work.id, deck.id, selected.work.kept])
+  // Keep commands from every surface update selected only after backend confirmation.
+  useEffect(() => {
+    setCurrent(value => value.work.id === selected.work.id && value.work.kept !== selected.work.kept
+      ? { ...value, work: { ...value.work, kept: selected.work.kept } } : value)
+  }, [selected.work.id, selected.work.kept])
 
   const card = useRef<HTMLDivElement>(null)
   const work = current.work
-  useEffect(() => { setFullError(false) }, [work.id, page])
-  useEffect(() => updated(work, current.index, page), [work.id, work.kept, current.index, page])
+  const imageKey = work.id + ':' + page + ':' + fullAttempt
+  if (imageGeneration.current.key !== imageKey) imageGeneration.current = { key: imageKey, generation: imageGeneration.current.generation + 1 }
+  const imageIdentity = imageKey + ':' + imageGeneration.current.generation
+  activeImage.current = imageIdentity
+  const loaded = imageState?.identity === imageIdentity && imageState.status === 'loaded'
+  const fullError = imageState?.identity === imageIdentity && imageState.status === 'error'
+  useLayoutEffect(() => updated(work, current.index, page), [work.id, work.kept, current.index, page])
   const ratio = work.width / work.height
   const width = Math.min(window.innerWidth - 140, (window.innerHeight - 110) * ratio, 1800)
   const height = width / ratio
   const exit = useCallback(() => { if (!exiting) setExiting(true) }, [exiting])
   const navigate = useCallback((delta: number) => {
     if (exiting) setExiting(false)
-    const n = Math.max(0, target.current + delta), token = ++sequence.current
-    target.current = n
-    void window.dekki.command({ op: 'works', deck: deck.id, offset: n, limit: 1 }).then(result => {
-      if (sequence.current !== token) return
-      const data = result as WorkPage, next = data.works[0]
-      if (!next) { target.current = current.index; return }
-      setDirection(delta); setCurrent({ work: next, index: n, rect: current.rect }); setPage(0); setLoaded(false)
-      if (next.palette) ambient(next.palette)
-    }).catch(() => { target.current = current.index })
-  }, [deck.id, current, exiting])
+    const base = currentRef.current
+    const desired = Math.max(0, target.current + delta)
+    if (desired === target.current && delta < 0) return
+    const steps = desired - base.index
+    const token = ++sequence.current
+    target.current = desired
+    setNavigationError(null)
+    void (async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          // Resolve the displayed identity before applying accumulated rapid key presses.
+          const anchor = await window.dekki.command({ op: 'works', deck: deck.id, offset: base.index, limit: 1, anchor: base.work.id }) as WorkPage
+          if (sequence.current !== token) return
+          const present = anchor.works[0]?.id === base.work.id
+          const n = Math.max(0, (present ? anchor.offset : base.index) + steps - (!present && steps > 0 ? 1 : 0))
+          const data = await window.dekki.command({ op: 'works', deck: deck.id, offset: n, limit: 1, revision: anchor.revision }) as WorkPage
+          if (sequence.current !== token) return
+          setViewTotal(data.total)
+          const next = data.works[0]
+          if (!next) { target.current = currentRef.current.index; return }
+          target.current = data.offset
+          setDirection(delta); setCurrent({ work: next, index: data.offset, rect: base.rect }); setPage(0)
+          if (next.palette) ambient(next.palette)
+          return
+        } catch (error) {
+          if (sequence.current !== token) return
+          if (String(error).includes('STALE_REVISION') && attempt < 2) continue
+          target.current = currentRef.current.index
+          setNavigationError('Could not load the next artwork. Try moving again.')
+          return
+        }
+      }
+    })()
+  }, [deck.id, exiting, ambient])
+  useEffect(() => () => { sequence.current++; activeImage.current = '' }, [])
   useEffect(() => {
     const prior = document.activeElement as HTMLElement
     card.current?.focus()
     return () => {
-      if (prior?.isConnected) prior.focus({ preventScroll: true })
-      else document.querySelector<HTMLElement>('.grid-scroll')?.focus({ preventScroll: true })
+      const anchor = Array.from(document.querySelectorAll<HTMLButtonElement>('.grid-scroll .art-open')).find(node => node.dataset.work === currentRef.current.work.id)
+      const destination = anchor || document.querySelector<HTMLElement>('.grid-scroll') || (prior?.isConnected ? prior : null)
+      destination?.focus({ preventScroll: true })
     }
   }, [])
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || (e.target as HTMLElement)?.closest('.panel')) return
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest('.panel, input, textarea, select, [contenteditable="true"]')) return
       if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k', 'Escape'].includes(e.key)) e.preventDefault()
       if (['ArrowRight', 'l'].includes(e.key)) navigate(1)
       if (['ArrowLeft', 'h'].includes(e.key)) navigate(-1)
-      if (['ArrowDown', 'j'].includes(e.key)) { setPage(p => Math.min(work.pages - 1, p + 1)); setLoaded(false) }
-      if (['ArrowUp', 'k'].includes(e.key)) { setPage(p => Math.max(0, p - 1)); setLoaded(false) }
+      if (['ArrowDown', 'j'].includes(e.key)) { setPage(p => Math.min(work.pages - 1, p + 1)) }
+      if (['ArrowUp', 'k'].includes(e.key)) { setPage(p => Math.max(0, p - 1)) }
       if (e.key === 'Escape') exit()
       if (e.key === 'Tab') {
-        const buttons = Array.from(card.current!.querySelectorAll<HTMLElement>('button'))
+        const buttons = Array.from(card.current!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
         const i = buttons.indexOf(document.activeElement as HTMLElement)
         if (e.shiftKey && i <= 0) { e.preventDefault(); buttons.at(-1)?.focus() }
         else if (!e.shiftKey && i === buttons.length - 1) { e.preventDefault(); buttons[0]?.focus() }
@@ -500,7 +545,7 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
     <div ref={card} tabIndex={-1} className="viewer-controls">
       <button className="icon viewer-close" aria-label="Close artwork" onClick={exit}><Icon name="close" /></button>
       <button className="viewer-prev icon" aria-label="Previous artwork" disabled={current.index === 0} onClick={() => navigate(-1)}><Icon name="back" /></button>
-      <button className="viewer-next icon" aria-label="Next artwork" onClick={() => navigate(1)}><span className="reverse"><Icon name="back" /></span></button>
+      <button className="viewer-next icon" aria-label="Next artwork" disabled={viewTotal !== null && current.index >= viewTotal - 1} onClick={() => navigate(1)}><span className="reverse"><Icon name="back" /></span></button>
       <motion.div className="zoom-card" onContextMenu={e => { e.preventDefault(); setMenu(true) }} style={{ width, height }} initial={reduced ? { opacity: 0 } : from}
         animate={exiting ? (reduced ? { opacity: 0 } : to) : { x: 0, y: 0, scale: 1, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 330, damping: 31 }}
@@ -508,15 +553,16 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div key={work.id + ':' + page} className="zoom-image" initial={{ x: reduced ? 0 : direction * 70, opacity: .5 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduced ? 0 : direction * -70, opacity: 0 }} transition={{ duration: .18 }}>
             <Image id={work.id} page={page} title={work.title} />
-            <img key={work.id + ':' + page + ':' + fullAttempt} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => { setLoaded(true); setFullError(false) }} onError={() => setFullError(true)} />
+            <img key={imageIdentity} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'loaded' }) }} onError={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'error' }) }} />
           </motion.div>
         </AnimatePresence>
         <div className="zoom-scrim"><h1>{work.title}</h1><p>{work.artist}</p><div className="zoom-tags">{work.tags.map(t => <span key={t}>{t}</span>)}</div></div>
       </motion.div>
-      <div className="zoom-tools">{fullError && <button onClick={() => { setFullAttempt(n => n + 1); setFullError(false) }}>Retry detail image</button>}<Actions work={work} page={page} run={async c => { const result = await run(c); if (c.op === 'keep') setCurrent(v => ({ ...v, work: { ...v.work, kept: c.value } })); return result }} />
-        {work.pages > 1 && <div className="page-controls"><button disabled={page === 0} onClick={() => { setPage(p => p - 1); setLoaded(false) }}>Previous page</button><span>{page + 1} / {work.pages}</span><button disabled={page === work.pages - 1} onClick={() => { setPage(p => p + 1); setLoaded(false) }}>Next page</button></div>}
+      <div className="zoom-tools">{fullError && <button onClick={() => { setFullAttempt(n => n + 1) }}>Retry detail image</button>}<Actions work={work} page={page} run={run} />
+        {work.pages > 1 && <div className="page-controls"><button disabled={page === 0} onClick={() => { setPage(p => p - 1) }}>Previous page</button><span>{page + 1} / {work.pages}</span><button disabled={page === work.pages - 1} onClick={() => { setPage(p => p + 1) }}>Next page</button></div>}
       </div>
     </div>
+    {navigationError && <div className="error-banner" role="alert"><span>{navigationError}</span><button onClick={() => setNavigationError(null)} aria-label="Dismiss navigation error">Dismiss</button></div>}
     {menu && <Overlay title="Artwork actions" close={closeMenu}><Actions work={work} page={page} run={run} /></Overlay>}
   </motion.div>
 }
@@ -622,6 +668,10 @@ function App() {
   const run = useCallback<Run>(async command => {
     try {
       const result = await window.dekki.command(command)
+      if (command.op === 'keep') {
+        setSelected(value => value?.work.id === command.work ? { ...value, work: { ...value.work, kept: command.value } } : value)
+        setFocusedWork(value => value?.id === command.work ? { ...value, kept: command.value } : value)
+      }
       if (!['suggest', 'works', 'window'].includes(command.op)) await refresh()
       if (command.op === 'copy') setToast('Link copied')
       return result
