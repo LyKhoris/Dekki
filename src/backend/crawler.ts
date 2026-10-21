@@ -100,7 +100,7 @@ export class Crawler {
         const retry = Math.min(3600_000, Math.max(e.retry, 2000 * 2 ** Math.min(attempts, 10)))
         const state = e.kind === 'auth' ? 'needs-login' : e.kind === 'protocol' ? 'error' : 'backoff'
         this.store.db.prepare('UPDATE windows SET retry_at=?,attempts=? WHERE id=?').run(Date.now() + retry, attempts, w.id)
-        this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='paused' THEN state ELSE ? END,reason=? WHERE id=?").run(state, e.message, w.deck)
+        this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='paused' THEN state ELSE ? END,reason=?,freshness=CASE WHEN ?='catchup' THEN 'stale' ELSE freshness END WHERE id=?").run(state, e.message, w.kind, w.deck)
         if (e.kind === 'throttle') this.store.db.prepare("UPDATE windows SET retry_at=max(retry_at,?) WHERE status='pending'").run(Date.now() + retry)
         this.changed()
       }

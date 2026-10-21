@@ -30,3 +30,15 @@ test('opening an unfinished paused Deck preserves explicit pause and historical 
   assert.equal(d.state,'paused');assert.equal(d.completeness,'Indexing');assert.equal(d.freshness,'checking')
  }finally{app.close()}
 })
+async function until(check:()=>Promise<boolean>) { const end=Date.now()+5000;while(Date.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,20))}assert.fail('observable state did not settle') }
+test('failed automatic catch-up retains Complete coverage and cards while reporting stale freshness',async()=>{
+ let requests=0
+ const app=await library(()=>++requests===1?page([1]):new Response('bad',{status:503}))
+ try {
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  await app.run({op:'view',deck})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='error')
+  const d=(await app.snapshot()).decks[0]!
+  assert.equal(d.completeness,'Complete');assert.equal(d.freshness,'stale');assert.equal(d.count,1)
+ }finally{app.close()}
+})
