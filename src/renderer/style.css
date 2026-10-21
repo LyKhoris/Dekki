@@ -67,7 +67,7 @@ main{transition:--ambient 2s ease}
 .edge-button{min-height:42px;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:10px 13px;font-size:12px;color:#ededed}
 .edge-button:hover,.edge-button[aria-expanded=true]{background:#303030}
 .edge-button>svg{width:17px;height:17px;color:#bcbcbc}
-.edge-back>.edge-button{width:42px;padding:10px}
+.edge-back>.edge-button,.edge-browse>.edge-button{width:42px;padding:10px}
 .window-controls{display:flex;align-items:center;padding:2px;border-radius:11px}
 .window-controls>.icon{padding:8px;color:#bcbcbc}
 .window-controls svg{width:17px;height:17px}

@@ -65,7 +65,8 @@ Owner-directed refinement, 2026-10-21:
   indexing text, NEW badges, and persistent filter choices from the grid.
 - Back lives at the upper left. Sort and one Filters trigger live at the lower
   left, with small choice popovers opening upward. Window controls live at the
-  upper right. Settings is reached physically from Home or via the palette.
+  upper right. Settings lives at the bottom left of Home with a toothed gear icon, or is
+  reached via the palette.
 - Reveal each group near its edge, on keyboard focus, or (for Deck browsing
   controls) scroll-up. Tuck controls away while browsing/scrolling down.
 - Groups spring in from their nearest edge with a small stagger and overshoot;

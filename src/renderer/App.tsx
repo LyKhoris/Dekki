@@ -16,7 +16,7 @@ function Icon({ name }: { name: string }) {
     link: <><path d="m10 13 4-4M9 15l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0M15 9l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0" /></>,
     external: <><path d="M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" /></>,
     download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />,
-    settings: <><circle cx="12" cy="12" r="4" /><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2" /></>
+    settings: <><path d="M19.30 9.56L21.85 10.26L21.85 13.74L19.30 14.44L18.89 15.44L20.19 17.74L17.74 20.19L15.44 18.89L14.44 19.30L13.74 21.85L10.26 21.85L9.56 19.30L8.56 18.89L6.26 20.19L3.81 17.74L5.11 15.44L4.70 14.44L2.15 13.74L2.15 10.26L4.70 9.56L5.11 8.56L3.81 6.26L6.26 3.81L8.56 5.11L9.56 4.70L10.26 2.15L13.74 2.15L14.44 4.70L15.44 5.11L17.74 3.81L20.19 6.26L18.89 8.56Z" /><circle cx="12" cy="12" r="3.2" /></>
   }
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || <circle cx="12" cy="12" r="8" />}</svg>
 }
@@ -618,7 +618,7 @@ function App() {
       <EdgeGroup edge="window" visible={edges.window} reduced={reduced}>
         <div className="window-controls">{(['minimize', 'maximize', 'close'] as const).map(action => <button key={action} className="icon" aria-label={action + ' window'} onClick={() => void run({ op: 'window', action })}><Icon name={action} /></button>)}</div>
       </EdgeGroup>
-      {!selected && <EdgeGroup edge="back" visible={edges.back || (!!deck && peek)} reduced={reduced}>
+      {!selected && <EdgeGroup edge={deck ? 'back' : 'browse'} visible={deck ? edges.back || peek : edges.browse} reduced={reduced}>
         {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { setDeckId(null); setPeek(false) }}><Icon name="back" /></button>
           : <button className="icon edge-button" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>}
       </EdgeGroup>}
