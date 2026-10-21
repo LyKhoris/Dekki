@@ -69,19 +69,34 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
+  const [suggestionPhase, setSuggestionPhase] = useState<'idle' | 'tags' | 'counts'>('idle')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const sequence = useRef(0)
   useEffect(() => {
     const current = ++sequence.current
     setSuggestions([])
+    setSuggestionPhase(text.trim() ? 'tags' : 'idle')
     if (!text.trim()) return
     const timer = setTimeout(() => {
-      void window.dekki.command({ op: 'suggest', text: text.trim() }).then(s => { if (sequence.current === current) setSuggestions(s as Suggestion[]) }).catch(() => {
+      void (async () => {
+        const names = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: false }) as Suggestion[]
+        if (sequence.current !== current) return
+        setSuggestions(names)
+        if (names.some(s => s.count === null)) {
+          setSuggestionPhase('counts')
+          const counted = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: true }) as Suggestion[]
+          if (sequence.current === current) setSuggestions(counted)
+        }
+      })().catch(() => {
         if (sequence.current === current) setMessage('Pixiv suggestions unavailable. Saved Decks and recents still work.')
-      })
+      }).finally(() => { if (sequence.current === current) setSuggestionPhase('idle') })
     }, 300)
-    return () => { clearTimeout(timer); sequence.current++ }
+    return () => {
+      clearTimeout(timer); sequence.current++
+      // Invalidate queued aggregate lookups even when input is cleared or closed.
+      void window.dekki.command({ op: 'suggest', text: '', counts: false }).catch(() => {})
+    }
   }, [text])
   const add = (tag: string) => { setTags(old => [...new Set([...old, tag])]); setText(''); setMessage(''); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('input[aria-label="Pixiv tag"]')?.focus()) }
   const search = async (chosen = [...tags, ...text.trim().split(/\s+/).filter(Boolean)]) => {
@@ -100,8 +115,9 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
       <div className="search-submit"><p>Combine tags to find works matching all of them.</p><button disabled={busy || (!tags.length && !text.trim())} className="primary">{busy ? 'Searching…' : 'Build Deck'}</button></div>
     </form>
     {message && <p className="muted" role="status">{message}</p>}
-    <div className="suggestions">{suggestions.map(s => <button key={s.tag} onClick={() => add(s.tag)}><span>{s.tag}</span><small>{s.count === null ? 'Count unavailable' : s.count.toLocaleString() + ' works'}</small></button>)}</div>
-    {!!state.decks.length && <div className="suggestions"><h2>Your Decks</h2>{state.decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
+    {suggestionPhase !== 'idle' && <p className="suggestion-status" role="status">{suggestionPhase === 'tags' ? 'Finding tags…' : 'Counting artworks…'}</p>}
+    <div className="suggestions" aria-busy={suggestionPhase !== 'idle'}>{suggestions.map(s => <button key={s.tag} onClick={() => add(s.tag)}><span>{s.tag}</span><small title={s.count !== null ? 'Pixiv’s public illustration and manga total. Restricted artwork may differ.' : undefined}>{s.count === null ? suggestionPhase === 'counts' ? 'Counting…' : 'Count unavailable' : s.count.toLocaleString() + (s.count === 1 ? ' work' : ' works')}</small></button>)}</div>
+    {state.decks.some(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())) && <div className="suggestions"><h2>Your Decks</h2>{state.decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
     {!!state.recents.length && <div className="suggestions"><h2>Recent searches</h2>{state.recents.slice(0, 8).map(r => <button key={r} onClick={() => { setTags(r.split(' + ')); setText('') }}>{r}<small>Use tags</small></button>)}</div>}
   </>
 }

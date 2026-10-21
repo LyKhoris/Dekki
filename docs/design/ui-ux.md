@@ -197,8 +197,17 @@ controls or sidebar.
 Suggestions must retrieve actual per-tag illustration/manga artwork totals and
 show them beside each tag, ordered top-to-bottom from most artwork to least.
 Known zero is distinct from an unavailable count; genuinely unknown totals sort
-after known totals with deterministic ties. Reading only an absent autocomplete
-field and displaying every count unavailable is an open implementation gap,
-tracked by release ticket #25. Count retrieval must be bounded, debounced,
+after known totals with deterministic ties. The mobile autocomplete supplies names; bounded overview queries obtain public
+illustration-plus-manga totals. Names appear first while totals load, then the
+counted list sorts by descending total; repeat queries use cached counts. Restricted
+artwork may differ from these public totals. Clearing/closing search invalidates
+queued lookups. Release evidence is tracked by #25. Count retrieval must be bounded, debounced,
 cached/canceled or stale-ignored and share the API pacing policy, without crawling
 suggested tags or substituting local indexed membership for Pixiv totals.
+
+Settings polish uses one grid for the account and preference rows. Buttons,
+selects and cache inputs share a 36 px height, border and control column; the
+small switch shares their right edge. Section headings are quieter than setting
+labels. The account uses plain Pixiv/Connected text without a decorative icon or
+repeated readiness copy. Initial dialog focus avoids an ornamental ring around
+Close; Tab still reaches the close control and the rest of the focus trap.

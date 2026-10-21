@@ -154,8 +154,9 @@ also requires consistent signing. Do not describe unsigned builds as frictionles
 consumer releases. Project license selection remains with the owner; Inter's OFL
 is retained in the package.
 
-Build/typecheck/package commands are implementation evidence. No product test
-suite or comparison corpus has been introduced. The owner completed Pixiv login
+Build/typecheck/package commands are implementation evidence. Focused tag-suggestion
+command checks use fake external adapters; the retired suites/comparison corpus
+have not been restored. The owner completed Pixiv login
 and a real first search on Linux; development and unpacked-package reopen retained
 the session/Deck and loaded thumbnails after the Linux Wasm fix. This is not a
 Windows/macOS installation journey or an Intel UHD performance check. Follow the release spec’s validation policy
