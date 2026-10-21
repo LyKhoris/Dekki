@@ -42,12 +42,16 @@ test('failed automatic catch-up retains Complete coverage and cards while report
   assert.equal(d.completeness,'Complete');assert.equal(d.freshness,'stale');assert.equal(d.count,1)
  }finally{app.close()}
 })
-test('catch-up runs before unfinished history, deduplicates arrivals and resumes the exact saved offset',async()=>{
+test('after restart catch-up runs before unfinished history, deduplicates arrivals and resumes the exact saved offset',async()=>{
  const urls:URL[]=[]
- const app=await library(url=>{urls.push(url);return urls.length===1?page([1,2],30):urls.length===2?page([2,3]):page([4])})
+ const response=(url:URL)=>{urls.push(url);return urls.length===1?page([1,2],30):urls.length===2?page([2,3]):page([4])}
+ let app=await library(response)
  try{
   const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
   await app.run({op:'job',deck,action:'pause'})
+  const directory=app.directory;app.close(true)
+  app=await library(response,directory)
+  assert.equal((await app.snapshot()).decks[0]!.state,'paused')
   await app.run({op:'search',tags:['example']})
   await app.run({op:'job',deck,action:'resume'})
   await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
@@ -124,5 +128,29 @@ test('catch-up appends genuinely new membership to Custom order and preserves vi
   const result=await app.run({op:'works',deck,offset:0,limit:20}) as any
   assert.deepEqual(result.works.map((w:any)=>w.id),['1','2','3'])
   assert.deepEqual(result.works.filter((w:any)=>w.isNew).map((w:any)=>w.id),['3'])
+ }finally{app.close()}
+})
+test('offline paging preserves cards and resumes its committed offset automatically after backoff',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.now()})
+ const offsets:string[]=[]
+ const app=await library(url=>{offsets.push(url.searchParams.get('offset')!);if(offsets.length===1)return page([1],30);if(offsets.length===2)throw new TypeError('offline');return page([2])})
+ try{
+  await app.run({op:'search',tags:['example']})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
+  assert.equal((await app.snapshot()).decks[0]!.count,1)
+  t.mock.timers.tick(120000)
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
+  assert.deepEqual(offsets,['0','30','30']);assert.equal((await app.snapshot()).decks[0]!.count,2)
+ }finally{app.close()}
+})
+test('opening a Deck cannot clear a login failure or destroy its saved page checkpoint',async()=>{
+ let calls=0
+ const app=await library(()=>++calls===1?page([1],30):calls===2?new Response('',{status:401}):page([2]))
+ try{
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='needs-login')
+  await app.run({op:'view',deck})
+  const d=(await app.snapshot()).decks[0]!
+  assert.equal(d.state,'needs-login');assert.equal(d.completeness,'Indexing');assert.equal(d.count,1);assert.match(d.reason||'',/sign in/i)
  }finally{app.close()}
 })
