@@ -22,12 +22,12 @@ function Icon({ name }: { name: string }) {
 }
 function Overlay({ title, close, children, wide = false, variant = '' }: { title: string; close: () => void; children: React.ReactNode; wide?: boolean; variant?: string }) {
   const ref = useRef<HTMLDivElement>(null)
+  const prior = useRef(document.activeElement as HTMLElement | null)
   useEffect(() => {
-    const prior = document.activeElement as HTMLElement
     const node = ref.current!
     const focusables = () => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(e => !e.hasAttribute('disabled'))
     if (variant === 'settings-panel') node.focus({ preventScroll: true })
-    else (node.querySelector('[autofocus]') as HTMLElement || focusables()[0])?.focus()
+    else if (!node.contains(document.activeElement)) (node.querySelector('[autofocus]') as HTMLElement || focusables()[0])?.focus()
     const trap = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); close() }
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement
@@ -43,9 +43,9 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
       }
     }
     node.addEventListener('keydown', trap)
-    return () => { node.removeEventListener('keydown', trap); prior?.focus() }
+    return () => { node.removeEventListener('keydown', trap); if (prior.current?.isConnected) prior.current.focus({ preventScroll: true }) }
   }, [close, variant])
-  return <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
+  return <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
     <motion.div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={['panel', wide ? 'wide' : '', variant].filter(Boolean).join(' ')} initial={{ y: 18, scale: .97 }} animate={{ y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 32 }}>
       <header><h1>{title}</h1><button className="icon" onClick={close} aria-label={'Close ' + title}><Icon name="close" /></button></header>
       {children}
