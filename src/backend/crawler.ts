@@ -105,7 +105,7 @@ export class Crawler {
       if (w && !this.stopped) {
         const e = error instanceof RemoteError ? error : new RemoteError('protocol', 'Indexing stopped after an unexpected response. Progress is preserved.')
         const attempts = w.attempts + 1
-        const retry = Math.min(3600_000, Math.max(e.retry, 2000 * 2 ** Math.min(attempts, 10)))
+        const retry = Math.max(e.retry, Math.min(3600_000, 2000 * 2 ** Math.min(attempts, 10)))
         const state = e.kind === 'auth' ? 'needs-login' : e.kind === 'protocol' ? 'error' : 'backoff'
         this.store.db.prepare('UPDATE windows SET retry_at=?,attempts=? WHERE id=?').run(Date.now() + retry, attempts, w.id)
         this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='paused' THEN state ELSE ? END,reason=?,freshness=CASE WHEN ?='catchup' THEN 'stale' ELSE freshness END WHERE id=?").run(state, e.message, w.kind, w.deck)

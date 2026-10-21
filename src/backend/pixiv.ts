@@ -25,7 +25,7 @@ export class Pixiv {
   private suggestions = new Map<string, { names: string[]; expires: number }>()
   private counts = new Map<string, { count: number | null; expires: number }>()
   session = 'Signed out'
-  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO) {}
+  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO, private backoff?: { read: () => number; write: (until: number) => void }) {}
   private async token(params: Record<string, string>, generation = this.generation) {
     const time = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00')
     let response: Response
@@ -85,6 +85,7 @@ export class Pixiv {
   }
   private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
     if (!valid()) return { tags: [] }
+    this.blockedUntil = Math.max(this.blockedUntil, this.backoff?.read() || 0)
     if (Date.now() < this.blockedUntil) throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
     if (!web && !this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
     if (!web && Date.now() > this.expires - 120_000) await this.restore()
@@ -108,6 +109,7 @@ export class Pixiv {
       const seconds = Number(hint)
       const retry = hint ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now()) : 60_000
       this.blockedUntil = Date.now() + Math.max(1000, retry || 60_000)
+      this.backoff?.write(this.blockedUntil)
       throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
     }
     if (!response.ok) throw new RemoteError('protocol', 'Pixiv request failed (' + response.status + '). Progress is preserved.')

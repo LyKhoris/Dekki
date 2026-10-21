@@ -13,7 +13,7 @@ export class Store {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     const version = this.db.pragma('user_version', { simple: true }) as number
-    if (version > 4) throw Error('This library requires a newer Dekki')
+    if (version > 5) throw Error('This library requires a newer Dekki')
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -77,10 +77,17 @@ export class Store {
         ALTER TABLE windows ADD COLUMN kind TEXT NOT NULL DEFAULT 'history';
         PRAGMA user_version = 4;`)
     })()
+    if (version < 5) this.db.transaction(() => {
+      this.db.exec(`CREATE TABLE account_backoff (id INTEGER PRIMARY KEY CHECK(id=1), until INTEGER NOT NULL);
+        INSERT INTO account_backoff VALUES (1,0);
+        PRAGMA user_version = 5;`)
+    })()
     this.db.prepare("UPDATE decks SET freshness='stale' WHERE freshness='checking'").run()
     this.db.prepare("UPDATE decks SET state='queued' WHERE state='running'").run()
     this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
+  backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }
+  setBackoff(until: number) { this.db.prepare('UPDATE account_backoff SET until=max(until,?) WHERE id=1').run(until) }
   preferences(): Preferences {
     const row = this.db.prepare("SELECT value FROM preferences WHERE key='app'").get() as { value: string } | undefined
     return row ? { ...defaults, ...JSON.parse(row.value) } : { ...defaults }
