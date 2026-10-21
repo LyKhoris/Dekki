@@ -127,18 +127,20 @@ export class Pixiv {
     if (!names) {
       const data = await this.call('/v2/search/autocomplete', { word: text, merge_plain_keyword_results: 'true' }, valid)
       if (!valid() || !Array.isArray(data.tags)) return []
-      names = [...new Set<string>(data.tags.filter((t: any) => typeof t.name === 'string' && t.name.trim()).map((t: any) => t.name))].slice(0, 6)
+      names = [...new Set<string>(data.tags.filter((t: any) => typeof t.name === 'string' && t.name.trim()).map((t: any) => t.name))].slice(0, 12)
       this.suggestions.delete(text)
       this.suggestions.set(text, { names, expires: Date.now() + 60_000 })
       while (this.suggestions.size > 32) this.suggestions.delete(this.suggestions.keys().next().value!)
     }
     const results: { tag: string; count: number | null }[] = []
     let sourceUnavailable = false
+    let lookups = 0
     for (const tag of names) {
       if (!valid()) return []
       const cached = this.counts.get(tag)
       let count = cached && cached.expires > Date.now() ? cached.count : null
-      if (counts && (!cached || cached.expires <= Date.now()) && !sourceUnavailable) {
+      if (counts && (!cached || cached.expires <= Date.now()) && !sourceUnavailable && lookups < 6) {
+        lookups++
         try {
           // Pixiv's own search overview exposes separate illustration and manga
           // totals. Ignore novels/collections and never infer totals from samples.

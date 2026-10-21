@@ -35,15 +35,15 @@ test('suggest command returns actual illustration plus manga totals, zero and de
   ])
 })
 
-test('settled suggestions have a six-tag request bound and reuse cached real totals', async () => {
+test('settled suggestions have a six-lookup request bound while retaining additional suggestions and reuse cached real totals', async () => {
   const tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
   const totals = Object.fromEntries(tags.map(tag => [tag, { illust: { total: 2 }, manga: { total: 1 } }]))
   const { api, query, requests } = harness(tags, totals)
   await api.authorize('fake-code', 'fake-verifier')
-  assert.equal((await query('first') as unknown[]).length, 6)
+  assert.equal((await query('first') as unknown[]).length, 7)
   assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 6)
   await query('second')
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 6)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 7)
   assert.ok(requests.every(path => !path.includes('/search/artworks/')))
 })
 
