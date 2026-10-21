@@ -113,7 +113,7 @@ no private token/cache/schema assertion is introduced. The indexing command chec
 requests, saturated Partial coverage, catch-up failure, account backoff, explicit
 pause, offline recovery and NEW/Custom persistence. They use the same seam and
 disposable SQLite; the offline case substitutes Date as the external clock.
-To run the three focused files:
+To run the four focused files:
 
 ```sh
 ./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts tests/indexing.test.ts tests/curation.test.ts
