@@ -26,7 +26,8 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     const prior = document.activeElement as HTMLElement
     const node = ref.current!
     const focusables = () => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(e => !e.hasAttribute('disabled'))
-    ;(node.querySelector('[autofocus]') as HTMLElement || focusables()[0])?.focus()
+    if (variant === 'settings-panel') node.focus({ preventScroll: true })
+    else (node.querySelector('[autofocus]') as HTMLElement || focusables()[0])?.focus()
     const trap = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); close() }
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement
@@ -43,9 +44,9 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     }
     node.addEventListener('keydown', trap)
     return () => { node.removeEventListener('keydown', trap); prior?.focus() }
-  }, [close])
+  }, [close, variant])
   return <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-    <motion.div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={['panel', wide ? 'wide' : '', variant].filter(Boolean).join(' ')} initial={{ y: 18, scale: .97 }} animate={{ y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 32 }}>
+    <motion.div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={['panel', wide ? 'wide' : '', variant].filter(Boolean).join(' ')} initial={{ y: 18, scale: .97 }} animate={{ y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 32 }}>
       <header><h1>{title}</h1><button className="icon" onClick={close} aria-label={'Close ' + title}><Icon name="close" /></button></header>
       {children}
     </motion.div>
@@ -124,14 +125,11 @@ function Settings({ state, run }: { state: Snapshot; run: Run }) {
   }
   return <div className="settings">
     <section className="settings-section account-section" aria-labelledby="account-heading">
-      <h2 id="account-heading">Pixiv account</h2>
-      <div className="account-row">
-        <div className="account-identity">
-          <span className="account-icon" aria-hidden="true"><Icon name="external" /></span>
-          <div><h3>{connected ? 'Connected to Pixiv' : 'Connect your Pixiv account'}</h3><p>{connected ? 'You’re ready to search and build Decks.' : 'Search tags and save artwork in Decks.'}</p></div>
-        </div>
-        {connected ? <button className="setting-control" onClick={() => void run({ op: 'logout' })}>Sign out</button>
-          : <button className="primary" disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in to Pixiv'}</button>}
+      <h2 id="account-heading">Account</h2>
+      <div className="setting-row account-row">
+        <div className="setting-copy"><span className="setting-label">Pixiv</span><p>{connected ? 'Connected' : 'Sign in to search for artwork.'}</p></div>
+        <div className="setting-control">{connected ? <button className="setting-action" onClick={() => void run({ op: 'logout' })}>Sign out</button>
+          : <button className="setting-action primary" disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in to Pixiv'}</button>}</div>
       </div>
       {!connected && <button className="text-button login-help" aria-expanded={fallback} onClick={() => setFallback(!fallback)}>Trouble signing in?</button>}
       {fallback && !connected && <div className="fallback">
@@ -152,19 +150,19 @@ function Settings({ state, run }: { state: Snapshot; run: Run }) {
     <section className="settings-section" aria-labelledby="appearance-heading">
       <h2 id="appearance-heading">Motion & effects</h2>
       <div className="setting-row">
-        <div className="setting-copy"><label htmlFor="visual-effects">Visual effects</label><p>Automatic adapts effects to your computer.</p></div>
+        <div className="setting-copy"><label htmlFor="visual-effects">Visual effects</label><p>Automatic balances effects and performance.</p></div>
         <div className="setting-control"><select id="visual-effects" value={p.effects} onChange={e => preference({ effects: e.target.value as Preferences['effects'] })}><option value="auto">Automatic</option><option value="low">Low effects</option><option value="full">Full effects</option></select></div>
       </div>
       <div className="setting-row">
-        <div className="setting-copy"><label htmlFor="reduced-motion">Reduce motion</label><p>Your system’s reduced motion preference always applies.</p></div>
+        <div className="setting-copy"><label htmlFor="reduced-motion">Reduce motion</label><p>Less movement when opening and browsing artwork.</p></div>
         <div className="setting-control"><input id="reduced-motion" className="setting-switch" type="checkbox" role="switch" checked={p.reducedMotion} onChange={e => preference({ reducedMotion: e.target.checked })} /></div>
       </div>
     </section>
     <section className="settings-section" aria-labelledby="storage-heading">
       <h2 id="storage-heading">Storage</h2>
       <div className="setting-row">
-        <div className="setting-copy"><label htmlFor="cache-size">Image cache</label><p>Space for artwork you browse. Older cached images are cleared automatically.</p></div>
-        <div className="setting-control"><div className="unit-input"><input id="cache-size" type="number" min=".1" max="1024" step=".5" value={cacheInput} onChange={e => setCacheInput(e.target.value)} onBlur={commitCache} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /><span>GiB</span></div></div>
+        <div className="setting-copy"><label htmlFor="cache-size">Image cache</label><p>Older cached images are cleared to stay within this limit.</p></div>
+        <div className="setting-control"><div className="unit-input"><input id="cache-size" type="number" min=".1" max="1024" step=".1" value={cacheInput} onChange={e => setCacheInput(e.target.value)} onBlur={commitCache} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /><span>GiB</span></div></div>
       </div>
       <p className="storage-note">Kept artwork stays saved, even when it exceeds this limit.</p>
     </section>
