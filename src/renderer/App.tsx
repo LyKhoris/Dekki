@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react'
+import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import type { Command, HostCommand, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort } from '../shared/contract'
 import { defaults, sorts } from '../shared/contract'
 
@@ -8,6 +8,7 @@ const initial: Snapshot = { revision: 0, decks: [], preferences: defaults, recen
 const labels: Record<Sort, string> = { popular: 'Popular', newest: 'Newest', oldest: 'Oldest', views: 'Views', custom: 'Custom' }
 function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
+    check: <path d="m5 12 4 4 10-10" />, sort: <><path d="M4 6h16M4 12h11M4 18h6" /></>, filters: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="currentColor" /><circle cx="15" cy="17" r="2" fill="currentColor" /></>, activity: <path d="M3 12h4l3-7 4 14 3-7h4" />, forward: <path d="m10 6 6 6-6 6" />,
     plus: <path d="M12 5v14M5 12h14" />, back: <path d="m14 5-7 7 7 7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />, minimize: <path d="M5 12h14" />,
     maximize: <rect x="5" y="5" width="14" height="14" rx="1" />,
@@ -165,7 +166,7 @@ function Settings({ state, run }: { state: Snapshot; run: Run }) {
         <div className="setting-copy"><label htmlFor="cache-size">Image cache</label><p>Space for artwork you browse. Older cached images are cleared automatically.</p></div>
         <div className="setting-control"><div className="unit-input"><input id="cache-size" type="number" min=".1" max="1024" step=".5" value={cacheInput} onChange={e => setCacheInput(e.target.value)} onBlur={commitCache} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /><span>GiB</span></div></div>
       </div>
-      <p className="storage-note">Kept artwork and downloaded Decks stay saved, even when they exceed this limit.</p>
+      <p className="storage-note">Kept artwork stays saved, even when it exceeds this limit.</p>
     </section>
   </div>
 }
@@ -208,7 +209,7 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
     let last = el.scrollTop
     const scroll = () => {
       setDealing(false)
-      if (el.scrollTop < last) el.dispatchEvent(new CustomEvent('dekki-reveal', { bubbles: true }))
+      el.dispatchEvent(new CustomEvent(el.scrollTop < last ? 'dekki-reveal' : 'dekki-hide', { bubbles: true }))
       last = el.scrollTop
       setViewport(v => ({ ...v, scroll: el.scrollTop }))
     }
@@ -319,7 +320,6 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
           </button>
           {work.pages > 1 && <span className="page-badge">{work.pages} pages</span>}
           {work.height / work.width > 3 && <span className="tall-badge">Tall</span>}
-          {work.isNew && <span className="new-badge">NEW</span>}
           <div className="card-hover"><span>{work.bookmarks.toLocaleString()} bookmarks</span><Actions work={work} run={run} /></div>
         </motion.article>)}
       </div>
@@ -435,19 +435,96 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
     {menu && <Overlay title="Artwork actions" close={closeMenu}><Actions work={work} page={page} run={run} /></Overlay>}
   </motion.div>
 }
+function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse' | 'activity'; reduced: boolean; children: React.ReactNode }) {
+  const [focused, setFocused] = useState(false)
+  const shown = visible || hold || focused
+  const offset = edge === 'browse' || edge === 'activity' ? 36 : -36
+  return <motion.div className={'edge-group edge-' + edge} initial={false} animate={shown ? 'shown' : 'hidden'}
+    variants={{
+      shown: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', stiffness: 420, damping: 24, staggerChildren: reduced ? 0 : .045 } },
+      hidden: { opacity: 0, y: reduced ? 0 : offset, scale: reduced ? 1 : .94, transition: { type: 'spring', stiffness: 460, damping: 32 } }
+    }}
+    style={{ pointerEvents: shown ? 'auto' : 'none' }}
+    onFocusCapture={() => setFocused(true)} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false) }}>
+    {children}
+  </motion.div>
+}
+function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: boolean; reduced: boolean; filter: (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => void }) {
+  const [panel, setPanel] = useState<'sort' | 'filters' | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const close = () => { setPanel(null); trigger.current?.focus() }
+  useEffect(() => {
+    if (!panel) return
+    const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setPanel(null) }
+    document.addEventListener('pointerdown', outside)
+    root.current?.querySelector<HTMLElement>('.browse-popover button, .browse-popover input')?.focus()
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [panel])
+  const toggle = (next: 'sort' | 'filters', button: HTMLButtonElement) => { trigger.current = button; setPanel(p => p === next ? null : next) }
+  const item = { shown: { y: 0, opacity: 1 }, hidden: { y: reduced ? 0 : 10, opacity: 0 } }
+  return <EdgeGroup edge="browse" visible={visible} hold={!!panel} reduced={reduced}>
+    <div ref={root} className="browse-tools" onKeyDown={e => {
+      if (!panel) return
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return }
+      const directions: Record<string, number> = { ArrowDown: 1, j: 1, ArrowRight: 1, l: 1, ArrowUp: -1, k: -1, ArrowLeft: -1, h: -1 }
+      if (e.key in directions) {
+        const items = Array.from(root.current!.querySelectorAll<HTMLElement>('.browse-popover button, .browse-popover input'))
+        const index = items.indexOf(document.activeElement as HTMLElement)
+        e.preventDefault(); e.stopPropagation()
+        items[(index + directions[e.key] + items.length) % items.length]?.focus()
+      }
+    }}>
+      <AnimatePresence>{panel && <motion.div key="options" id="browse-options" role="dialog" aria-label={panel === 'sort' ? 'Sort artwork' : 'Filter artwork'} className="browse-popover"
+        initial={{ opacity: 0, y: reduced ? 0 : 12, scale: reduced ? 1 : .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: reduced ? 0 : 8, pointerEvents: 'none' }}
+        onBlur={e => { if (!root.current?.contains(e.relatedTarget)) setPanel(null) }}>
+        {panel === 'sort' ? <div className="sort-options" role="group" aria-label="Sort order">{sorts.map(sort => <button key={sort} aria-pressed={deck.sort === sort} onClick={() => { filter({ sort }); close() }}><span>{labels[sort]}</span>{deck.sort === sort && <Icon name="check" />}</button>)}</div>
+          : <div className="filter-options"><label><span>Include R-18</span><input type="checkbox" checked={deck.adult} onChange={e => filter({ adult: e.target.checked })} /></label><label><span>Show kept</span><input type="checkbox" checked={deck.kept} onChange={e => filter({ kept: e.target.checked })} /></label></div>}
+      </motion.div>}</AnimatePresence>
+      <div className="browse-triggers">
+        <motion.button variants={item} className="edge-button" aria-label={'Sort artwork: ' + labels[deck.sort]} aria-haspopup="dialog" aria-expanded={panel === 'sort'} aria-controls={panel === 'sort' ? 'browse-options' : undefined} onClick={e => toggle('sort', e.currentTarget)}><Icon name="sort" /><span>{labels[deck.sort]}</span></motion.button>
+        <motion.button variants={item} className="edge-button" aria-label="Filters" aria-haspopup="dialog" aria-expanded={panel === 'filters'} aria-controls={panel === 'filters' ? 'browse-options' : undefined} onClick={e => toggle('filters', e.currentTarget)}><Icon name="filters" /><span>Filters</span>{(deck.adult || deck.kept) && <span className="filter-dot" aria-label="Filters active" />}</motion.button>
+      </div>
+    </div>
+  </EdgeGroup>
+}
+function Activity({ state, run, open, signIn }: { state: Snapshot; run: Run; open: (id: string) => void; signIn: () => void }) {
+  return <div className="activity-list">{!state.decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{state.decks.map(d => {
+    const active = ['running', 'queued', 'backoff'].includes(d.state)
+    const status = d.state === 'running' ? 'Indexing' : d.state === 'queued' ? 'Waiting to index' : d.state === 'backoff' ? 'Waiting to retry automatically' : d.state === 'paused' ? 'Paused' : d.state === 'needs-login' ? 'Sign in to continue' : d.state === 'error' ? 'Needs attention' : d.completeness === 'Partial' ? 'Partial index' : 'Up to date'
+    return <section key={d.id}>
+      <div className="activity-summary"><button className="activity-deck" onClick={() => open(d.id)}>{d.name}<Icon name="forward" /></button><p>{d.count.toLocaleString()} works{d.newCount > 0 && <span>{d.newCount.toLocaleString()} new</span>}</p></div>
+      <div className="activity-state"><span className={'activity-status ' + (active ? 'working' : '')}>{status}</span>
+        {active && <button onClick={() => void run({ op: 'job', deck: d.id, action: 'pause' })}>Pause</button>}
+        {(d.state === 'paused' || d.state === 'error') && <button onClick={() => void run({ op: 'job', deck: d.id, action: 'resume' })}>{d.state === 'error' ? 'Retry' : 'Resume'}</button>}
+        {d.state === 'needs-login' && <button onClick={signIn}>Sign in</button>}
+      </div>
+      {d.reason && <p className="activity-reason">{d.reason}</p>}
+    </section>
+  })}</div>
+}
+
 function App() {
   const [state, setState] = useState<Snapshot>(initial)
   const [deckId, setDeckId] = useState<string | null>(null)
-  const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'queue' | 'login-error' | null>(null)
+  const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | null>(null)
   const [selected, setSelected] = useState<{ work: Work; index: number; rect: DOMRect; page?: number; instance: number } | null>(null)
   const [focusedWork, setFocusedWork] = useState<Work | null>(null)
   const [loginError, setLoginError] = useState('')
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
   const [ambient, setAmbient] = useState('transparent')
-  const [chrome, setChrome] = useState(false)
+  const [edges, setEdges] = useState({ back: false, window: false, browse: false, activity: false })
+  const [peek, setPeek] = useState(false)
   const [paletteText, setPaletteText] = useState('')
-  const systemReduced = useReducedMotion()
+  const [systemReduced, setSystemReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  useEffect(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setSystemReduced(preference.matches)
+    preference.addEventListener('change', update)
+    update()
+    return () => preference.removeEventListener('change', update)
+  }, [])
   const reduced = !!systemReduced || state.preferences.reducedMotion
   const low = state.preferences.effects === 'low' || (state.preferences.effects === 'auto' && navigator.hardwareConcurrency <= 4)
   const deck = state.decks.find(d => d.id === deckId)
@@ -467,12 +544,15 @@ function App() {
   const updateViewer = useCallback((work: Work, index: number, page: number) => setSelected(v => v ? { ...v, work, index, page } : v), [])
   const closeViewer = useCallback(() => setSelected(null), [])
   const open = useCallback((id: string) => {
-    setOverlay(null); setDeckId(id); setSelected(null); setFocusedWork(null)
+    setOverlay(null); setDeckId(id); setSelected(null); setFocusedWork(null); setPeek(false)
     void run({ op: 'view', deck: id })
   }, [run])
   useEffect(() => {
     void refresh()
-    const reveal = () => { setChrome(true); setTimeout(() => setChrome(false), 2200) }
+    let peekTimer: ReturnType<typeof setTimeout> | undefined
+    const reveal = () => { clearTimeout(peekTimer); setPeek(true); peekTimer = setTimeout(() => setPeek(false), 2200) }
+    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false, activity: false }) }
+    document.addEventListener('dekki-hide', hide)
     document.addEventListener('dekki-reveal', reveal)
     let timer: ReturnType<typeof setTimeout> | undefined
     const unsubscribe = window.dekki.subscribe(event => {
@@ -480,8 +560,11 @@ function App() {
       if ('error' in event) { setError(event.error); return }
       if (!timer) timer = setTimeout(() => { timer = undefined; void refresh() }, 750)
     })
-    return () => { unsubscribe(); clearTimeout(timer); document.removeEventListener('dekki-reveal', reveal) }
+    return () => { unsubscribe(); clearTimeout(timer); clearTimeout(peekTimer); document.removeEventListener('dekki-reveal', reveal); document.removeEventListener('dekki-hide', hide) }
   }, [refresh])
+  useEffect(() => {
+    if (deck?.reason && ['error', 'needs-login'].includes(deck.state)) setError(deck.reason)
+  }, [deck?.id, deck?.state, deck?.reason])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t) }, [toast])
   useEffect(() => {
     if (deck || selected) return
@@ -514,13 +597,9 @@ function App() {
     { label: 'Build a new Deck', action: () => setOverlay('search') },
     { label: 'Go Home', action: () => { setOverlay(null); setSelected(null); setDeckId(null) } },
     { label: 'Settings & Pixiv sign-in', action: () => setOverlay('settings') },
-    { label: 'Indexing & download queue', action: () => setOverlay('queue') },
+    { label: 'Activity', action: () => setOverlay('activity') },
     { label: 'Keyboard shortcuts', action: () => setOverlay('help') },
     ...state.decks.map(d => ({ label: 'Open ' + d.name, action: () => open(d.id) })),
-    ...(deck ? [
-      { label: 'Refresh this Deck', action: () => { void run({ op: 'job', deck: deck.id, action: 'refresh' }); setOverlay(null) } },
-      { label: 'Download this Deck', action: () => { void run({ op: 'download', deck: deck.id, action: 'start' }); setOverlay(null) } }
-    ] : []),
     ...(actionWork ? [
       { label: actionWork.kept ? 'Unkeep artwork' : 'Keep artwork', action: () => { void run({ op: 'keep', work: actionWork.id, value: !actionWork.kept }); setOverlay(null) } },
       ...(['external', 'copy', 'save'] as const).map((op, i) => ({
@@ -530,25 +609,22 @@ function App() {
     ] : [])
   ]
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'} transition={{ type: 'spring', stiffness: 350, damping: 28 }}>
-    <main className={low ? 'low-effects' : ''} style={{ '--ambient': ambient } as React.CSSProperties} onPointerMove={e => setChrome(e.clientY < 100)}>
+    <main className={low ? 'low-effects' : ''} style={{ '--ambient': ambient } as React.CSSProperties} onPointerMove={e => {
+      const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300, activity: e.clientY > window.innerHeight - 100 && Math.abs(e.clientX - window.innerWidth / 2) < 110 }
+      setEdges(old => Object.keys(next).every(k => next[k as keyof typeof next] === old[k as keyof typeof old]) ? old : next)
+    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false, activity: false })}>
       <div className="ambient" aria-hidden="true" hidden={ambient === 'transparent'} />
-      <div className={'window-chrome ' + (chrome ? 'visible' : '')}>
-        <div className="drag-region" />
-        <button className="icon" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>
-        {(['minimize', 'maximize', 'close'] as const).map(action => <button key={action} className="icon" aria-label={action + ' window'} onClick={() => void run({ op: 'window', action })}><Icon name={action} /></button>)}
-      </div>
+      <div className="window-drag" />
+      <EdgeGroup edge="window" visible={edges.window} reduced={reduced}>
+        <div className="window-controls">{(['minimize', 'maximize', 'close'] as const).map(action => <button key={action} className="icon" aria-label={action + ' window'} onClick={() => void run({ op: 'window', action })}><Icon name={action} /></button>)}</div>
+      </EdgeGroup>
+      {!selected && <EdgeGroup edge="back" visible={edges.back || (!!deck && peek)} reduced={reduced}>
+        {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { setDeckId(null); setPeek(false) }}><Icon name="back" /></button>
+          : <button className="icon edge-button" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>}
+      </EdgeGroup>}
       {deck ? <>
         <Grid key={deck.id} onFocused={setFocusedWork} deck={deck} revision={state.revision} run={run} ambient={setAmbient} open={(work, index, rect) => setSelected({ work, index, rect, instance: Date.now() })} />
-        <div className={'deck-chrome ' + (chrome ? 'visible' : '')}>
-          <div className="deck-heading"><button className="icon" aria-label="Go Home" onClick={() => setDeckId(null)}><Icon name="back" /></button><div><h1>{deck.name}</h1><p>{deck.completeness === 'Complete' ? 'Complete' : deck.completeness === 'Partial' ? 'Partial' : 'Provisional'} · {deck.count.toLocaleString()} works <span className="job-state">{deck.state}</span></p></div>
-            <button onClick={() => void run({ op: 'job', deck: deck.id, action: 'refresh' })}>Refresh</button>
-            <button onClick={() => void run({ op: 'job', deck: deck.id, action: deck.state === 'paused' || deck.state === 'error' || deck.state === 'needs-login' ? 'resume' : 'pause' })}>{['paused', 'error', 'needs-login'].includes(deck.state) ? 'Resume' : 'Pause'}</button>
-            <button onClick={() => void run({ op: 'download', deck: deck.id, action: deck.downloadState === 'running' ? 'cancel' : 'start' })}>{deck.downloadState === 'running' ? 'Cancel download' : deck.downloadState === 'complete' ? 'Downloaded' : 'Download Deck'}</button>
-          </div>
-          <div className="filter-row"><button className="chip" onClick={() => setOverlay('queue')}>Queue</button><select aria-label="Deck sort" value={deck.sort} onChange={e => filter({ sort: e.target.value as Sort })}>{sorts.map(s => <option key={s} value={s}>{labels[s]}</option>)}</select><label className="chip"><input type="checkbox" checked={deck.adult} onChange={e => filter({ adult: e.target.checked })} />Include R-18</label><label className="chip"><input type="checkbox" checked={deck.kept} onChange={e => filter({ kept: e.target.checked })} />Show kept</label>{deck.newCount > 0 && <small>{deck.newCount.toLocaleString()} new since your last visit</small>}</div>
-          {deck.reason && <p className="deck-reason" role="status">{deck.reason}</p>}
-          {deck.downloadState !== 'none' && <p className="deck-reason">Offline download: {deck.downloadState} · {deck.downloaded} / {deck.downloadTotal} files. {deck.downloadError}</p>}
-        </div>
+        {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
       </> : <div className="home">
         <div className="deck-row" onKeyDown={e => {
           const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(':scope > button'))
@@ -563,11 +639,12 @@ function App() {
         </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => setOverlay('search')} aria-label="Build a new Deck" whileHover={{ y: -3 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
         {state.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p><button className="text-button" onClick={() => state.session === 'Signed in' ? setOverlay('settings') : void run({ op: 'login', browser: false })}>{state.session === 'Signed in' ? 'Account & settings' : 'Sign in to Pixiv'}</button></div>}
       </div>}
+      {!deck && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}><button className="edge-button" aria-label="Activity" onClick={() => setOverlay('activity')}><Icon name="activity" /><span>Activity</span></button></EdgeGroup>}
       <AnimatePresence>{selected && <Viewer key={selected.instance} deck={deck!} selected={selected} run={run} close={closeViewer} reduced={reduced} low={low} ambient={setAmbient} updated={updateViewer} revision={state.revision} />}</AnimatePresence>
-      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', queue: 'Indexing & downloads', 'login-error': 'Couldn’t open Pixiv' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : ''}>
+      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : ''}>
         {overlay === 'login-error' && <div className="login-error"><p>{loginError}</p><div className="button-row"><button className="primary" onClick={() => { setOverlay(null); void run({ op: 'login', browser: false }) }}>Try again</button><button onClick={closeOverlay}>Close</button></div></div>}
         {overlay === 'search' && <Search state={state} run={run} open={open} />}
-        {overlay === 'queue' && <div className="queue">{state.decks.length === 0 && <p className="muted">Your first search will appear here.</p>}{state.decks.map(d => <section key={d.id}><h2>{d.name}</h2><p>{d.completeness} · {d.state} · {d.count.toLocaleString()} works</p>{d.reason && <p className="muted">{d.reason}</p>}<div className="button-row"><button onClick={() => open(d.id)}>Open</button><button onClick={() => void run({ op: 'job', deck: d.id, action: ['paused', 'error', 'needs-login'].includes(d.state) ? 'resume' : 'pause' })}>{['paused', 'error', 'needs-login'].includes(d.state) ? 'Resume' : 'Pause'}</button><button onClick={() => void run({ op: 'job', deck: d.id, action: 'refresh' })}>Refresh</button></div>{d.downloadState !== 'none' && <p className="muted">Download: {d.downloadState} · {d.downloaded}/{d.downloadTotal} files. {d.downloadError}</p>}</section>)}</div>}
+        {overlay === 'activity' && <Activity state={state} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <div className="shortcuts">{[
           ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
@@ -577,7 +654,7 @@ function App() {
           if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.closest('.panel')?.querySelector<HTMLButtonElement>('.suggestions button')?.focus() }
         }} placeholder="Search commands and Decks…" /><div className="suggestions">{commands.filter(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase())).map(c => <button key={c.label} onClick={c.action}>{c.label}</button>)}</div></>}
       </Overlay>}</AnimatePresence>
-      {error && <div className="error-banner" role="alert"><span>{error.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span><button onClick={() => setError('')} aria-label="Dismiss error"><Icon name="close" /></button></div>}
+      {error && <div className="error-banner" role="alert"><span>{error.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{deck && ['error', 'needs-login'].includes(deck.state) && <button onClick={() => { setError(''); setOverlay('activity') }}>Activity</button>}<button onClick={() => setError('')} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   </MotionConfig>
