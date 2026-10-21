@@ -1,0 +1,118 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { command } from '../src/backend/commands'
+import { Store } from '../src/backend/store'
+import { Pixiv } from '../src/backend/pixiv'
+import { Crawler } from '../src/backend/crawler'
+import { Images } from '../src/backend/images'
+import type { Snapshot } from '../src/shared/contract'
+
+// Approved command/query seam: real storage/crawler, fake HTTP and vault only.
+async function library(response: () => Response, vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null> = async () => null, token?: (init?: RequestInit) => Promise<Response>) {
+  const directory = mkdtempSync(join(tmpdir(), 'dekki-first-deck-'))
+  const store = new Store(directory)
+  const api = new Pixiv(vault, () => {}, {
+    fetch: async (input, init) => String(input).includes('/auth/token')
+      ? token ? token(init) : Response.json({ access_token: 'fake-access', refresh_token: new URLSearchParams(init?.body as URLSearchParams).get('code') || 'fake-refresh', expires_in: 3600 }) : response(),
+    sleep: async () => {},
+  })
+  await api.authorize('fake-code', 'fake-verifier')
+  const crawler = new Crawler(store, api, () => {}, () => {})
+  const services = () => ({ store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} })
+  return {
+    authorize: (code: string) => api.authorize(code, 'fake-verifier'),
+    logout: () => api.logout(),
+    restore: () => api.restore(),
+    query: (tags: string[]) => command({ op: 'search', tags }, services()) as Promise<{ deck: string }>,
+    snapshot: () => command({ op: 'snapshot' }, services()) as Promise<Snapshot>,
+    close: () => { crawler.stop(); store.close(); rmSync(directory, { recursive: true, force: true }) },
+  }
+}
+
+test('a malformed successful response is a plain protocol failure, preserves the library and never becomes zero results', async () => {
+  const app = await library(() => new Response('<html>private upstream diagnostic</html>', { headers: { 'content-type': 'text/html' } }))
+  try {
+    await assert.rejects(app.query(['example']), error => {
+      assert.match((error as Error).message, /Unsupported Pixiv response/)
+      assert.doesNotMatch((error as Error).message, /html|private|No artworks/)
+      return true
+    })
+    assert.equal((await app.snapshot()).decks.length, 0)
+  } finally { app.close() }
+})
+
+test('unsupported-only first pages do not persist an empty Deck or masquerade as a confirmed zero result', async () => {
+  const app = await library(() => Response.json({ illusts: [{ id: 91, type: 'ugoira' }], next_url: null }))
+  try {
+    await assert.rejects(app.query(['example']), /No supported illustrations or manga.*No Deck was saved/)
+    assert.equal((await app.snapshot()).decks.length, 0)
+    assert.deepEqual((await app.snapshot()).recents, [])
+  } finally { app.close() }
+})
+
+test('an empty page with a continuation is a protocol failure rather than a confirmed zero-result query', async () => {
+  const app = await library(() => Response.json({ illusts: [], next_url: 'https://app-api.pixiv.net/v1/search/illust?offset=30' }))
+  try {
+    await assert.rejects(app.query(['example']), /empty page with more results/)
+    assert.equal((await app.snapshot()).decks.length, 0)
+  } finally { app.close() }
+})
+
+
+test('logout during authorization cannot let the old exchange erase a later sign-in', async () => {
+  let saved: string | null = null
+  let writing!: () => void
+  const started = new Promise<void>(resolve => { writing = resolve })
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  const app = await library(() => Response.json({ illusts: [], next_url: null }), async (op, value) => {
+    if (op === 'write') {
+      if (value === 'old-code') { writing(); await paused }
+      saved = value!
+    } else if (op === 'delete') saved = null
+    return op === 'read' ? saved : null
+  })
+  try {
+    const previous = app.authorize('old-code')
+    // Attach before completing the deferred request to avoid an unhandled rejection.
+    const canceled = assert.rejects(previous, /canceled/)
+    await started
+    const logout = app.logout()
+    const latest = app.authorize('latest-code')
+    await new Promise(resolve => setImmediate(resolve))
+    release()
+    await Promise.all([canceled, logout, latest])
+    assert.equal((await app.snapshot()).session, 'Signed in')
+    assert.equal(saved, 'latest-code')
+  } finally { release(); app.close() }
+})
+
+
+test('a pending session restoration cannot replace a newer successful authorization', async () => {
+  let saved: string | null = 'saved-refresh'
+  let requested!: () => void
+  const started = new Promise<void>(resolve => { requested = resolve })
+  let complete!: (response: Response) => void
+  const response = new Promise<Response>(resolve => { complete = resolve })
+  const app = await library(() => Response.json({ illusts: [], next_url: null }), async (op, value) => {
+    if (op === 'write') saved = value!
+    else if (op === 'delete') saved = null
+    return op === 'read' ? saved : null
+  }, async init => {
+    const body = new URLSearchParams(init?.body as URLSearchParams)
+    if (body.get('grant_type') === 'refresh_token') { requested(); return response }
+    return Response.json({ access_token: 'fake-access', refresh_token: body.get('code'), expires_in: 3600 })
+  })
+  try {
+    const restoring = app.restore()
+    await started
+    await app.authorize('latest-code')
+    complete(Response.json({ access_token: 'old-access', refresh_token: 'old-refresh', expires_in: 3600 }))
+    await restoring
+    assert.equal(saved, 'latest-code')
+    assert.equal((await app.snapshot()).session, 'Signed in')
+  } finally { complete(Response.json({})); app.close() }
+})

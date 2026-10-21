@@ -17,6 +17,7 @@ export class Pixiv {
   private access = ''
   private expires = 0
   private tail: Promise<unknown> = Promise.resolve()
+  private vaultTail: Promise<unknown> = Promise.resolve()
   private last = 0
   private generation = 0
   private blockedUntil = 0
@@ -36,30 +37,50 @@ export class Pixiv {
       })
     } catch { throw new RemoteError('offline', 'Cannot reach Pixiv. Your library is safe.') }
     if (!response.ok) throw new RemoteError('auth', 'Pixiv sign-in expired or was rejected. Please sign in again.')
-    const json = await response.json()
+    const json = await this.json(response)
     const t = json.response || json
     if (typeof t.access_token !== 'string' || typeof t.refresh_token !== 'string') throw new RemoteError('protocol', 'Unsupported Pixiv sign-in response')
-    if (generation !== this.generation) return
-    await this.vault('write', t.refresh_token)
-    if (generation !== this.generation) { await this.vault('delete'); return }
+    if (generation !== this.generation) return false
+    await this.vaultOperation('write', t.refresh_token, generation)
+    if (generation !== this.generation) return false
     this.access = t.access_token
     this.expires = Date.now() + Math.max(60, Number(t.expires_in) || 3600) * 1000
     this.session = 'Signed in'
     this.changed()
+    return true
+  }
+  private vaultOperation(op: 'read' | 'write' | 'delete', value?: string, generation?: number) {
+    const result = this.vaultTail.then(() => {
+      if (generation !== undefined && generation !== this.generation) return null
+      return this.vault(op, value)
+    })
+    this.vaultTail = result.catch(() => {})
+    return result
+  }
+  private async json(response: Response): Promise<any> {
+    try {
+      const data = await response.json()
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error()
+      return data
+    } catch { throw new RemoteError('protocol', 'Unsupported Pixiv response. Please try again. Your library is safe.') }
   }
   async restore() {
     const generation = this.generation
-    const refresh = await this.vault('read')
+    const refresh = await this.vaultOperation('read')
     if (refresh && generation === this.generation) await this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
   }
   async authorize(code: string, verifier: string) {
-    await this.token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback })
+    // A fresh sign-in owns the session; older restoration must not replace it.
+    this.generation++
+    if (!(await this.token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback }))) {
+      throw new RemoteError('auth', 'This sign-in attempt was canceled. Please try again.')
+    }
   }
   async logout() {
     this.generation++
     this.suggestionGeneration++
     this.access = ''; this.expires = 0; this.session = 'Signed out'
-    await this.vault('delete')
+    await this.vaultOperation('delete')
     this.changed()
   }
   private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
@@ -90,7 +111,7 @@ export class Pixiv {
       throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
     }
     if (!response.ok) throw new RemoteError('protocol', 'Pixiv request failed (' + response.status + '). Progress is preserved.')
-    const data = await response.json()
+    const data = await this.json(response)
     if (data.error) throw new RemoteError('protocol', 'Pixiv rejected this request. Progress is preserved.')
     return data
   }
@@ -112,6 +133,7 @@ export class Pixiv {
       next = Number(url.searchParams.get('offset'))
       if (!Number.isSafeInteger(next) || next <= offset) throw new RemoteError('protocol', 'Pixiv pagination did not advance')
     }
+    if (!data.illusts.length && next !== null) throw new RemoteError('protocol', 'Pixiv returned an empty page with more results. Please try again. Your library is safe.')
     return { works: data.illusts, next }
   }
   async suggest(text: string, counts = true) {
