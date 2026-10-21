@@ -33,16 +33,16 @@ export class Crawler {
     this.changed(); this.wake()
     return id
   }
-  refresh(id: string, shallow = false) {
+  refresh(id: string, _shallow = true) {
     this.store.deck(id)
-    const pending = this.store.db.prepare("SELECT id FROM windows WHERE deck=? AND status='pending'").get(id)
     this.store.db.transaction(() => {
+      const pending = this.store.db.prepare("SELECT id FROM windows WHERE deck=? AND kind='catchup' AND status='pending'").get(id)
       if (!pending) {
         const latest = this.store.db.prepare('SELECT max(w.date) AS date FROM works w JOIN membership m ON m.work=w.id WHERE m.deck=?').get(id) as any
-        const start = shallow && latest.date ? new Date(Date.parse(latest.date) - 86400000).toISOString().slice(0, 10) : '1970-01-01'
-        this.store.addWindow(id, start, new Date().toISOString().slice(0, 10))
+        const start = latest.date ? new Date(Date.parse(latest.date) - 86400000).toISOString().slice(0, 10) : '1970-01-01'
+        this.store.addWindow(id, start, new Date().toISOString().slice(0, 10), 'catchup')
       }
-      this.store.db.prepare("UPDATE decks SET state='queued',completeness='Indexing',reason=NULL WHERE id=?").run(id)
+      this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='idle' THEN 'queued' ELSE state END,freshness='checking' WHERE id=?").run(id)
     })()
     this.changed(); this.wake()
   }
