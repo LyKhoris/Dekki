@@ -20,7 +20,7 @@ export async function command(c: Command, services: CommandServices | Pick<Comma
     case 'works':
       if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
       return store.works(c.deck, c.offset, c.limit, c.anchor)
-    case 'view': store.view(c.deck); if (store.deck(c.deck).state === 'idle') crawler.refresh(c.deck, true); break
+    case 'view': store.view(c.deck); crawler.refresh(c.deck, true); break
     case 'filters': store.filters(c.deck, c.sort, c.adult, c.kept); break
     case 'keep': store.keep(c.work, c.value); break
     case 'reorder': store.reorder(c.deck, c.work, c.before); break

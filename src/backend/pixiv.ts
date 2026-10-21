@@ -125,7 +125,10 @@ export class Pixiv {
   async search(tags: string[], start: string, end: string, offset = 0) {
     const data = await this.call('/v1/search/illust', {
       word: tags.join(' '), search_target: 'exact_match_for_tags', sort: 'date_desc',
-      start_date: start, end_date: end, offset: String(offset), filter: 'for_ios'
+      // Logical windows include their end day. Pad the remote bound so an
+      // exclusive end_date cannot silently turn a daily window into no coverage.
+      // Inclusive servers may return boundary duplicates; membership deduplicates.
+      start_date: start, end_date: new Date(Date.parse(end) + 86400000).toISOString().slice(0, 10), offset: String(offset), filter: 'for_ios'
     })
     if (!Array.isArray(data.illusts)) throw new RemoteError('protocol', 'Unsupported Pixiv search response')
     let next: number | null = null

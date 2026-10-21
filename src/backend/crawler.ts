@@ -42,7 +42,7 @@ export class Crawler {
         const start = latest.date ? new Date(Date.parse(latest.date) - 86400000).toISOString().slice(0, 10) : '1970-01-01'
         this.store.addWindow(id, start, new Date().toISOString().slice(0, 10), 'catchup')
       }
-      this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='idle' THEN 'queued' ELSE state END,freshness='checking' WHERE id=?").run(id)
+      this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='idle' THEN 'queued' ELSE state END,freshness=CASE WHEN state IN ('error','needs-login') THEN freshness ELSE 'checking' END WHERE id=?").run(id)
     })()
     this.changed(); this.wake()
   }
@@ -77,7 +77,7 @@ export class Crawler {
         WHERE w.status='pending' AND d.state IN ('queued','running','backoff')
         ORDER BY CASE WHEN d.state IN ('running','backoff') THEN 0 ELSE 1 END,d.rowid,CASE WHEN w.kind='catchup' THEN 0 ELSE 1 END,w.end DESC,w.start DESC LIMIT 1`).get()
       if (!w || w.retry_at > Date.now()) return
-      this.store.db.prepare("UPDATE decks SET state='running' WHERE id=?").run(w.deck)
+      this.store.db.prepare("UPDATE decks SET state='running',freshness=CASE WHEN ?='catchup' THEN 'checking' ELSE freshness END WHERE id=?").run(w.kind, w.deck)
       this.changed()
       if (w.offset >= 5000) this.split(w)
       else {
@@ -87,7 +87,7 @@ export class Crawler {
         this.thumbs(page.works.filter((a: any) => !a.x_restrict).map((a: any) => String(a.id)))
       }
       const remaining = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='history' AND status='pending'").get(w.deck) as any
-      const unresolved = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='history' AND status='unresolved'").get(w.deck) as any
+      const unresolved = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND status='unresolved'").get(w.deck) as any
       this.store.db.prepare("UPDATE decks SET completeness=?,reason=CASE WHEN ? THEN 'Some date windows remain saturated; available API coverage is incomplete' ELSE reason END WHERE id=?")
         .run(unresolved.n ? 'Partial' : remaining.n ? 'Indexing' : 'Complete', unresolved.n, w.deck)
       const catchup = this.store.db.prepare("SELECT count(*) AS n FROM windows WHERE deck=? AND kind='catchup' AND status='pending'").get(w.deck) as any
@@ -95,6 +95,9 @@ export class Crawler {
       if (w.kind === 'catchup' && !catchup.n) {
         this.store.db.prepare("UPDATE decks SET freshness=?,last_checked=CASE WHEN ? THEN ? ELSE last_checked END WHERE id=?")
           .run(gaps.n ? 'stale' : 'current', Number(!gaps.n), Date.now(), w.deck)
+      }
+      if (!remaining.n && !catchup.n && !unresolved.n) {
+        this.store.db.prepare("UPDATE decks SET freshness='current',last_checked=? WHERE id=? AND freshness='unchecked'").run(Date.now(), w.deck)
       }
       if (!remaining.n && !catchup.n) {
         this.store.db.prepare("UPDATE decks SET state=CASE WHEN state IN ('paused','needs-login') THEN state ELSE 'idle' END,reason=CASE WHEN ? THEN reason ELSE NULL END WHERE id=?")

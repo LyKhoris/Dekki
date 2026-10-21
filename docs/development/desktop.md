@@ -88,16 +88,31 @@ Keep is global. Custom positions are per Deck; new arrivals append. Entering a
 Deck advances the previous-visit cutoff once; NEW compares membership first-seen
 to that cutoff throughout the visit.
 
-One API request at a time, initially at least one second apart. Network and rate
-failures back off with persisted retry times; authentication failures need login.
-Pause, logout and failed refresh preserve committed data. On launch/open a
-completed Deck catches up from its latest known date with overlap. Manual refresh
-walks history again. Historical pending windows remain ahead of catch-up work.
+One API request at a time, initially at least one second apart (a policy, not a
+verified account quota). Network failures retain per-window retry times; 429
+backoff is also persisted at account scope and cannot be bypassed by a new Deck
+or restart. Full server Retry-After hints are honored, including hints over an
+hour. Authentication failures need login. Pause, logout and failed catch-up
+preserve committed data. Launch/open queue a deduplicated shallow catch-up from
+the latest known date with overlap, including while historical work remains.
+Catch-up runs before the same Deck's historical windows, then the exact saved
+historical offset resumes. Opening never clears an explicit pause, failure or
+login requirement. There is no manual Refresh UI or automatic-freshness toggle.
+
+Coverage (Indexing/Complete/Partial), job activity and freshness are independent.
+Failed catch-up preserves prior coverage and reports stale freshness. Successful
+catch-up records last-checked time without implying historical completion;
+unresolved coverage remains Partial, including saturated catch-up windows.
 
 Enumeration starts from 1970 and bisects saturated date ranges with overlap.
 The API's advertised offset continuation is validated; offsets at/above 5000
 trigger splitting rather than false exhaustion. Saturated single dates remain
-unresolved and Partial. Complete means required date windows were exhausted by
+unresolved and Partial. Logical windows include both dates; remote end_date is
+padded by one day so an exclusive API end cannot silently exhaust a zero-width
+daily request. An inclusive server may include extra boundary works; ID
+membership deduplication prevents duplicates. This conservative overlap may mark
+a busy daily window Partial earlier rather than claim unproven coverage.
+Complete means required date windows were exhausted by
 this strategy, not a transactionally consistent Pixiv snapshot. Account visibility,
 API filtering, date-boundary semantics and changes during enumeration constrain
 coverage. Current reference:
@@ -117,8 +132,10 @@ The evictable image budget defaults to 2 GiB. Keep and explicit download manifes
 protect images independently of that budget. Missing files invalidate download
 completion on reopen or access. New membership invalidates a previous complete
 download. Retry extends the manifest; cancel retains downloaded files and their
-protection. Metadata remains available after image eviction; unavailable images
-offer retry. Offline completeness requires an explicit finished Deck download.
+protection. These manifests preserve existing protected cache data; whole-Deck
+download controls are not exposed. Metadata remains available after image
+eviction; unavailable images offer retry. Offline browsing includes metadata and
+available cached images, without promising an entire Deck is cached.
 
 Masonry keeps at most three metadata pages plus measured block heights. Queries
 have revisions and stable ID tie-breakers; ranking refresh locates the visible
