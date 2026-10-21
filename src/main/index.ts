@@ -46,13 +46,16 @@ function send(message: Record<string, unknown>): Promise<any> {
   })
 }
 const storageUnavailable = 'Your computer’s password manager is unavailable. Unlock it, then try signing in again.'
+function requireProtectedFormat(bytes: Buffer) {
+  if (process.platform === 'linux' && !['v11', 'v12'].includes(bytes.subarray(0, 3).toString('ascii'))) throw Error(storageUnavailable)
+}
 async function encryptProtected(value: string) {
   if (!(await safeStorage.isAsyncEncryptionAvailable())) throw Error(storageUnavailable)
   const encrypted = await safeStorage.encryptStringAsync(value)
   // Async Linux providers use v11 (Secret Service) or v12 (portal).
   // The legacy backend name does not describe the async provider. Reject v10,
   // which can use Chromium's hardcoded fallback key, and unknown formats.
-  if (process.platform === 'linux' && !['v11', 'v12'].includes(encrypted.subarray(0, 3).toString('ascii'))) throw Error(storageUnavailable)
+  requireProtectedFormat(encrypted)
   return encrypted
 }
 async function checkProtectedStorage() {
@@ -65,6 +68,7 @@ async function vault(op: string, value?: string) {
   if (op === 'read') {
     const bytes = await readFile(vaultPath).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e })
     if (!bytes) return null
+    requireProtectedFormat(bytes)
     await checkProtectedStorage()
     return (await safeStorage.decryptStringAsync(bytes)).result
   }
@@ -96,7 +100,8 @@ async function exchange(input: string) {
   exchanging = true
   try {
     await send({ auth: true, code, verifier: current.verifier })
-    if (attempt === current) attempt = null
+    if (attempt !== current) throw Error('This sign-in attempt is no longer active. Continue with your current attempt.')
+    attempt = null
     login?.destroy(); login = null
   } finally { exchanging = false }
 }
