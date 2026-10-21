@@ -197,6 +197,11 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
   const closeContext = useCallback(() => setContext(null), [])
   const [focused, setFocused] = useState(0)
   const [dealing, setDealing] = useState(true)
+  const [queryError, setQueryError] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
+  const focusedId = useRef<string | null>(null)
+  const ownsFocus = useRef(false)
+  const pendingFocus = useRef<{ index: number; id?: string } | null>({ index: 0 })
   const heights = useRef(new Map<number, number>())
   const generation = useRef(0)
   const priorRevision = useRef(revision)
@@ -234,10 +239,31 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
   }, [])
   useEffect(() => {
     generation.current++; heights.current.clear(); pendingAnchor.current = null
-    setPages({}); setFocused(0); setTotal(deck.count)
+    focusedId.current = null; pendingFocus.current = { index: 0 }
+    setPages({}); setFocused(0); setTotal(deck.count); setQueryError(null)
     container.current?.scrollTo(0, 0)
     setViewport(v => ({ ...v, scroll: 0 }))
   }, [deck.id, deck.sort, deck.adult, deck.kept])
+  useEffect(() => {
+    const el = container.current!
+    const releaseFocus = (event: Event) => {
+      if (event.target instanceof Node && !el.contains(event.target)) {
+        ownsFocus.current = false
+        pendingFocus.current = null
+      }
+    }
+    document.addEventListener('focusin', releaseFocus)
+    document.addEventListener('pointerdown', releaseFocus)
+    // Opening a Deck provides a keyboard entry point without taking focus from a dialog.
+    if (!document.querySelector('[role="dialog"]')) {
+      ownsFocus.current = true
+      el.focus({ preventScroll: true })
+    }
+    return () => {
+      document.removeEventListener('focusin', releaseFocus)
+      document.removeEventListener('pointerdown', releaseFocus)
+    }
+  }, [deck.id])
   useEffect(() => {
     const token = ++generation.current
     let canceled = false
@@ -249,21 +275,42 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
       return rect.top >= -20 && rect.top < el.clientHeight
     }) : undefined
     const anchor = visible ? { id: visible.dataset.work!, top: visible.getBoundingClientRect().top } : null
+    const current = () => !canceled && generation.current === token
     void (async () => {
-      const first = await window.dekki.command({ op: 'works', deck: deck.id, offset: block * PAGE, limit: PAGE, ...(anchor ? { anchor: anchor.id } : {}) }) as WorkPage
-      const base = Math.floor(first.offset / PAGE)
-      const entries: [number, WorkPage][] = [[base, first]]
-      for (const n of [base - 1, base + 1]) {
-        if (n < 0 || n * PAGE >= first.total) continue
-        const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: n * PAGE, limit: PAGE, revision: first.revision }) as WorkPage
-        entries.push([n, result])
+      // A revision race invalidates the whole window. Retry reads only, at most twice.
+      for (let attempt = 0; attempt < 3 && current(); attempt++) {
+        try {
+          const identity = changed && ownsFocus.current && !pendingFocus.current ? focusedId.current : null
+          const first = await window.dekki.command({ op: 'works', deck: deck.id, offset: block * PAGE, limit: PAGE, ...((identity || anchor) ? { anchor: identity || anchor!.id } : {}) }) as WorkPage
+          if (!current()) return
+          const base = Math.floor(first.offset / PAGE)
+          const entries: [number, WorkPage][] = [[base, first]]
+          for (const n of [base - 1, base + 1]) {
+            if (n < 0 || n * PAGE >= first.total) continue
+            const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: n * PAGE, limit: PAGE, revision: first.revision }) as WorkPage
+            if (!current()) return
+            entries.push([n, result])
+          }
+          if (anchor) pendingAnchor.current = anchor
+          if (identity) {
+            const local = first.works.findIndex(work => work.id === identity)
+            const index = local < 0 ? Math.min(focused, Math.max(0, first.total - 1)) : first.offset + local
+            pendingFocus.current = { index, ...(local < 0 ? {} : { id: identity }) }
+            setFocused(index)
+          }
+          setPages(Object.fromEntries(entries)); setTotal(first.total); setQueryError(null)
+          return
+        } catch (error) {
+          if (!current()) return
+          const stale = String(error).includes('STALE_REVISION')
+          if (stale && attempt < 2) continue
+          setQueryError(stale ? 'This Deck is changing. Try loading its latest view again.' : 'Could not load this Deck. Your artwork and saved order are unchanged.')
+          return
+        }
       }
-      if (canceled || generation.current !== token) return
-      if (anchor) pendingAnchor.current = anchor
-      setPages(Object.fromEntries(entries)); setTotal(first.total)
-    })().catch(() => {})
+    })()
     return () => { canceled = true }
-  }, [block, revision, deck.id, deck.sort, deck.adult, deck.kept])
+  }, [block, revision, deck.id, deck.sort, deck.adult, deck.kept, retry])
   const positioned: Positioned[] = []
   for (const [key, page] of Object.entries(pages).sort((a, b) => Number(a[0]) - Number(b[0]))) {
     const n = Number(key), columnHeights = Array(columns).fill(0) as number[]
@@ -291,24 +338,38 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
     return () => clearTimeout(timer)
   }, [block, pages])
   const moveFocus = (index: number) => {
+    if (!total) return
     const next = Math.max(0, Math.min(total - 1, index))
+    ownsFocus.current = true
+    pendingFocus.current = { index: next }
     setFocused(next); setDealing(false)
     const item = positioned.find(p => p.index === next)
     if (item) {
       if (item.y < viewport.scroll || item.y + item.height > viewport.scroll + viewport.height) container.current?.scrollTo({ top: Math.max(0, item.y - 80) })
-      requestAnimationFrame(() => container.current?.querySelector<HTMLButtonElement>(`[data-index="${next}"]`)?.focus({ preventScroll: true }))
     } else container.current?.scrollTo({ top: blockTop(Math.floor(next / PAGE)) })
   }
-  useEffect(() => {
-    if (container.current?.contains(document.activeElement)) container.current.querySelector<HTMLButtonElement>(`[data-index="${focused}"]`)?.focus({ preventScroll: true })
-  }, [pages])
+  useLayoutEffect(() => {
+    const target = pendingFocus.current
+    const el = container.current
+    if (!target || !el || !ownsFocus.current) return
+    const item = positioned.find(p => target.id ? p.work.id === target.id : p.index === target.index)
+    if (!item) return
+    if (item.y < el.scrollTop || item.y + item.height > el.scrollTop + el.clientHeight) {
+      el.scrollTo({ top: Math.max(0, item.y - 80) })
+    }
+    const button = Array.from(el.querySelectorAll<HTMLButtonElement>('.art-open')).find(node => node.dataset.work === item.work.id)
+    if (button) {
+      pendingFocus.current = null
+      button.focus({ preventScroll: true })
+    }
+  }, [pages, focused, viewport.scroll])
   const reorder = async (work: Work, index: number, direction: number) => {
     if (index + direction < 0 || index + direction >= total) return
     const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: direction > 0 ? index + 2 : index - 1, limit: 1 }) as WorkPage
     await run({ op: 'reorder', deck: deck.id, work: work.id, before: result.works[0]?.id || null })
   }
   return <>
-    <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onKeyDown={e => {
+    <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => { ownsFocus.current = true }} onKeyDown={e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault()
@@ -316,11 +377,19 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
         if (item) void reorder(item.work, focused, e.key === 'ArrowLeft' ? -1 : 1)
         return
       }
+      if (e.key === 'Enter' && e.target === e.currentTarget) {
+        e.preventDefault()
+        const item = positioned.find(p => p.index === focused)
+        const button = container.current?.querySelector<HTMLButtonElement>(`[data-index="${focused}"]`)
+        if (item && button) open(item.work, item.index, button.getBoundingClientRect())
+        else moveFocus(focused)
+      }
       const delta: Record<string, number> = { ArrowRight: 1, l: 1, ArrowLeft: -1, h: -1, ArrowDown: columns, j: columns, ArrowUp: -columns, k: -columns }
       if (e.key in delta) { e.preventDefault(); moveFocus(focused + delta[e.key]) }
       if (e.key === 'g' || e.key === 'G') { e.preventDefault(); moveFocus(e.key === 'g' ? 0 : total - 1) }
     }}>
-      {total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
+      {queryError && <div className="error-banner" role="alert"><span>{queryError}</span><button onClick={() => setRetry(value => value + 1)}>Try again</button></div>}
+      {!queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
       <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
         {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height }) => <motion.article
           key={work.id} layout="position" whileHover={{ y: -2, transition: { duration: .12 } }} whileTap={{ scale: .98 }} className="art-card" style={{ position: 'absolute', left: x, top: y, width, height }}
@@ -330,7 +399,7 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
           onDrop={e => { e.preventDefault(); const source = e.dataTransfer.getData('text/dekki-work'); if (source && source !== work.id) void run({ op: 'reorder', deck: deck.id, work: source, before: work.id }) }}
           onContextMenu={e => { e.preventDefault(); setContext({ work, index }) }}>
           <button className="art-open" data-index={index} data-work={work.id} tabIndex={index === focused ? 0 : -1}
-            onFocus={() => { setFocused(index); onFocused(work) }} onClick={e => { setDealing(false); open(work, index, e.currentTarget.getBoundingClientRect()) }}
+            onFocus={() => { focusedId.current = work.id; setFocused(index); onFocused(work) }} onClick={e => { setDealing(false); open(work, index, e.currentTarget.getBoundingClientRect()) }}
             aria-label={work.title + ' by ' + work.artist}>
             <Image id={work.id} title={work.title} />
           </button>
