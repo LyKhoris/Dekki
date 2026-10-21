@@ -6,7 +6,10 @@ Its execution sub-issues #24–#31 carry status, blocking relationships and buil
 ## Development and packages
 
 Use Node 24 LTS or a newer compatible Node and npm. Run `npm ci`, then
-`npm run dev`. `npm run build` runs strict TypeScript checking and builds all
+`npm run dev`. Linux requires native Wayland; the development/preview launcher
+and packaged desktop entry pass `--ozone-platform=wayland`, and direct binary
+launches relaunch with that flag. XWayland is not a supported fallback.
+`npm run build` runs strict TypeScript checking and builds all
 three entry points with electron-vite. Postinstall explicitly runs Electron's
 installer before native dependency preparation: Electron 45's lazy binary
 download is not triggered by electron-vite's path.txt lookup. `npm start` launches the production
@@ -44,11 +47,15 @@ Vite/electron-vite and TypeScript implement the settled UI stack.
   transactions solely in the utility process. `postinstall` invokes
   electron-builder's native rebuild for the selected Electron ABI. Do not load
   this rebuilt binary using the host Node executable.
-- [sharp](https://sharp.pixelplumbing.com/install/) uses Node-API and OS/CPU
-  specific optional native packages. Keep optional dependencies enabled.
-  Packaging unpacks native modules, sharp and @img libraries from ASAR.
-  Build each OS/CPU in its native CI job. Source rebuilds may require Python,
-  a compiler and platform development tools when a prebuild is unavailable.
+- [sharp](https://sharp.pixelplumbing.com/install/) uses its official Wasm backend
+  on Linux to avoid the documented Electron/GLib native-library conflict
+  (electron#46323). A version-checked, idempotent postinstall patch in
+  `scripts/prepare-sharp.cjs` selects Wasm before native loading in both sharp
+  entry points. Review that patch when upgrading sharp; unexpected versions
+  fail installation rather than silently restoring the crashing native path.
+  Windows/macOS retain native bindings. Keep optional dependencies enabled.
+  Packaging unpacks sharp, @img and @emnapi assets, including Wasm and workers.
+  Build each OS/CPU in its native CI job.
 - [Electron utilityProcess](https://www.electronjs.org/docs/latest/api/utility-process)
   runs the sole SQLite writer, sequential API client, crawler and image jobs.
   Native database/image work stays out of the renderer and host event loop.
@@ -148,8 +155,10 @@ consumer releases. Project license selection remains with the owner; Inter's OFL
 is retained in the package.
 
 Build/typecheck/package commands are implementation evidence. No product test
-suite, comparison corpus, live account journey, native Windows/macOS installation
-or Intel UHD performance check was run. Follow the release spec’s validation policy
+suite or comparison corpus has been introduced. The owner completed Pixiv login
+and a real first search on Linux; development and unpacked-package reopen retained
+the session/Deck and loaded thumbnails after the Linux Wasm fix. This is not a
+Windows/macOS installation journey or an Intel UHD performance check. Follow the release spec’s validation policy
 when requesting further verification. Release delivery remains open until those
 applicable external checks are actually accounted for.
 
