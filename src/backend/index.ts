@@ -2,7 +2,7 @@ import { Store } from './store'
 import { Pixiv } from './pixiv'
 import { Crawler } from './crawler'
 import { Images } from './images'
-import { command } from './commands'
+import { command, imageRequest } from './commands'
 import { validate, type Command } from '../shared/contract'
 
 const port = process.parentPort!
@@ -72,7 +72,7 @@ port.on('message', async ({ data: m }: { data: any }) => {
       await api.logout()
       store.db.prepare("UPDATE decks SET state='needs-login' WHERE state IN ('running','queued','backoff')").run()
       changed()
-    } else if (m.image) result = await images.get(m.work, m.page, m.kind)
+    } else if (m.image) result = await imageRequest({ work: m.work, page: m.page, kind: m.kind }, { images })
     else { validate(m.command); result = await command(m.command as Command, { store, api, crawler, images, changed }) }
     port.postMessage({ id: m.id, result })
   } catch (error) {
