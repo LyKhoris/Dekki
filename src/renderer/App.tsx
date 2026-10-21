@@ -88,7 +88,7 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
     try {
       const result = await run({ op: 'search', tags: chosen })
       if (result?.deck) open(result.deck)
-    } finally { setBusy(false) }
+    } finally { setBusy(false); setMessage('') }
   }
   return <>
     <form onSubmit={e => { e.preventDefault(); void search() }}>
