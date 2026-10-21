@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, utilityProcess, safeStorage, shell, clipboard, dialog, protocol, net, Menu } from 'electron'
 import type { UtilityProcess } from 'electron'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { constants } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mkdir, readFile, writeFile, rename, unlink, copyFile } from 'node:fs/promises'
 import { randomBytes, createHash } from 'node:crypto'
@@ -185,7 +186,14 @@ async function host(c: HostCommand) {
       const source: string = await send({ image: true, work: c.work, page: c.page, kind: 'original' })
       const extension = source.slice(source.lastIndexOf('.'))
       const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
-      if (!result.canceled && result.filePath) await copyFile(source, result.filePath)
+      if (!result.canceled && result.filePath) {
+        // Stage beside the destination: failed copies never truncate an accepted overwrite.
+        const temporary = join(dirname(result.filePath), '.dekki-save-' + randomBytes(16).toString('hex') + '.tmp')
+        try {
+          await copyFile(source, temporary, constants.COPYFILE_EXCL)
+          await rename(temporary, result.filePath)
+        } finally { await unlink(temporary).catch(() => {}) }
+      }
       break
     }
   }
