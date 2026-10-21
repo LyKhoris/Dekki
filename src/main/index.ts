@@ -100,7 +100,8 @@ async function exchange(input: string) {
   exchanging = true
   try {
     await send({ auth: true, code, verifier: current.verifier })
-    if (attempt === current) attempt = null
+    if (attempt !== current) throw Error('This sign-in attempt is no longer active. Continue with your current attempt.')
+    attempt = null
     login?.destroy(); login = null
   } finally { exchanging = false }
 }
