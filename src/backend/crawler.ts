@@ -49,7 +49,12 @@ export class Crawler {
   action(id: string, action: 'pause' | 'resume' | 'refresh') {
     if (action === 'refresh') return this.refresh(id)
     this.store.deck(id)
-    this.store.db.prepare('UPDATE decks SET state=?,reason=NULL WHERE id=?').run(action === 'pause' ? 'paused' : 'queued', id)
+    this.store.db.transaction(() => {
+      // Explicit intervention retries local failures immediately. Pixiv's separate
+      // durable account deadline still gates every HTTP request.
+      if (action === 'resume') this.store.db.prepare("UPDATE windows SET retry_at=0,attempts=0 WHERE deck=? AND status='pending'").run(id)
+      this.store.db.prepare('UPDATE decks SET state=?,reason=NULL WHERE id=?').run(action === 'pause' ? 'paused' : 'queued', id)
+    })()
     this.changed(); this.wake()
   }
   private split(w: any) {
