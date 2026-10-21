@@ -113,13 +113,19 @@ no private token/cache/schema assertion is introduced. The indexing command chec
 requests, saturated Partial coverage, catch-up failure, account backoff, explicit
 pause, offline recovery and NEW/Custom persistence. They use the same seam and
 disposable SQLite; the offline case substitutes Date as the external clock.
-To run the three focused files:
+To run the four focused files:
 
 ```sh
-./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts tests/indexing.test.ts
-ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js /tmp/dekki-command-checks/tests/indexing.test.js
+./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts tests/indexing.test.ts tests/curation.test.ts
+ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js /tmp/dekki-command-checks/tests/indexing.test.js /tmp/dekki-command-checks/tests/curation.test.js
 ```
 
 Use Electron’s Node runtime because better-sqlite3 is rebuilt for Electron’s ABI.
 These checks do not establish OS-vault/browser behavior or live account logout,
 re-login, challenge or passkey support.
+
+The focused curation command checks use disposable libraries and fake Pixiv HTTP
+responses to cover ranked-to-Custom transition, append-on-arrival after reopen,
+durable per-Deck sorts/filters, global Keep, reorder membership validation and
+revision/identity-anchored query continuation. They make no owner-library writes
+and do not establish renderer focus, masonry geometry or native UI behavior.

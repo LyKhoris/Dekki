@@ -142,7 +142,17 @@ export class Store {
     this.revision++
   }
   filters(id: string, sort: Sort, adult: boolean, kept: boolean) {
-    this.db.prepare('UPDATE decks SET sort=?,adult=?,kept=? WHERE id=?').run(sort, Number(adult), Number(kept), id)
+    this.db.transaction(() => {
+      const previous = this.deck(id).sort as Sort
+      if (sort === 'custom' && previous !== 'custom') {
+        const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
+        // Capture the whole prior order so hiding/revealing a work never resets curation.
+        const rows = this.db.prepare(`SELECT m.work FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=? ORDER BY ${ordering[previous]},w.id ASC`).all(id) as { work: string }[]
+        const update = this.db.prepare('UPDATE membership SET position=? WHERE deck=? AND work=?')
+        rows.forEach((row, position) => update.run(position, id, row.work))
+      }
+      this.db.prepare('UPDATE decks SET sort=?,adult=?,kept=? WHERE id=?').run(sort, Number(adult), Number(kept), id)
+    })()
     this.revision++
   }
   works(deck: string, offset: number, limit: number, anchor?: string): WorkPage {
