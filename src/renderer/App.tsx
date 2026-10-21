@@ -509,7 +509,7 @@ function Activity({ state, run, open, signIn }: { state: Snapshot; run: Run; ope
     const active = ['running', 'queued', 'backoff'].includes(d.state)
     const status = d.state === 'running' ? 'Indexing' : d.state === 'queued' ? 'Waiting to index' : d.state === 'backoff' ? 'Waiting to retry automatically' : d.state === 'paused' ? 'Paused' : d.state === 'needs-login' ? 'Sign in to continue' : d.state === 'error' ? 'Needs attention' : ''
     const coverage = d.completeness === 'Complete' ? 'Index complete' : d.completeness === 'Partial' ? 'Partial index' : 'Index incomplete'
-    const freshness = d.freshness === 'current' ? 'Up to date' : d.freshness === 'checking' ? 'Checking for new work' : d.freshness === 'stale' ? 'Update pending' : 'Not checked yet'
+    const freshness = d.freshness === 'current' ? 'Up to date' : d.freshness === 'checking' ? (d.state === 'running' || d.state === 'queued' ? 'Checking for new work' : 'Update pending') : d.freshness === 'stale' ? 'Update pending' : 'Not checked yet'
     return <section key={d.id}>
       <div className="activity-summary"><button className="activity-deck" onClick={() => open(d.id)}>{d.name}<Icon name="forward" /></button><p>{d.count.toLocaleString()} works{d.newCount > 0 && <span>{d.newCount.toLocaleString()} new</span>}</p><p className="activity-progress"><span>{coverage}</span><span title={d.lastChecked ? 'Last checked ' + new Date(d.lastChecked).toLocaleString() : undefined}>{freshness}</span></p></div>
       <div className="activity-state">{status && <span className={'activity-status ' + (active ? 'working' : '')}>{status}</span>}
