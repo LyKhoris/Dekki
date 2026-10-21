@@ -71,9 +71,10 @@ a real authenticated app suggestion journey is separate validation.
 The suggest command accepts `counts:false` to return names and cached totals
 promptly, then its default `counts:true` enriches that same list. Names are cached
 for one minute (32 queries maximum), avoiding a duplicate autocomplete request.
-Up to twelve distinct autocomplete tags remain selectable. At most six missing
-totals are looked up per settled query; additional totals remain honestly unknown
-until another query supplies them. Overview
+Up to six distinct autocomplete tags are displayed per settled query, all
+eligible for real count lookup. If Pixiv supplies an exact/plain candidate for
+the typed text, it is retained; remaining candidates preserve mobile relevance.
+Final display order follows totals. Overview
 requests share the mobile client's sequential one-second pacing and rate-limit
 backoff. Known totals are cached for 15 minutes (256 entries maximum); unknown
 lookups for one minute. Superseded/cleared queries invalidate queued work and

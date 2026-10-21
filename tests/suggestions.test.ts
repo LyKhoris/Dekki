@@ -35,15 +35,15 @@ test('suggest command returns actual illustration plus manga totals, zero and de
   ])
 })
 
-test('settled suggestions have a six-lookup request bound while retaining additional suggestions and reuse cached real totals', async () => {
+test('settled suggestions have a six-candidate request bound, count every candidate, and reuse cached real totals', async () => {
   const tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
   const totals = Object.fromEntries(tags.map(tag => [tag, { illust: { total: 2 }, manga: { total: 1 } }]))
   const { api, query, requests } = harness(tags, totals)
   await api.authorize('fake-code', 'fake-verifier')
-  assert.equal((await query('first') as unknown[]).length, 7)
+  assert.deepEqual(await query('first'), tags.slice(0, 6).map(tag => ({ tag, count: 3 })))
   assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 6)
   await query('second')
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 7)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 6)
   assert.ok(requests.every(path => !path.includes('/search/artworks/')))
 })
 
@@ -90,4 +90,14 @@ test('suggest command can reveal names promptly before enriching cached suggesti
   assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 0)
   assert.deepEqual(await query('example'), [{ tag: 'b', count: 2 }, { tag: 'a', count: 1 }])
   assert.equal(requests.filter(path => path === '/v2/search/autocomplete').length, 1)
+})
+
+
+test('bounded candidate selection preserves the exact typed tag before ranking by artwork totals', async () => {
+  const tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+  const totals = Object.fromEntries(tags.map(tag => [tag, { illust: { total: tag === 'g' ? 50 : 2 }, manga: { total: 1 } }]))
+  const { api, query } = harness(tags, totals)
+  await api.authorize('fake-code', 'fake-verifier')
+  assert.deepEqual(await query('g', false), ['a', 'b', 'c', 'd', 'e', 'g'].map(tag => ({ tag, count: null })))
+  assert.deepEqual(await query('g'), [{ tag: 'g', count: 51 }, ...['a', 'b', 'c', 'd', 'e'].map(tag => ({ tag, count: 3 }))])
 })
