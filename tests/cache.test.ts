@@ -23,7 +23,8 @@ async function library(options:{directory?:string;fetch?:typeof fetch;unlink?:ty
  const services={store,api,crawler,images,changed:()=>{}}
  return {directory,cache,init:()=>images.init(),run:(c:Command)=>{validate(c);return command(c,services)},image:(work:string,kind:'thumb'|'full'|'original'='thumb')=>imageRequest({work,page:0,kind},{images}),snapshot:()=>command({op:'snapshot'},services) as Promise<Snapshot>,close:async(retain=false)=>{crawler.stop();images.stop();while(!images.idle||!crawler.idle)await new Promise(r=>setTimeout(r,5));store.close();if(!retain)rmSync(directory,{recursive:true,force:true})}}
 }
-const originals:typeof fetch=async()=>new Response(new Uint8Array(60*1024*1024))
+const bytes=(value:Uint8Array)=>new Response(new ReadableStream({start(controller){controller.enqueue(value);controller.close()}}))
+const originals:typeof fetch=async()=>bytes(new Uint8Array(60*1024*1024))
 test('failed eviction preserves tracked bytes and metadata, then a later retry actually removes the file',async()=>{
  let deny=true
  const app=await library({fetch:originals,unlink:async path=>{if(deny){const e=new Error('denied') as NodeJS.ErrnoException;e.code='EACCES';throw e}return unlink(path)}})
@@ -36,5 +37,22 @@ test('failed eviction preserves tracked bytes and metadata, then a later retry a
   await app.run({op:'preferences',value:{...defaults,cacheGiB:0.1}})
   assert.equal(readdirSync(app.cache).filter(f=>!f.endsWith('.part')).length,1,'retry still knows which excess file to remove')
   assert.equal(((await app.run({op:'works',deck,offset:0,limit:20})) as WorkPage).total,3)
+ }finally{await app.close()}
+})
+async function until(check:()=>boolean|Promise<boolean>){const end=performance.now()+2500;while(performance.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,20))}assert.fail('durable image recovery did not settle')}
+test('missing-thumbnail access retains a durable recovery job across offline failure and reopen',async()=>{
+ const png=await sharp({create:{width:2,height:2,channels:3,background:'#c04060'}}).png().toBuffer()
+ let online=true
+ let app=await library({fetch:async()=>{if(!online)throw Error('offline');return bytes(png)}})
+ try{
+  await app.run({op:'search',tags:['example']})
+  const first=await app.image('1')
+  await unlink(first);online=false
+  await assert.rejects(app.image('1'),/offline/)
+  const directory=app.directory;await app.close(true)
+  online=true;app=await library({directory,fetch:async()=>bytes(png)})
+  await app.init()
+  await until(()=>existsSync(first))
+  assert.equal((await app.snapshot()).decks[0]!.count,3)
  }finally{await app.close()}
 })

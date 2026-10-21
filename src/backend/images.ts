@@ -75,6 +75,7 @@ export class Images {
         this.store.db.prepare('UPDATE cache SET used=? WHERE work=? AND page=? AND kind=?').run(Date.now(), work, page, kind)
         return path
       }
+      if (kind === 'thumb' && page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
       this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(work, page, kind)
       this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(work)
       this.changed()
