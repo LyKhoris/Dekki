@@ -109,11 +109,15 @@ also invalidates older restoration responses so they cannot replace that session
 Focused first-Deck regression checks exercise the existing search/snapshot
 command boundary with real disposable SQLite and fake external HTTP/vault
 adapters. Authorization/logout use the existing privileged operation entry points;
-no private token/cache/schema assertion is introduced. To run both focused files:
+no private token/cache/schema assertion is introduced. The indexing command checks add durable resume/dedup, conservative date-bound
+requests, saturated Partial coverage, catch-up failure, account backoff, explicit
+pause, offline recovery and NEW/Custom persistence. They use the same seam and
+disposable SQLite; the offline case substitutes Date as the external clock.
+To run the three focused files:
 
 ```sh
-./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts
-ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js
+./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts tests/indexing.test.ts
+ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js /tmp/dekki-command-checks/tests/indexing.test.js
 ```
 
 Use Electron’s Node runtime because better-sqlite3 is rebuilt for Electron’s ABI.

@@ -28,12 +28,12 @@ async function initialize(data: string, cache: string) {
     const id = ++nextVault
     vaultRequests.set(id, { resolve, reject })
     port.postMessage({ vault: id, op, value })
-  }), changed)
+  }), changed, undefined, { read: () => store.backoff(), write: until => store.setBackoff(until) })
   crawler = new Crawler(store, api, changed, ids => images.thumbnails(ids))
   void images.init().catch(() => port.postMessage({ event: { error: 'Image storage unavailable. Check free space and cache-folder permissions. Metadata is preserved.' } }))
   void api.restore().catch((e: Error) => { api.session = e.message; changed() }).finally(() => {
     if (closing) return
-    for (const deck of store.decks()) if (deck.state === 'idle') crawler.refresh(deck.id, true)
+    for (const deck of store.decks()) crawler.refresh(deck.id, true)
     crawler.wake(); changed()
   })
 }

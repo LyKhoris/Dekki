@@ -25,7 +25,7 @@ export class Pixiv {
   private suggestions = new Map<string, { names: string[]; expires: number }>()
   private counts = new Map<string, { count: number | null; expires: number }>()
   session = 'Signed out'
-  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO) {}
+  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO, private backoff?: { read: () => number; write: (until: number) => void }) {}
   private async token(params: Record<string, string>, generation = this.generation) {
     const time = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00')
     let response: Response
@@ -85,6 +85,7 @@ export class Pixiv {
   }
   private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
     if (!valid()) return { tags: [] }
+    this.blockedUntil = Math.max(this.blockedUntil, this.backoff?.read() || 0)
     if (Date.now() < this.blockedUntil) throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
     if (!web && !this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
     if (!web && Date.now() > this.expires - 120_000) await this.restore()
@@ -108,6 +109,7 @@ export class Pixiv {
       const seconds = Number(hint)
       const retry = hint ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now()) : 60_000
       this.blockedUntil = Date.now() + Math.max(1000, retry || 60_000)
+      this.backoff?.write(this.blockedUntil)
       throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
     }
     if (!response.ok) throw new RemoteError('protocol', 'Pixiv request failed (' + response.status + '). Progress is preserved.')
@@ -123,7 +125,10 @@ export class Pixiv {
   async search(tags: string[], start: string, end: string, offset = 0) {
     const data = await this.call('/v1/search/illust', {
       word: tags.join(' '), search_target: 'exact_match_for_tags', sort: 'date_desc',
-      start_date: start, end_date: end, offset: String(offset), filter: 'for_ios'
+      // Logical windows include their end day. Pad the remote bound so an
+      // exclusive end_date cannot silently turn a daily window into no coverage.
+      // Inclusive servers may return boundary duplicates; membership deduplicates.
+      start_date: start, end_date: new Date(Date.parse(end) + 86400000).toISOString().slice(0, 10), offset: String(offset), filter: 'for_ios'
     })
     if (!Array.isArray(data.illusts)) throw new RemoteError('protocol', 'Unsupported Pixiv search response')
     let next: number | null = null
