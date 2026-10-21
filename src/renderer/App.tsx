@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import type { Command, HostCommand, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort } from '../shared/contract'
 import { defaults, sorts } from '../shared/contract'
@@ -23,10 +23,12 @@ function Icon({ name }: { name: string }) {
 function Overlay({ title, close, children, wide = false, variant = '' }: { title: string; close: () => void; children: React.ReactNode; wide?: boolean; variant?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const prior = useRef(document.activeElement as HTMLElement | null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = ref.current!
     const focusables = () => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(e => !e.hasAttribute('disabled'))
-    if (variant === 'settings-panel') node.focus({ preventScroll: true })
+    const initialField = node.querySelector<HTMLElement>('[data-initial-focus]')
+    if (initialField) initialField.focus({ preventScroll: true })
+    else if (variant === 'settings-panel') node.focus({ preventScroll: true })
     else if (!node.contains(document.activeElement)) (node.querySelector('[autofocus]') as HTMLElement || focusables()[0])?.focus()
     const trap = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); close() }
@@ -44,7 +46,7 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     }
     node.addEventListener('keydown', trap)
     return () => { node.removeEventListener('keydown', trap); if (prior.current?.isConnected) prior.current.focus({ preventScroll: true }) }
-  }, [close, variant])
+  }, [close, variant, title])
   return <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
     <motion.div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={['panel', wide ? 'wide' : '', variant].filter(Boolean).join(' ')} initial={{ y: 18, scale: .97 }} animate={{ y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 32 }}>
       <header><h1>{title}</h1><button className="icon" onClick={close} aria-label={'Close ' + title}><Icon name="close" /></button></header>
@@ -110,7 +112,7 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
   return <>
     <form onSubmit={e => { e.preventDefault(); void search() }}>
       <div className="tag-input">{tags.map(t => <button type="button" key={t} className="chip" onClick={() => setTags(tags.filter(x => x !== t))} aria-label={'Remove tag ' + t}>{t} ×</button>)}
-        <input autoFocus value={text} onChange={e => { setText(e.target.value); setMessage('') }} placeholder={tags.length ? 'Add another tag…' : 'Search Pixiv tags…'} aria-label="Pixiv tag" />
+        <input autoFocus data-initial-focus value={text} onChange={e => { setText(e.target.value); setMessage('') }} placeholder={tags.length ? 'Add another tag…' : 'Search Pixiv tags…'} aria-label="Pixiv tag" />
       </div>
       <div className="search-submit"><p>Combine tags to find works matching all of them.</p><button disabled={busy || (!tags.length && !text.trim())} className="primary">{busy ? 'Searching…' : 'Build Deck'}</button></div>
     </form>
@@ -663,7 +665,7 @@ function App() {
         {overlay === 'help' && <div className="shortcuts">{[
           ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
         ].map(([key, action]) => <div key={key}><kbd>{key}</kbd><span>{action}</span></div>)}</div>}
-        {overlay === 'palette' && <><input autoFocus aria-label="Search commands" value={paletteText} onChange={e => setPaletteText(e.target.value)} onKeyDown={e => {
+        {overlay === 'palette' && <><input autoFocus data-initial-focus aria-label="Search commands" value={paletteText} onChange={e => setPaletteText(e.target.value)} onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); commands.find(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase()))?.action() }
           if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.closest('.panel')?.querySelector<HTMLButtonElement>('.suggestions button')?.focus() }
         }} placeholder="Search commands and Decks…" /><div className="suggestions">{commands.filter(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase())).map(c => <button key={c.label} onClick={c.action}>{c.label}</button>)}</div></>}
