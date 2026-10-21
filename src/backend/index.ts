@@ -63,7 +63,10 @@ port.on('message', async ({ data: m }: { data: any }) => {
     } else if (closing) throw Error('Application is closing')
     else if (m.auth) {
       await api.authorize(m.code, m.verifier)
-      store.db.prepare("UPDATE decks SET state='queued',reason=NULL WHERE state='needs-login'").run()
+      store.db.transaction(() => {
+        store.db.prepare("UPDATE windows SET retry_at=0,attempts=0 WHERE status='pending' AND deck IN (SELECT id FROM decks WHERE state='needs-login')").run()
+        store.db.prepare("UPDATE decks SET state='queued',reason=NULL WHERE state='needs-login'").run()
+      })()
       crawler.wake(); changed()
     } else if (m.logout) {
       await api.logout()

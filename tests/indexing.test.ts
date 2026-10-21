@@ -30,7 +30,7 @@ test('opening an unfinished paused Deck preserves explicit pause and historical 
   assert.equal(d.state,'paused');assert.equal(d.completeness,'Indexing');assert.equal(d.freshness,'checking')
  }finally{app.close()}
 })
-async function until(check:()=>Promise<boolean>) { const end=Date.now()+5000;while(Date.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,20))}assert.fail('observable state did not settle') }
+async function until(check:()=>Promise<boolean>) { const end=performance.now()+5000;while(performance.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,20))}assert.fail('observable state did not settle') }
 test('failed automatic catch-up retains Complete coverage and cards while reporting stale freshness',async()=>{
  let requests=0
  const app=await library(()=>++requests===1?page([1]):new Response('bad',{status:503}))
@@ -152,5 +152,31 @@ test('opening a Deck cannot clear a login failure or destroy its saved page chec
   await app.run({op:'view',deck})
   const d=(await app.snapshot()).decks[0]!
   assert.equal(d.state,'needs-login');assert.equal(d.completeness,'Indexing');assert.equal(d.count,1);assert.match(d.reason||'',/sign in/i)
+ }finally{app.close()}
+})
+
+test('Retry immediately clears a local failure delay but cannot bypass the persisted account throttle',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.now()})
+ let calls=0
+ const app=await library(()=>{
+  calls++
+  if(calls===1)return page([1],30)
+  if(calls===2)return new Response('',{status:503})
+  if(calls===3)return new Response('',{status:429,headers:{'retry-after':'7200'}})
+  return page([2])
+ })
+ try{
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='error')
+  await app.run({op:'job',deck,action:'resume'})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
+  assert.equal(calls,3,'Retry reached Pixiv immediately instead of waiting for a local protocol delay')
+  await app.run({op:'job',deck,action:'resume'})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
+  assert.equal(calls,3,'Retry cannot issue another HTTP request during account backoff')
+  t.mock.timers.tick(7200001)
+  await app.run({op:'job',deck,action:'resume'})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
+  assert.equal(calls,4);assert.equal((await app.snapshot()).decks[0]!.count,2)
  }finally{app.close()}
 })
