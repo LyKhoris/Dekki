@@ -13,7 +13,7 @@ export class Store {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     const version = this.db.pragma('user_version', { simple: true }) as number
-    if (version > 3) throw Error('This library requires a newer Dekki')
+    if (version > 4) throw Error('This library requires a newer Dekki')
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -71,6 +71,13 @@ export class Store {
     if (version < 3) this.db.transaction(() => {
       this.db.exec("ALTER TABLE cache ADD COLUMN source TEXT NOT NULL DEFAULT ''; PRAGMA user_version = 3;")
     })()
+    if (version < 4) this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE decks ADD COLUMN freshness TEXT NOT NULL DEFAULT 'unchecked';
+        ALTER TABLE decks ADD COLUMN last_checked INTEGER;
+        ALTER TABLE windows ADD COLUMN kind TEXT NOT NULL DEFAULT 'history';
+        PRAGMA user_version = 4;`)
+    })()
+    this.db.prepare("UPDATE decks SET freshness='stale' WHERE freshness='checking'").run()
     this.db.prepare("UPDATE decks SET state='queued' WHERE state='running'").run()
     this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
@@ -93,7 +100,7 @@ export class Store {
     `).all() as any[]).map(d => ({
       palette: d.cover ? (this.db.prepare('SELECT palette FROM works WHERE id=?').get(d.cover) as any)?.palette || null : null,
       id: d.id, name: d.name, tags: JSON.parse(d.tags), count: d.count, cover: d.cover,
-      completeness: d.completeness, state: d.state, reason: d.reason, sort: d.sort,
+      completeness: d.completeness, freshness: d.freshness, lastChecked: d.last_checked, state: d.state, reason: d.reason, sort: d.sort,
       adult: !!d.adult, kept: !!d.kept, lastViewed: d.last_viewed, newCount: d.newCount,
       downloadState: d.download_state, downloadError: d.download_error, downloaded: d.downloaded, downloadTotal: d.downloadTotal
     }))
@@ -114,8 +121,8 @@ export class Store {
     this.addWindow(id, '1970-01-01', new Date().toISOString().slice(0, 10))
     return id
   }
-  addWindow(deck: string, start: string, end: string) {
-    this.db.prepare('INSERT INTO windows(id,deck,start,end) VALUES (?,?,?,?)').run(randomUUID(), deck, start, end)
+  addWindow(deck: string, start: string, end: string, kind = 'history') {
+    this.db.prepare('INSERT INTO windows(id,deck,start,end,kind) VALUES (?,?,?,?,?)').run(randomUUID(), deck, start, end, kind)
   }
   recent(tags: string[]) {
     this.db.prepare('INSERT INTO recents VALUES (?,?) ON CONFLICT(query) DO UPDATE SET used=excluded.used').run(tags.join(' + '), Date.now())
