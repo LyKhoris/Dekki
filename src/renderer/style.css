@@ -92,6 +92,9 @@ main{transition:--ambient 2s ease}
 .activity-deck svg{width:14px;height:14px;color:#777;flex-shrink:0}
 .activity-summary>p{margin-top:6px;color:#999;font-size:12px}
 .activity-summary>p>span{margin-left:14px;color:#bcbcbc}
+.activity-summary>.activity-progress{display:flex;flex-wrap:wrap;gap:3px 0;margin-top:5px;color:#777;font-size:11px;line-height:1.5}
+.activity-summary>.activity-progress>span{margin-left:0;color:inherit}
+.activity-progress>span+span:before{content:'·';margin:0 7px;color:#555}
 .activity-state{display:flex;align-items:center;justify-content:flex-end;gap:12px}
 .activity-status{font-size:11px;color:#999;max-width:140px;line-height:1.5;text-align:right}
 .activity-status.working{color:#bcbcbc}
