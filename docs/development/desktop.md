@@ -67,7 +67,7 @@ Vite/electron-vite and TypeScript implement the settled UI stack.
   Original files are obtained internally for explicit download/save actions.
 - OS credential protection uses asynchronous
   [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
-  Linux v10/unknown ciphertext formats fail closed; asynchronous protection is
+Linux v10/unknown ciphertext formats fail closed on both storage and restoration; asynchronous protection is
   probed independently of the legacy synchronous provider name. The host owns encrypted refresh
   token storage; the backend keeps access credentials in memory. No credentials
   reach the renderer or SQLite.
@@ -132,7 +132,9 @@ Protocol identifiers and flow were rechecked against primary implementation
 sources on 2026-10-21:
 [gallery-dl authorization](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/oauth.py)
 and [mobile API client](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py).
-This is source verification, not successful live authorization.
+Those references establish the protocol. Separately, the owner completed live
+authorization on Linux, and development/unpacked-package reopen restored the
+session. Challenge-specific flows and other platforms remain unverified.
 
 The host creates a fresh PKCE attempt and ephemeral login window with no preload.
 It intercepts only the fixed HTTPS Pixiv callback, exchanges promptly, then
