@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs'
-import { mkdir, unlink } from 'node:fs/promises'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -85,5 +85,18 @@ test('shared cached art and global Keep survive budget pressure, and unkeep prom
   await app.run({op:'keep',work:'1',value:false});await app.run({op:'keep',work:'2',value:false})
   assert.equal(readdirSync(app.cache).length,1,'newly evictable artwork immediately returns to the budget')
   assert.equal((await app.snapshot()).decks.every(d=>d.count===3),true)
+ }finally{await app.close()}
+})
+
+test('an unusable cache folder reports storage recovery while metadata survives and a later retry succeeds',async()=>{
+ const png=await sharp({create:{width:2,height:2,channels:3,background:'#c04060'}}).png().toBuffer()
+ const app=await library({fetch:async()=>bytes(png)})
+ try{
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  rmSync(app.cache,{recursive:true});await writeFile(app.cache,'not a directory')
+  await assert.rejects(app.image('1'),/free space.*permissions/i)
+  assert.equal(((await app.run({op:'works',deck,offset:0,limit:20})) as WorkPage).total,3)
+  await unlink(app.cache);await mkdir(app.cache)
+  assert.ok(existsSync(await app.image('1')))
  }finally{await app.close()}
 })

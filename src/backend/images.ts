@@ -26,7 +26,7 @@ export class Images {
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined
   private downloading = new Set<string>()
   private stopping = false
-  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO) {}
+  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}) {}
   private initialization: Promise<void> | undefined
   private initializationFailed = false
   init(): Promise<void> {
@@ -134,12 +134,22 @@ export class Images {
       if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target)
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+      this.lastStorageError = ''
       this.changed()
       return target
     } catch (error) {
       await this.io.unlink(temporary).catch(() => {})
+      if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) {
+        const message = 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.'
+        this.reportStorage(message)
+        throw Error(message)
+      }
       throw error
     } finally { this.release() }
+  }
+  private lastStorageError = ''
+  private reportStorage(message: string) {
+    if (message !== this.lastStorageError) { this.lastStorageError = message; this.report(message) }
   }
   private async finishThumbnail(work: string, path: string) {
     const row = this.store.db.prepare('SELECT palette FROM works WHERE id=?').get(work) as { palette: string | null }
@@ -171,7 +181,7 @@ export class Images {
         used += row.size
         if (used <= budget || row.file === exclude || this.pending.has([row.work, row.page, row.kind].join(':'))) continue
         try { await this.io.unlink(join(this.directory, row.file)) }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.') }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
         this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
       }
     }
