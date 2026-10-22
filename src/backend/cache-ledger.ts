@@ -1,8 +1,8 @@
 import { stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ImageKind } from '../shared/contract'
 import type { Store } from './store'
 
-export type ImageKind = 'thumb' | 'full' | 'original'
 export interface CacheRow {
   work: string
   page: number

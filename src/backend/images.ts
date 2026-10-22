@@ -4,10 +4,10 @@ import { join, extname } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import sharp from 'sharp'
+import type { ImageKind } from '../shared/contract'
 import { Store } from './store'
 import { CacheLedger, cacheKey, storageMessages } from './cache-ledger'
 
-type Kind = 'thumb' | 'full' | 'original'
 interface ImageIO {
   fetch: typeof fetch
   unlink: typeof unlink
@@ -69,7 +69,7 @@ export class Images {
     clearTimeout(this.evictionTimer)
     if (!this.stopping) this.evictionTimer = setTimeout(() => { void this.evict().catch(() => {}) }, 0)
   }
-  async get(work: string, page: number, kind: Kind): Promise<string> {
+  async get(work: string, page: number, kind: ImageKind): Promise<string> {
     if (this.stopping) throw Error('Application is closing')
     const key = cacheKey(work, page, kind)
     const existing = this.pending.get(key)
@@ -86,7 +86,7 @@ export class Images {
     this.pending.set(key, promise)
     return promise
   }
-  private async load(work: string, page: number, kind: Kind, signal: AbortSignal) {
+  private async load(work: string, page: number, kind: ImageKind, signal: AbortSignal) {
     if (this.initializationFailed) this.init()
     await this.initialization
     const metadata = this.store.db.prepare('SELECT * FROM pages WHERE work=? AND page=?').get(work, page) as any
