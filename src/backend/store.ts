@@ -4,6 +4,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaults, type Deck, type Preferences, type Sort, type WorkPage } from '../shared/contract'
 
+const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
+
 export class Store {
   db: Database.Database
   revision = 1
@@ -145,7 +147,6 @@ export class Store {
     this.db.transaction(() => {
       const previous = this.deck(id).sort as Sort
       if (sort === 'custom' && previous !== 'custom') {
-        const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
         // Capture the whole prior order so hiding/revealing a work never resets curation.
         const rows = this.db.prepare(`SELECT m.work FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=? ORDER BY ${ordering[previous]},w.id ASC`).all(id) as { work: string }[]
         const update = this.db.prepare('UPDATE membership SET position=? WHERE deck=? AND work=?')
@@ -159,13 +160,12 @@ export class Store {
     const d = this.deck(deck)
     const where = 'm.deck=? AND (?=1 OR w.adult=0) AND (?=0 OR k.work IS NOT NULL)'
     const args = [deck, d.adult, d.kept]
-    const order: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
     if (anchor) {
-      const found = this.db.prepare(`SELECT n FROM (SELECT w.id,row_number() OVER (ORDER BY ${order[d.sort as Sort]},w.id ASC)-1 AS n
+      const found = this.db.prepare(`SELECT n FROM (SELECT w.id,row_number() OVER (ORDER BY ${ordering[d.sort as Sort]},w.id ASC)-1 AS n
         FROM membership m JOIN works w ON w.id=m.work LEFT JOIN keeps k ON k.work=w.id WHERE ${where}) WHERE id=?`).get(...args, anchor) as { n: number } | undefined
       if (found) offset = Math.floor(found.n / limit) * limit
     }
-    const rows = this.db.prepare(`SELECT w.*, k.work AS kept, m.first_seen FROM membership m JOIN works w ON w.id=m.work LEFT JOIN keeps k ON k.work=w.id WHERE ${where} ORDER BY ${order[d.sort as Sort]},w.id ASC LIMIT ? OFFSET ?`).all(...args, limit, offset) as any[]
+    const rows = this.db.prepare(`SELECT w.*, k.work AS kept, m.first_seen FROM membership m JOIN works w ON w.id=m.work LEFT JOIN keeps k ON k.work=w.id WHERE ${where} ORDER BY ${ordering[d.sort as Sort]},w.id ASC LIMIT ? OFFSET ?`).all(...args, limit, offset) as any[]
     const total = (this.db.prepare(`SELECT count(*) AS n FROM membership m JOIN works w ON w.id=m.work LEFT JOIN keeps k ON k.work=w.id WHERE ${where}`).get(...args) as any).n
     return { revision: this.revision, total, offset, works: rows.map(w => ({
       id: w.id, title: w.title, artist: w.artist, tags: JSON.parse(w.tags), width: w.width, height: w.height,
@@ -181,7 +181,6 @@ export class Store {
   reorder(deck: string, work: string, before: string | null) {
     this.db.transaction(() => {
       const d = this.deck(deck)
-      const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
       const rows = this.db.prepare(`SELECT m.work FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=? ORDER BY ${ordering[d.sort as Sort]},w.id`).all(deck) as { work: string }[]
       const ids = rows.map(r => r.work).filter(id => id !== work)
       if (!rows.some(r => r.work === work) || (before && !ids.includes(before))) throw Error('Artwork is not in this Deck')
