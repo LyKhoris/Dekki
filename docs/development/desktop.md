@@ -26,8 +26,11 @@ tooling only.
 | macOS arm64 | `npm run package -- --mac --arm64 --publish never` | App and DMG |
 | macOS x64 | `npm run package -- --mac --x64 --publish never` | App and DMG |
 
-The desktop workflow runs these on native OS runners. Building on another OS
-would not establish runtime compatibility. Pushes affecting the desktop
+The desktop workflow runs these on native OS/CPU runners and fails before
+installation if Node's platform/architecture differs from the target. The macOS
+arm64 job uses `macos-15`; x64 uses `macos-15-intel`, as listed in
+[GitHub's runner table](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).
+Building on another OS/CPU would not establish runtime compatibility. Pushes affecting the desktop
 implementation or workflow, and manual dispatch, run those native builds. Consult GitHub for the latest job/artifact results.
 
 Electron 45 supports Windows 10+, macOS 13 Ventura+, and supported modern Linux
@@ -37,6 +40,41 @@ baselines, not an observed Dekki runtime support matrix. On Linux retain Chromiu
 sandbox and provide a working desktop Secret Service/KWallet; unprivileged user
 namespaces or the distribution's supported sandbox installation are necessary.
 No `--no-sandbox` launch recipe is supplied.
+
+The existing approved backend command/query checks can be run with
+`npm run check:commands` after `npm ci`. The script compiles the existing checks
+into a temporary project-local directory, runs them using Electron in Node mode
+so SQLite uses the correct ABI, and removes emitted files afterward. Native CI
+runs these same checks before packaging. Fake external adapters exercise durable
+behavior; this does not perform login or install/uninstall journeys.
+
+### Installing, launching and replacing packages
+
+Artifacts are written into `release/`. On a Linux Wayland desktop, use
+`chmod +x release/Dekki-0.1.0.AppImage`, then
+`./release/Dekki-0.1.0.AppImage`. A system without FUSE can extract with
+`./release/Dekki-0.1.0.AppImage --appimage-extract`, then launch
+`./squashfs-root/AppRun`. For the distro-native package, install with
+`sudo apt install ./release/dekki_0.1.0_amd64.deb` on Debian/Ubuntu and launch
+Dekki from the desktop menu. For an unpacked build, run
+`./release/linux-unpacked/dekki`; direct launches also require native Wayland.
+Use a normal desktop session with its credential service and Chromium sandbox
+available. These commands do not certify a distro installation.
+
+On Windows, run `Dekki Setup 0.1.0.exe`, choose the installation location, and
+launch Dekki from the Start menu. On macOS, open the architecture-matching DMG,
+copy Dekki to Applications, and launch it there. Unsigned artifacts may encounter
+OS trust restrictions; signing/notarization requires the owner's release identity.
+No security-bypass recipe is part of delivery.
+
+Quit Dekki before replacing an installed package. Keep the same application ID
+`io.github.LyKhoris.Dekki.Rebuild` and data namespace `Dekki-Rebuild-v1` across
+manual updates. Ordinary Windows uninstallation, Debian package removal, removal
+of an AppImage, or dragging the macOS app to Trash leaves user-library/cache paths
+in place. Explicit user/OS data cleanup is separate; do not remove these paths as
+an update step. Consistent macOS signing identity is also necessary for reliable
+Keychain access after updates. Actual replacement, vault and uninstall retention
+still need native platform journeys; package configuration is source evidence.
 
 ## Dependencies and process boundaries
 
@@ -190,7 +228,9 @@ also requires consistent signing. Do not describe unsigned builds as frictionles
 consumer releases. Project license selection remains with the owner; Inter's OFL
 is retained in the package.
 
-Build/typecheck/package commands are implementation evidence. Focused tag-suggestion
+Build/typecheck/package commands are implementation evidence. Older CI successes
+with `macos-15 --x64` were cross-builds and do not establish native-CPU compliance.
+The corrected matrix requires a fresh CI run. Focused tag-suggestion
 command checks use fake external adapters; the retired suites/comparison corpus
 have not been restored. The owner completed Pixiv login
 and a real first search on Linux; development and unpacked-package reopen retained
