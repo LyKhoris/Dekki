@@ -1,13 +1,10 @@
 # Dekki — Design Decisions
 
-> **Current direction, 2026-10-22:** Full UI/backend rebuild for Linux, Windows
+> **Current direction, 2026-10-21:** Full UI/backend rebuild for Linux, Windows
 > and macOS, with fresh storage and sign-in. Linux requires native Wayland. Electron + React + TypeScript +
-> Motion/Vite is the UI direction. Expressive, energetic motion with committed
-> choreography and springs/overshoot supersedes the former restrained/no-overshoot
-> brief. The interface is dark-only, impartial and art-derived: chrome is smoked
-> glass painted by the visible artworks, with no fixed accent. Deck status is a
-> single top-centre chip with four words. The dark-only Home and the art-derived
-> glass rules are recorded in `docs/design/ui-ux.md`.
+> Motion/Vite is the UI direction. Expressive, energetic, interruptible motion
+> with springs/overshoot supersedes the former restrained/no-overshoot brief.
+> The dark-only minimal Home is recorded in `docs/design/ui-ux.md`.
 > See [the desktop release specification](https://github.com/LyKhoris/Dekki/issues/32)
 > for first-release scope and defaults; broader ideas below do not automatically
 > become rebuild requirements.
@@ -107,8 +104,8 @@ to anything that reads as "better sorting."
 - **Starting a search shows cards within ~1 second** — never a bare spinner.
 - **Two-phase:** fast first pass yields a usable ranked view in seconds; a
   visible background sweep then walks the entire set to completion.
-- A single top-centre **status chip** carries the four-word state; there is no
-  Deck header. The work count lives in the grid and Activity, not in chrome.
+- Deck header carries a **provisional → complete** state and the total count
+  (`Complete · 87,213 works`).
 - **Live provisional ranking is wanted** — cards re-sort in real time as new ones
   score. It's satisfying to watch. The rank list is labelled `Provisional` until
   complete so it never lies.
@@ -116,11 +113,10 @@ to anything that reads as "better sorting."
 - **Progress is committed to disk continuously.** Quitting/rebooting resumes
   from the last indexed page.
 - **Freshness:** decks catch up when opened, and all decks quietly catch up on
-  app launch. New arrivals get a subtle **NEW** marker; the *"N new since your
-  last visit"* count is announced briefly in the status-chip slot on deck open,
-  then yields to the status chip. **No nagging desktop notifications** — it
-  would break the calm/premium feel. Manual Refresh always available. A
-  continuous background daemon is *not* v1.
+  app launch. New arrivals get a subtle **NEW** ribbon and a *"N new since your
+  last visit"* line. **No nagging desktop notifications** — it would break the
+  calm/premium feel. Manual Refresh always available. A continuous background
+  daemon is *not* v1.
 
 ### Cards — grid face
 
@@ -203,18 +199,10 @@ to anything that reads as "better sorting."
 - Presented as minimal cover-art tiles; names reveal on hover/focus and no
   metadata is shown at rest. The newer UI/UX brief supersedes the older
   deck-box metadata treatment.
-- Tiles scale modestly with the window and stay in one centred row.
-- A 6 px status dot appears on a tile only when that Deck is not Finished.
-  Complete Decks stay pure cover art.
-- There is no bottom-centre Activity pill. Activity opens from the Deck status
-  chip or the command palette.
 - **No user-created folders/categories in v1.** A flat, sortable, pinnable,
   searchable list is enough at personal scale.
 
 ### Deck management
-
-> Implementation of this management UI is deferred to #55. Manual order already
-> exists in the Deck grid; the rest is not part of the current polish pass.
 
 - **Rename · delete · pin · override the cover card · manual order** — all yes.
 - **Duplicate — no.** It would only re-index the same tag.
@@ -239,11 +227,8 @@ to anything that reads as "better sorting."
   rather than purging an explicit download — the same trade-off as Kept art.
 - **Rate-limited** → pause, back off, resume automatically.
 - **Network lost mid-index** → pause, hold progress, resume.
-- **Session expired** → a re-login dialog over the current surface, once per
-  failure episode, with **Sign in** and **Browse offline**. If dismissed, a
-  persistent bottom banner keeps **Sign in** until resolved. Indexed data is
-  never lost. Routine indexing errors stay in the status chip, banner and
-  Activity; they do not open a dialog.
+- **Session expired** → non-destructive re-login prompt; indexed data is never
+  lost.
 - **Zero-result tag** → reported plainly, no empty Deck saved.
 - **Guiding rule: a Deck's indexed data is sacred — failures pause work, they
   never destroy it.** (No up-front "this will take days" warning.)
@@ -258,24 +243,11 @@ to anything that reads as "better sorting."
 
 ### Visual identity — IN PROGRESS
 
-- **Impartial, minimal, art-derived.** No on-the-nose decoration, no
-  skeuomorphism, no literal card-table felt, no mascots, no fixed brand accent.
-  The interface itself contributes no colour identity; personality comes from
-  motion and the artwork.
-- **The app is themed by the artworks themselves.** A small palette is extracted
-  once per artwork at index time and carried through smoked-glass surfaces —
-  *not* a predefined brand palette. The Deck is anchored to its cover palette
-  and modulated by the visible cards; Home blends the visible covers; the zoom
-  follows the single work.
-- **Glass is the chrome, not the canvas.** Status chips, edge controls,
-  popovers, Activity/Settings panels, banners, the add tile and the sign-in
-  card are smoked glass. The Deck grid and Home tiles remain pure art.
-- **Smoked, not clear.** Glass keeps a dark tint floor so text stays legible over
-  arbitrary art; artwork colour is mixed in at roughly 15–30%. A thin edge light
-  and a faint grain sell the material. No white glassmorphism borders.
-- **Blur budget.** `backdrop-filter` only on small surfaces and modal panels;
-  paused while scrolling, disabled in low-effects mode. No full-screen live blur
-  over the masonry. The large ambient stays a cached palette gradient.
+- **Professional, minimal, restrained.** No on-the-nose decoration, no
+  skeuomorphism, no literal card-table felt, nothing gimmicky.
+- **The app is themed by the artworks themselves.** Colour is extracted from the
+  art on screen and carried through blurred / translucent surfaces — *not* a
+  predefined brand palette.
 - **Dark-only.** The accepted UI/UX brief supersedes the old light-theme idea.
 - **Scope: everywhere, locally sourced.** Each screen's ambient derives from the
   art visible on *that* screen — Deck view → the artworks; Home → the visible
@@ -289,37 +261,30 @@ to anything that reads as "better sorting."
   **designed**, not blank.
 - **Typography:** one **bundled neutral grotesque** (Inter-class) with tabular
   figures. No display face.
-- **Window chrome:** **custom client-side chrome** — controls are smoked glass
-  over the art, not a stock GNOME bar.
-- **Home:** minimal, dark-only, centred cover tiles with an add-card entry;
-  hover/focus reveals names and controls. A status dot appears only on Decks that
-  are not Finished. No persistent search, metadata rail, or Activity pill. See
-  `docs/design/ui-ux.md` for accepted detail.
+- **Window chrome:** **custom client-side chrome** — the header is part of the
+  themed surface, not a stock GNOME bar.
+- **Home:** minimal, dark-only, centered cover tiles with an add-card entry;
+  hover/focus reveals names and controls. No persistent search or metadata rail.
+  See `docs/design/ui-ux.md` for accepted detail.
 - **Card physicality:** softly dimensional and restrained — soft shadow, subtle
   hover lift, faint edge highlight. No paper texture, no thickness, no fanned
   stacks.
 - **Motion:** expressive and energetic, with springs/overshoot allowed. Deal,
-  lift, zoom and lateral transitions preserve identity. Committed choreography
-  plays its full arc; direct manipulation remains interruptible. No 3D, no
-  cartoon squash on artwork.
+  lift, zoom and lateral transitions preserve identity and remain interruptible.
 - **Sound:** subtle card sounds (deal / settle / lift), **opt-in, off by
   default**.
-- Settled in the 2026-10-22 UI/UX pass: the neutral base, Inter, smoked glass,
-  custom chrome, Home scale, the deal, and the theming compositing recipe.
-  Remaining: exact token values, icon set, and performance verification on
-  Intel UHD.
+- Pending (Identity rounds): the neutral base palette, typography, materials,
+  window chrome, home layout, the deal, and the theming compositing recipe.
 
 > **Ambient theming — feasibility (answered):** viable *only* if we never
-> process images at render time. Design: extract a small **three-swatch palette**
-> **once per artwork** at index/thumbnail time (free — we already decode the
-> thumbnail), cache it, then compute the ambient and glass tint as a
-> **throttled blend of the cached palettes of the visible cards** (on
-> scroll-settle / ~250 ms), crossfaded over ~1.5 s. Large surfaces use the
-> cached palette gradient; small glass surfaces may additionally blur the art
-> directly behind them. Actual cost remains an implementation concern. Degrades
-> on weak hardware by lowering the update rate, sampling fewer cards, shrinking
-> the layer, pausing blur while scrolling — or falling back to a static cover
-> tint. Guardrail: **visible but clamped, never per-frame, never a disco**.
+> process images at render time. Design: extract a small dominant palette **once
+> per artwork** at index/thumbnail time (free — we already decode the
+> thumbnail), cache it, then compute the ambient as a **throttled blend of the
+> cached palettes of the visible cards** (on scroll-settle / ~250 ms), composited
+> on a **low-resolution blurred layer**, crossfaded over ~1–3 s. Actual cost remains an implementation concern. Degrades on weak hardware by lowering
+> the update rate, sampling fewer cards, shrinking the layer — or disabling
+> ambient and falling back to accent-only. Guardrail: **slow, low-saturation,
+> throttled** — otherwise it's a disco, which is the opposite of premium.
 
 ### Motion & the deal
 
