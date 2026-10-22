@@ -116,3 +116,91 @@ test('a pending session restoration cannot replace a newer successful authorizat
     assert.equal((await app.snapshot()).session, 'Signed in')
   } finally { complete(Response.json({})); app.close() }
 })
+
+test('a failed offline startup restoration retries saved credentials automatically instead of requiring login', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dekki-offline-session-'))
+  const store = new Store(directory)
+  let offline = true, refreshes = 0, deleted = false
+  const api = new Pixiv(async op => { if (op === 'delete') deleted = true; return op === 'read' ? 'saved-refresh' : null }, () => {}, {
+    fetch: async input => {
+      if (String(input).includes('/auth/token')) {
+        refreshes++
+        if (offline) throw new TypeError('offline')
+        return Response.json({ access_token: 'restored-access', refresh_token: 'rotated-refresh', expires_in: 3600 })
+      }
+      return Response.json({ illusts: [{ id: 91, type: 'illust', title: 'Example', user: { name: 'Artist' }, tags: [], image_urls: { medium: 'https://i.pximg.net/example.jpg' }, create_date: '2026-10-21T00:00:00Z', width: 100, height: 100, total_bookmarks: 2, total_view: 3, x_restrict: 0 }], next_url: null })
+    }, sleep: async () => {},
+  })
+  const crawler = new Crawler(store, api, () => {}, () => {})
+  const services = { store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} }
+  try {
+    await assert.rejects(api.restore(), error => (error as any).kind === 'offline')
+    await assert.rejects(command({ op: 'search', tags: ['example'] }, services), error => (error as any).kind === 'offline')
+    offline = false
+    await command({ op: 'search', tags: ['example'] }, services)
+    const snapshot = await command({ op: 'snapshot' }, services) as Snapshot
+    assert.equal(snapshot.session, 'Signed in'); assert.equal(snapshot.decks.length, 1)
+    assert.equal(refreshes, 3); assert.equal(deleted, false)
+  } finally { crawler.stop(); store.close(); rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('a search during startup shares the saved-credential exchange instead of rotating the same refresh token twice', async () => {
+  let exchanges = 0, complete!: (response: Response) => void, requested!: () => void
+  const started = new Promise<void>(resolve => { requested = resolve })
+  const pending = new Promise<Response>(resolve => { complete = resolve })
+  const api = new Pixiv(async op => op === 'read' ? 'saved-refresh' : null, () => {}, {
+    fetch: async input => {
+      if (String(input).includes('/auth/token')) { exchanges++; requested(); return pending }
+      return Response.json({ tags: [{ name: 'example' }] })
+    }, sleep: async () => {},
+  })
+  const startup = api.restore()
+  await started
+  const searching = command({ op: 'suggest', text: 'example', counts: false }, { api })
+  await new Promise(resolve => setImmediate(resolve))
+  complete(Response.json({ access_token: 'restored', refresh_token: 'rotated', expires_in: 3600 }))
+  await startup
+  assert.deepEqual(await searching, [{ tag: 'example', count: null }])
+  assert.equal(exchanges, 1)
+})
+
+test('temporary token server failures preserve saved credentials and the shared retry deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let requests = 0, deleted = false, deadline = 0
+  const api = new Pixiv(async op => { if (op === 'delete') deleted = true; return op === 'read' ? 'saved' : null }, () => {}, {
+    fetch: async input => {
+      if (!String(input).includes('/auth/token')) return Response.json({ tags: [] })
+      requests++
+      if (requests === 1) return new Response('', { status: 503 })
+      if (requests === 2) return new Response('', { status: 429, headers: { 'retry-after': '120' } })
+      return Response.json({ access_token: 'restored', refresh_token: 'rotated', expires_in: 3600 })
+    }, sleep: async () => {},
+  }, { read: () => deadline, write: until => { deadline = until } })
+  const search = () => command({ op: 'suggest', text: 'example', counts: false }, { api })
+  await assert.rejects(search(), error => (error as any).kind === 'offline')
+  await assert.rejects(search(), error => (error as any).kind === 'throttle')
+  await assert.rejects(api.restore(), error => (error as any).kind === 'throttle')
+  assert.equal(requests, 2)
+  assert.equal(deadline, Date.now() + 120000)
+  t.mock.timers.tick(120001)
+  assert.deepEqual(await search(), [])
+  assert.equal(api.session, 'Signed in'); assert.equal(deleted, false)
+})
+
+test('a stale failed restoration cannot report a failure after a newer sign-in succeeds', async () => {
+  let requested!: () => void, reject!: (error: Error) => void
+  const started = new Promise<void>(resolve => { requested = resolve })
+  const pending = new Promise<Response>((_, fail) => { reject = fail })
+  const app = await library(() => Response.json({ illusts: [], next_url: null }), async op => op === 'read' ? 'saved' : null, async init => {
+    if (new URLSearchParams(init?.body as URLSearchParams).get('grant_type') === 'refresh_token') { requested(); return pending }
+    return Response.json({ access_token: 'new', refresh_token: 'new', expires_in: 3600 })
+  })
+  try {
+    const restoring = app.restore()
+    await started
+    await app.authorize('new')
+    reject(new Error('offline'))
+    assert.equal(await restoring, false)
+    assert.equal((await app.snapshot()).session, 'Signed in')
+  } finally { app.close() }
+})

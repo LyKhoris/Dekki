@@ -3,6 +3,7 @@ import { Pixiv } from './pixiv'
 import { Crawler } from './crawler'
 import { Images } from './images'
 import { command, imageRequest } from './commands'
+import { restoreSession, authorizeSession } from './session'
 import { validate, type Command } from '../shared/contract'
 
 const port = process.parentPort!
@@ -31,11 +32,7 @@ async function initialize(data: string, cache: string) {
   }), changed, undefined, { read: () => store.backoff(), write: until => store.setBackoff(until) })
   crawler = new Crawler(store, api, changed, ids => images.thumbnails(ids))
   void images.init().catch(() => port.postMessage({ event: { error: 'Image storage unavailable. Check free space and cache-folder permissions. Metadata is preserved.' } }))
-  void api.restore().catch((e: Error) => { api.session = e.message; changed() }).finally(() => {
-    if (closing) return
-    for (const deck of store.decks()) crawler.refresh(deck.id, true)
-    crawler.wake(); changed()
-  })
+  void restoreSession({ store, api, crawler, changed }, () => closing)
 }
 
 let ready: Promise<void> | undefined
@@ -62,12 +59,7 @@ port.on('message', async ({ data: m }: { data: any }) => {
       port.postMessage({ stopped: true }); process.exit(0)
     } else if (closing) throw Error('Application is closing')
     else if (m.auth) {
-      await api.authorize(m.code, m.verifier)
-      store.db.transaction(() => {
-        store.db.prepare("UPDATE windows SET retry_at=0,attempts=0 WHERE status='pending' AND deck IN (SELECT id FROM decks WHERE state='needs-login')").run()
-        store.db.prepare("UPDATE decks SET state='queued',reason=NULL WHERE state='needs-login'").run()
-      })()
-      crawler.wake(); changed()
+      await authorizeSession(m.code, m.verifier, { store, api, crawler, changed })
     } else if (m.logout) {
       await api.logout()
       store.db.prepare("UPDATE decks SET state='needs-login' WHERE state IN ('running','queued','backoff')").run()

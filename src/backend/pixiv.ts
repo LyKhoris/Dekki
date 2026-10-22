@@ -20,6 +20,7 @@ export class Pixiv {
   private vaultTail: Promise<unknown> = Promise.resolve()
   private last = 0
   private generation = 0
+  private restoring?: { generation: number; result: Promise<boolean> }
   private blockedUntil = 0
   private suggestionGeneration = 0
   private suggestions = new Map<string, { names: string[]; expires: number }>()
@@ -27,6 +28,7 @@ export class Pixiv {
   session = 'Signed out'
   constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO, private backoff?: { read: () => number; write: (until: number) => void }) {}
   private async token(params: Record<string, string>, generation = this.generation) {
+    if (params.grant_type === 'refresh_token') this.checkBackoff()
     const time = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00')
     let response: Response
     try {
@@ -36,6 +38,8 @@ export class Pixiv {
         body: new URLSearchParams({ client_id, client_secret, include_policy: 'true', ...params })
       })
     } catch { throw new RemoteError('offline', 'Cannot reach Pixiv. Your library is safe.') }
+    if (response.status === 429) this.throttled(response)
+    if (response.status >= 500 || response.status === 408) throw new RemoteError('offline', 'Pixiv sign-in is temporarily unavailable. Retrying automatically. Your library is safe.')
     if (!response.ok) throw new RemoteError('auth', 'Pixiv sign-in expired or was rejected. Please sign in again.')
     const json = await this.json(response)
     const t = json.response || json
@@ -64,10 +68,21 @@ export class Pixiv {
       return data
     } catch { throw new RemoteError('protocol', 'Unsupported Pixiv response. Please try again. Your library is safe.') }
   }
-  async restore() {
+  restore(): Promise<boolean> {
     const generation = this.generation
-    const refresh = await this.vaultOperation('read')
-    if (refresh && generation === this.generation) await this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+    if (this.restoring?.generation === generation) return this.restoring.result
+    const result = (async () => {
+      const refresh = await this.vaultOperation('read')
+      if (refresh && generation === this.generation) return this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+      return false
+    })().catch(error => {
+      if (generation !== this.generation) return false
+      throw error
+    }).finally(() => {
+      if (this.restoring?.result === result) this.restoring = undefined
+    })
+    this.restoring = { generation, result }
+    return result
   }
   async authorize(code: string, verifier: string) {
     // A fresh sign-in owns the session; older restoration must not replace it.
@@ -83,12 +98,23 @@ export class Pixiv {
     await this.vaultOperation('delete')
     this.changed()
   }
-  private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
-    if (!valid()) return { tags: [] }
+  private checkBackoff() {
     this.blockedUntil = Math.max(this.blockedUntil, this.backoff?.read() || 0)
     if (Date.now() < this.blockedUntil) throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
+  }
+  private throttled(response: Response): never {
+    const hint = response.headers.get('retry-after')
+    const seconds = Number(hint)
+    const retry = hint ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now()) : 60_000
+    this.blockedUntil = Date.now() + Math.max(1000, retry || 60_000)
+    this.backoff?.write(this.blockedUntil)
+    throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
+  }
+  private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
+    if (!valid()) return { tags: [] }
+    this.checkBackoff()
+    if (!web && (!this.access || Date.now() > this.expires - 120_000)) await this.restore()
     if (!web && !this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
-    if (!web && Date.now() > this.expires - 120_000) await this.restore()
     const wait = Math.max(0, this.last + 1000 - Date.now())
     if (wait) await this.io.sleep(wait)
     if (!valid()) return { tags: [] }
@@ -104,14 +130,7 @@ export class Pixiv {
       this.access = ''; this.session = 'Sign in again'; this.changed()
       throw new RemoteError('auth', 'Pixiv needs you to sign in again')
     }
-    if (response.status === 429) {
-      const hint = response.headers.get('retry-after')
-      const seconds = Number(hint)
-      const retry = hint ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now()) : 60_000
-      this.blockedUntil = Date.now() + Math.max(1000, retry || 60_000)
-      this.backoff?.write(this.blockedUntil)
-      throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
-    }
+    if (response.status === 429) this.throttled(response)
     if (!response.ok) throw new RemoteError('protocol', 'Pixiv request failed (' + response.status + '). Progress is preserved.')
     const data = await this.json(response)
     if (data.error) throw new RemoteError('protocol', 'Pixiv rejected this request. Progress is preserved.')

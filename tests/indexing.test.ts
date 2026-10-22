@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { command } from '../src/backend/commands'
+import { restoreSession } from '../src/backend/session'
 import { Store } from '../src/backend/store'
 import { Pixiv } from '../src/backend/pixiv'
 import { Crawler } from '../src/backend/crawler'
@@ -11,14 +12,14 @@ import { Images } from '../src/backend/images'
 import type { Command, Snapshot } from '../src/shared/contract'
 const work = (id: number) => ({ id, type:'illust',title:'Example',user:{name:'Artist'},tags:[],image_urls:{medium:'https://i.pximg.net/example.jpg',large:'https://i.pximg.net/example.jpg'},create_date:new Date().toISOString(),width:100,height:100,total_bookmarks:id,total_view:100,x_restrict:0 })
 const page = (ids: number[], offset: number|null = null) => Response.json({illusts:ids.map(work),next_url:offset===null?null:'https://app-api.pixiv.net/v1/search/illust?offset='+offset})
-async function library(fetch: (url:URL)=>Promise<Response>|Response, savedDirectory?: string) {
+async function library(fetch: (url:URL)=>Promise<Response>|Response, savedDirectory?: string, restoring: boolean | (()=>boolean) = false) {
  const directory=savedDirectory || mkdtempSync(join(tmpdir(),'dekki-indexing-'))
  const store=new Store(directory)
- const api=new Pixiv(async()=>null,()=>{}, {fetch:async input=>String(input).includes('/auth/token')?Response.json({access_token:'fake',refresh_token:'fake',expires_in:3600}):fetch(new URL(String(input))),sleep:async()=>{}}, {read:()=>store.backoff(),write:until=>store.setBackoff(until)})
- await api.authorize('fake','fake')
+ const api=new Pixiv(async op=>restoring&&op==='read'?'saved-refresh':null,()=>{}, {fetch:async input=>String(input).includes('/auth/token')?typeof restoring==='function'&&restoring()?Promise.reject(new TypeError('offline')):Response.json({access_token:'fake',refresh_token:'fake',expires_in:3600}):fetch(new URL(String(input))),sleep:async()=>{}}, {read:()=>store.backoff(),write:until=>store.setBackoff(until)})
+ if(!restoring)await api.authorize('fake','fake')
  const crawler=new Crawler(store,api,()=>{},()=>{})
  const services={store,api,crawler,images:new Images(store,join(directory,'cache'),()=>{}),changed:()=>{}}
- return {directory,run:(c:Command)=>command(c,services),snapshot:()=>command({op:'snapshot'},services) as Promise<Snapshot>,close:(retain=false)=>{crawler.stop();store.close();if(!retain)rmSync(directory,{recursive:true,force:true})}}
+ return {directory,startup:()=>restoreSession(services),run:(c:Command)=>command(c,services),snapshot:()=>command({op:'snapshot'},services) as Promise<Snapshot>,close:(retain=false)=>{crawler.stop();store.close();if(!retain)rmSync(directory,{recursive:true,force:true})}}
 }
 test('opening an unfinished paused Deck preserves explicit pause and historical coverage',async()=>{
  const app=await library(()=>page([1],30))
@@ -178,5 +179,45 @@ test('Retry immediately clears a local failure delay but cannot bypass the persi
   await app.run({op:'job',deck,action:'resume'})
   await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
   assert.equal(calls,4);assert.equal((await app.snapshot()).decks[0]!.count,2)
+ }finally{app.close()}
+})
+
+test('successful startup restoration resumes saved login-blocked work without clearing an explicit pause',async()=>{
+ let calls=0
+ let app=await library(()=>++calls===1?page([1],30):calls===2?page([2],30):new Response('',{status:401}))
+ try{
+  const paused=await app.run({op:'search',tags:['paused']}) as {deck:string}
+  await app.run({op:'job',deck:paused.deck,action:'pause'})
+  const blocked=await app.run({op:'search',tags:['blocked']}) as {deck:string}
+  await until(async()=>(await app.snapshot()).decks.find(d=>d.id===blocked.deck)!.state==='needs-login')
+  const directory=app.directory;app.close(true)
+  app=await library(()=>page([3]),directory,true)
+  await app.startup()
+  assert.notEqual((await app.snapshot()).decks.find(d=>d.id===blocked.deck)!.state,'needs-login')
+  await until(async()=>(await app.snapshot()).decks.find(d=>d.id===blocked.deck)!.state==='idle')
+  const snapshot=await app.snapshot()
+  assert.equal(snapshot.session,'Signed in')
+  assert.equal(snapshot.decks.find(d=>d.id===blocked.deck)!.count,2)
+  assert.equal(snapshot.decks.find(d=>d.id===paused.deck)!.state,'paused')
+ }finally{app.close()}
+})
+
+test('offline startup recovers previously login-blocked work automatically once saved-credential restoration can reach Pixiv',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.now()})
+ let calls=0,offline=true
+ let app=await library(()=>++calls===1?page([1],30):new Response('',{status:401}))
+ try{
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='needs-login')
+  const directory=app.directory;app.close(true)
+  app=await library(()=>page([2]),directory,()=>offline)
+  await app.startup()
+  assert.notEqual((await app.snapshot()).decks[0]!.state,'needs-login')
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
+  assert.equal((await app.snapshot()).decks[0]!.count,1)
+  offline=false;t.mock.timers.tick(120000)
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
+  const snapshot=await app.snapshot()
+  assert.equal(snapshot.session,'Signed in');assert.equal(snapshot.decks[0]!.count,2);assert.equal(snapshot.decks[0]!.id,deck)
  }finally{app.close()}
 })
