@@ -67,7 +67,8 @@ export class Pixiv {
   async restore() {
     const generation = this.generation
     const refresh = await this.vaultOperation('read')
-    if (refresh && generation === this.generation) await this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+    if (refresh && generation === this.generation) return this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+    return false
   }
   async authorize(code: string, verifier: string) {
     // A fresh sign-in owns the session; older restoration must not replace it.
