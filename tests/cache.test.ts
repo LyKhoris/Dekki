@@ -56,3 +56,17 @@ test('missing-thumbnail access retains a durable recovery job across offline fai
   assert.equal((await app.snapshot()).decks[0]!.count,3)
  }finally{await app.close()}
 })
+test('interrupted palette work completes from the cached thumbnail without refetch or repeated decoding',async()=>{
+ const png=await sharp({create:{width:2,height:2,channels:3,background:'#c04060'}}).png().toBuffer()
+ let downloads=0,extractions=0
+ const app=await library({fetch:async()=>{downloads++;return bytes(png)},palette:async()=>{if(++extractions===1)throw Error('interrupted decode');return 'rgb(192 64 96)'}})
+ try{
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  await assert.rejects(app.image('1'),/interrupted/)
+  await app.image('1')
+  const works=await app.run({op:'works',deck,offset:0,limit:20}) as WorkPage
+  assert.equal(works.works.find(w=>w.id==='1')!.palette,'rgb(192 64 96)')
+  await app.image('1')
+  assert.equal(downloads,1);assert.equal(extractions,2,'a completed palette is reused on later accesses')
+ }finally{await app.close()}
+})

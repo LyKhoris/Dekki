@@ -73,6 +73,7 @@ export class Images {
       const path = join(this.directory, cached.file)
       if (cached.source === sourceURL && await stat(path).then(s => s.size === cached.size).catch(() => false)) {
         this.store.db.prepare('UPDATE cache SET used=? WHERE work=? AND page=? AND kind=?').run(Date.now(), work, page, kind)
+        if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, path)
         return path
       }
       if (kind === 'thumb' && page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
@@ -104,10 +105,7 @@ export class Images {
       const size = (await stat(target)).size
       this.store.db.prepare('INSERT INTO cache(work,page,kind,file,size,used,source) VALUES (?,?,?,?,?,?,?) ON CONFLICT(work,page,kind) DO UPDATE SET file=excluded.file,size=excluded.size,used=excluded.used,source=excluded.source')
         .run(work, page, kind, file, size, Date.now(), sourceURL)
-      if (kind === 'thumb' && page === 0) {
-        const palette = await this.io.palette(target)
-        this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
-      }
+      if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target)
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
       this.changed()
@@ -116,6 +114,15 @@ export class Images {
       await this.io.unlink(temporary).catch(() => {})
       throw error
     } finally { this.release() }
+  }
+  private async finishThumbnail(work: string, path: string) {
+    const row = this.store.db.prepare('SELECT palette FROM works WHERE id=?').get(work) as { palette: string | null }
+    if (!row.palette) {
+      const palette = await this.io.palette(path)
+      this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
+      this.changed()
+    }
+    this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
   }
   async evict(exclude = '') {
     const budget = this.store.preferences().cacheGiB * 1024 ** 3
