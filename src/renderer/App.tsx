@@ -54,9 +54,13 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     </motion.div>
   </motion.div>
 }
-function Image({ id, kind = 'thumb', page = 0, title = '', className = '' }: { id: string; kind?: string; page?: number; title?: string; className?: string }) {
+type ImageProps = { id: string; kind?: string; page?: number; title?: string; className?: string }
+function Image(props: ImageProps) {
+  return <ArtworkImage key={props.id + ':' + (props.kind || 'thumb') + ':' + (props.page || 0)} {...props} />
+}
+function ArtworkImage({ id, kind = 'thumb', page = 0, title = '', className = '' }: ImageProps) {
+  // Resource identity owns its failure state; an effect must not erase a fast error.
   const [failed, setFailed] = useState(false)
-  useEffect(() => setFailed(false), [id, kind, page])
   return failed ? <button className={'unavailable ' + className} onClick={() => setFailed(false)} aria-label={'Retry image: ' + title}>Image unavailable<span>Connect and retry</span></button>
     : <img className={className} src={art(id, kind, page)} alt={title} loading="lazy" decoding="async" onError={() => setFailed(true)} />
 }
@@ -553,7 +557,7 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div key={work.id + ':' + page} className="zoom-image" initial={{ x: reduced ? 0 : direction * 70, opacity: .5 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduced ? 0 : direction * -70, opacity: 0 }} transition={{ duration: .18 }}>
             <Image id={work.id} page={page} title={work.title} />
-            <img key={imageIdentity} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'loaded' }) }} onError={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'error' }) }} />
+            {!fullError && <img key={imageIdentity} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'loaded' }) }} onError={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'error' }) }} />}
           </motion.div>
         </AnimatePresence>
         <div className="zoom-scrim"><h1>{work.title}</h1><p>{work.artist}</p><div className="zoom-tags">{work.tags.map(t => <span key={t}>{t}</span>)}</div></div>
