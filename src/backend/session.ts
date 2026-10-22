@@ -1,12 +1,17 @@
 import type { Store } from './store'
-import type { Pixiv } from './pixiv'
+import { RemoteError, type Pixiv } from './pixiv'
 import type { Crawler } from './crawler'
 
 interface SessionServices { store: Store; api: Pixiv; crawler: Crawler; changed: () => void }
 
 // Existing privileged host lifecycles, shared by startup and explicit sign-in.
 export async function restoreSession({ store, api, crawler, changed }: SessionServices, closing = () => false) {
-  await api.restore().then(restored => { if (restored && !closing()) resumeLoginBlocked(store) }).catch((error: Error) => { api.session = error.message; changed() }).finally(() => {
+  await api.restore().then(restored => { if (restored && !closing()) resumeLoginBlocked(store) }).catch((error: Error) => {
+    // An unreachable token endpoint is temporary, not evidence that credentials
+    // expired. Let the durable crawler retry restoration after its backoff.
+    if (error instanceof RemoteError && error.kind === 'offline' && !closing()) resumeLoginBlocked(store)
+    api.session = error.message; changed()
+  }).finally(() => {
     if (closing()) return
     for (const deck of store.decks()) crawler.refresh(deck.id, true)
     crawler.wake(); changed()
