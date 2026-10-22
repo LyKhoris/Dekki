@@ -37,7 +37,7 @@ async function library(options: { directory?: string; ids?: number[]; fetch?: ty
     unlink: options.unlink || unlink,
     palette: options.palette || (async () => 'rgb(1 2 3)'),
   }, () => {}, ledger)
-  const crawler = new Crawler(store, api, () => {}, () => {}, new DeckLifecycle(store, () => {}, ledger))
+  const crawler = new Crawler(store, api, () => {}, new DeckLifecycle(store, () => {}, ledger))
   const services = { store, api, crawler, images, changed: () => {} }
   return {
     directory, cache, store, ledger, images,

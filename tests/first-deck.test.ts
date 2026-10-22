@@ -20,7 +20,7 @@ async function library(response: () => Response, vault: (op: 'read' | 'write' | 
     sleep: async () => {},
   })
   await api.authorize('fake-code', 'fake-verifier')
-  const crawler = new Crawler(store, api, () => {}, () => {})
+  const crawler = new Crawler(store, api, () => {})
   const services = () => ({ store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} })
   return {
     authorize: (code: string) => api.authorize(code, 'fake-verifier'),
@@ -131,7 +131,7 @@ test('a failed offline startup restoration retries saved credentials automatical
       return Response.json({ illusts: [{ id: 91, type: 'illust', title: 'Example', user: { name: 'Artist' }, tags: [], image_urls: { medium: 'https://i.pximg.net/example.jpg' }, create_date: '2026-10-21T00:00:00Z', width: 100, height: 100, total_bookmarks: 2, total_view: 3, x_restrict: 0 }], next_url: null })
     }, sleep: async () => {},
   })
-  const crawler = new Crawler(store, api, () => {}, () => {})
+  const crawler = new Crawler(store, api, () => {})
   const services = { store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} }
   try {
     await assert.rejects(api.restore(), error => (error as any).kind === 'offline')

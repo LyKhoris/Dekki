@@ -17,7 +17,7 @@ async function library(response: () => unknown[], saved?: string) {
   const store = new Store(directory)
   const api = new Pixiv(async () => null, () => {}, { fetch: async input => String(input).includes('/auth/token') ? Response.json({ access_token: 'fake', refresh_token: 'fake', expires_in: 3600 }) : Response.json({ illusts: response(), next_url: null }), sleep: async () => {} })
   await api.authorize('fake', 'fake')
-  const crawler = new Crawler(store, api, () => {}, () => {})
+  const crawler = new Crawler(store, api, () => {})
   const services = { store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} }
   const run = (c: Command) => command(c, services)
   return { directory, run, snapshot: () => run({ op: 'snapshot' }) as Promise<Snapshot>, works: (deck: string) => run({ op: 'works', deck, offset: 0, limit: 200 }) as Promise<WorkPage>, close: (retain = false) => { crawler.stop(); store.close(); if (!retain) rmSync(directory, { recursive: true, force: true }) } }
