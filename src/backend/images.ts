@@ -26,18 +26,43 @@ export class Images {
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined
   private downloading = new Set<string>()
   private stopping = false
-  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO) {}
-  async init() {
+  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}) {}
+  private initialization: Promise<void> | undefined
+  private initializationFailed = false
+  private initializing = false
+  init(): Promise<void> {
+    if (!this.initialization) {
+      this.initializationFailed = false
+      this.initializing = true
+      this.initialization = this.initialize().catch(error => {
+        this.initialization = undefined; this.initializationFailed = true
+        throw error
+      }).finally(() => { this.initializing = false })
+    }
+    return this.initialization
+  }
+  private async removeCached(row: any) {
+    if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
+    try { await this.io.unlink(join(this.directory, row.file)) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
+    this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
+  }
+  private async initialize() {
     await mkdir(this.directory, { recursive: true })
-    const rows = this.store.db.prepare('SELECT c.*,p.thumb,p.full,p.original FROM cache c LEFT JOIN pages p ON p.work=c.work AND p.page=c.page').all() as any[]
-    for (const row of rows) {
-      const ok = row.source === row[row.kind] && await stat(join(this.directory, row.file)).then(s => s.size === row.size).catch(() => false)
-      if (!ok) {
-        this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
-        await this.io.unlink(join(this.directory, row.file)).catch(() => {})
-        if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
+    let cursor = 0
+    for (;;) {
+      const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.*,p.thumb,p.full,p.original FROM cache c
+        LEFT JOIN pages p ON p.work=c.work AND p.page=c.page WHERE c.rowid>? ORDER BY c.rowid LIMIT 100`).all(cursor) as any[]
+      if (!rows.length || this.stopping) break
+      for (const row of rows) {
+        cursor = row.cursor
+        const ok = row.source === row[row.kind] && await stat(join(this.directory, row.file)).then(s => s.isFile() && s.size === row.size).catch(() => false)
+        if (!ok) await this.removeCached(row)
       }
     }
+    if (this.stopping) return
+    this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT w.id FROM works w
+      WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)`).run()
     this.store.db.prepare(`UPDATE decks SET download_state=CASE WHEN
       EXISTS(SELECT 1 FROM manifest WHERE deck=decks.id)
       AND NOT EXISTS(SELECT 1 FROM manifest m LEFT JOIN cache c ON c.work=m.work AND c.page=m.page AND c.kind=m.kind WHERE m.deck=decks.id AND c.file IS NULL)
@@ -48,10 +73,17 @@ export class Images {
     void this.drain()
   }
   private async slot(priority = false) {
+    if (this.waiting.length >= 64) throw Error('Artwork queue is busy. Try again shortly.')
     if (this.active >= 3) await new Promise<void>(resolve => priority ? this.waiting.unshift(resolve) : this.waiting.push(resolve))
     this.active++
   }
-  private release() { this.active--; this.waiting.shift()?.() }
+  private evictionTimer: ReturnType<typeof setTimeout> | undefined
+  private release() {
+    this.active--; this.waiting.shift()?.()
+    // Reapply the budget after request-finally handlers release protected paths.
+    clearTimeout(this.evictionTimer)
+    if (!this.stopping) this.evictionTimer = setTimeout(() => { void this.evict().catch(() => {}) }, 0)
+  }
   async get(work: string, page: number, kind: Kind): Promise<string> {
     if (this.stopping) throw Error('Application is closing')
     const key = [work, page, kind].join(':')
@@ -70,20 +102,25 @@ export class Images {
     return promise
   }
   private async load(work: string, page: number, kind: Kind, signal: AbortSignal) {
+    if (this.initializationFailed) this.init()
+    await this.initialization
     const metadata = this.store.db.prepare('SELECT * FROM pages WHERE work=? AND page=?').get(work, page) as any
     if (!metadata) throw Error('Artwork page unavailable')
     const sourceURL = metadata[kind]
     const cached = this.store.db.prepare('SELECT * FROM cache WHERE work=? AND page=? AND kind=?').get(work, page, kind) as any
     if (cached) {
       const path = join(this.directory, cached.file)
-      if (cached.source === sourceURL && await stat(path).then(s => s.size === cached.size).catch(() => false)) {
+      if (cached.source === sourceURL && await stat(path).then(s => s.isFile() && s.size === cached.size).catch(() => false)) {
         this.store.db.prepare('UPDATE cache SET used=? WHERE work=? AND page=? AND kind=?').run(Date.now(), work, page, kind)
+        if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, path)
         return path
       }
-      this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(work, page, kind)
+      await this.removeCached(cached)
+      if (kind === 'thumb' && page === 0 && cached.source !== sourceURL) this.store.db.prepare('UPDATE works SET palette=NULL WHERE id=?').run(work)
       this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(work)
       this.changed()
     }
+    if (kind === 'thumb' && page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
     const url = new URL(metadata[kind === 'thumb' ? 'thumb' : kind === 'full' ? 'full' : 'original'])
     if (url.protocol !== 'https:' || !(url.hostname === 'i.pximg.net' || url.hostname.endsWith('.pximg.net')) || url.username || url.password || url.port) throw Error('Unsupported artwork host')
     const extension = kind === 'original' ? extname(url.pathname).toLowerCase() : '.webp'
@@ -108,30 +145,65 @@ export class Images {
       const size = (await stat(target)).size
       this.store.db.prepare('INSERT INTO cache(work,page,kind,file,size,used,source) VALUES (?,?,?,?,?,?,?) ON CONFLICT(work,page,kind) DO UPDATE SET file=excluded.file,size=excluded.size,used=excluded.used,source=excluded.source')
         .run(work, page, kind, file, size, Date.now(), sourceURL)
-      if (kind === 'thumb' && page === 0) {
-        const palette = await this.io.palette(target)
-        this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
-      }
+      if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target, true)
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+      this.lastStorageError = ''
       this.changed()
       return target
     } catch (error) {
       await this.io.unlink(temporary).catch(() => {})
+      if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) {
+        const message = 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.'
+        this.reportStorage(message)
+        throw Error(message)
+      }
       throw error
     } finally { this.release() }
   }
-  async evict(exclude = '') {
+  private lastStorageError = ''
+  private reportStorage(message: string) {
+    if (message !== this.lastStorageError) { this.lastStorageError = message; this.report(message) }
+  }
+  private async finishThumbnail(work: string, path: string, ownsSlot = false) {
+    const row = this.store.db.prepare('SELECT palette FROM works WHERE id=?').get(work) as { palette: string | null }
+    if (!row.palette) {
+      if (!ownsSlot) await this.slot()
+      try {
+        if (this.stopping) throw Error('Application is closing')
+        const palette = await this.io.palette(path)
+        this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
+        this.changed()
+      } finally { if (!ownsSlot) this.release() }
+    }
+    this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+  }
+  private eviction: Promise<void> = Promise.resolve()
+  private evicting = 0
+  evict(exclude = ''): Promise<void> {
+    this.evicting++
+    const result = this.eviction.then(() => this.evictFiles(exclude)).finally(() => { this.evicting-- })
+    this.eviction = result.catch(() => {})
+    return result
+  }
+  private async evictFiles(exclude: string) {
     const budget = this.store.preferences().cacheGiB * 1024 ** 3
-    const rows = this.store.db.prepare(`SELECT c.* FROM cache c WHERE NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
-      AND NOT EXISTS(SELECT 1 FROM manifest m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)
-      ORDER BY used DESC`).all() as any[]
-    let used = 0
-    for (const row of rows) {
-      used += row.size
-      if (used <= budget || row.file === exclude) continue
-      await this.io.unlink(join(this.directory, row.file)).catch(() => {})
-      this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
+    let used = 0, previousUsed = Number.MAX_SAFE_INTEGER, previousRow = Number.MAX_SAFE_INTEGER
+    for (;;) {
+      const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.* FROM cache c
+        WHERE NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
+        AND NOT EXISTS(SELECT 1 FROM manifest m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)
+        AND (used<? OR (used=? AND c.rowid<?)) ORDER BY used DESC,c.rowid DESC LIMIT 100`)
+        .all(previousUsed, previousUsed, previousRow) as any[]
+      if (!rows.length || this.stopping) break
+      for (const row of rows) {
+        previousUsed = row.used; previousRow = row.cursor
+        used += row.size
+        if (used <= budget || row.file === exclude || this.pending.has([row.work, row.page, row.kind].join(':'))) continue
+        try { await this.io.unlink(join(this.directory, row.file)) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
+        this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
+      }
     }
   }
   thumbnails(_ids: string[]) { clearTimeout(this.backgroundTimer); void this.drain() }
@@ -195,6 +267,6 @@ export class Images {
       this.store.db.prepare("UPDATE decks SET download_state='error',download_error='Download interrupted. Check connection, free space and folder permissions; then retry.' WHERE id=?").run(deck)
     } finally { this.downloading.delete(deck); this.changed() }
   }
-  stop() { this.stopping = true; for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer) }
-  get idle() { return this.pending.size === 0 }
+  stop() { this.stopping = true; for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }
+  get idle() { return this.pending.size === 0 && !this.initializing && !this.draining && !this.evicting }
 }

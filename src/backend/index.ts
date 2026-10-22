@@ -23,7 +23,7 @@ function changed() {
 }
 async function initialize(data: string, cache: string) {
   store = new Store(data)
-  images = new Images(store, cache, changed)
+  images = new Images(store, cache, changed, undefined, message => port.postMessage({ event: { error: message } }))
   api = new Pixiv((op, value) => new Promise((resolve, reject) => {
     const id = ++nextVault
     vaultRequests.set(id, { resolve, reject })

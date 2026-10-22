@@ -128,14 +128,31 @@ obtains the original. Palettes are computed from cached thumbnails once and
 stored with Works. Renderer artwork residency covers the visible grid and
 overscan, not the entire Deck.
 
-The evictable image budget defaults to 2 GiB. Keep and explicit download manifests
-protect images independently of that budget. Missing files invalidate download
-completion on reopen or access. New membership invalidates a previous complete
-download. Retry extends the manifest; cancel retains downloaded files and their
-protection. These manifests preserve existing protected cache data; whole-Deck
-download controls are not exposed. Metadata remains available after image
-eviction; unavailable images offer retry. Offline browsing includes metadata and
-available cached images, without promising an entire Deck is cached.
+The evictable image budget defaults to 2 GiB. Global Keep and existing explicit
+protection manifests exclude files from that budget; protected storage may exceed
+it. Removing Keep reapplies the ordinary LRU budget. Cache keys are shared by
+Work/page/variant across Decks. Metadata is never LRU-evicted. Whole-Deck download
+controls remain removed; retained historical protection data is not discarded.
+Offline browsing means metadata and available cached images, without promising
+an entire Deck is cached.
+
+Startup verifies cached source URLs, regular-file existence and size in batches
+of at most 100 rows. Foreground image work waits for in-flight startup validation.
+Eviction also uses 100-row keyset batches and serialized accounting, retaining a
+cache record when a file cannot be removed. Missing/changed first-page thumbnails
+regain durable retry jobs before fetching; failed network access cannot lose the
+recovery job. Palette extraction completes on a cached-file retry when interrupted
+after image persistence, and completed palettes avoid repeated decoding. Both
+network/transform work and cached palette recovery share three processing slots;
+at most 64 requests wait for a slot. Saturated demand reports a retryable busy
+state rather than growing the queue without bound.
+
+Cache-folder/disk permission failures preserve metadata and surface a plain
+free-space/permissions recovery message, including failures from background work.
+An image request retries after storage is corrected. Shutdown waits for pending
+image jobs, startup verification and eviction accounting before closing SQLite.
+Linux Wasm and existing native-platform limits described above still apply; these
+bounds are source/command-check evidence, not Intel UHD performance certification.
 
 Masonry keeps at most three metadata pages plus measured block heights. Queries
 have revisions and stable ID tie-breakers; ranking refresh locates the visible
