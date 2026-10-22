@@ -39,6 +39,21 @@ export interface BrowseReload {
   revision: boolean
 }
 
+export interface BrowseSelection {
+  work: Work
+  index: number
+  page: number
+  instance: number
+}
+
+export interface BrowseImageDemand {
+  identity: string
+  work: string
+  page: number
+  attempt: number
+  status: 'loading' | 'loaded' | 'error'
+}
+
 export interface BrowseState {
   deck: Deck | null
   revision: number
@@ -52,6 +67,11 @@ export interface BrowseState {
   scrollAnchor: BrowseAnchor | null
   reload: BrowseReload | null
   queryError: string | null
+  selection: BrowseSelection | null
+  detailTotal: number | null
+  detailDirection: -1 | 0 | 1
+  navigationError: string | null
+  image: BrowseImageDemand | null
 }
 
 const keyOf = (deck: Deck) => [deck.id, deck.sort, Number(deck.adult), Number(deck.kept)].join(':')
@@ -60,7 +80,8 @@ function emptyState(): BrowseState {
   return {
     deck: null, revision: 0, block: 0, pages: {}, total: 0,
     focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
-    pendingFocus: null, scrollAnchor: null, reload: null, queryError: null
+    pendingFocus: null, scrollAnchor: null, reload: null, queryError: null,
+    selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
   }
 }
 
@@ -74,6 +95,11 @@ export class BrowseSession {
   private lastLoadedRevision = 0
   private loadGeneration = 0
   private reloadToken = 0
+  private navGeneration = 0
+  private navTarget = 0
+  private selectionInstance = 0
+  private imageGeneration = 0
+  private imageAttempt = 0
 
   constructor(private readonly source: BrowsePageSource) {}
 
@@ -119,10 +145,12 @@ export class BrowseSession {
     const revisionChanged = revision !== this.state.revision
     if (!deck) {
       this.deckKey = ''
+      this.navGeneration++
       this.update({
         deck: null, revision, block: 0, pages: {}, total: 0,
         focused: { index: 0, id: null }, focusedWork: null, pendingFocus: null,
-        scrollAnchor: null, reload: null, queryError: null
+        scrollAnchor: null, reload: null, queryError: null,
+        selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
       })
       return
     }
@@ -136,12 +164,14 @@ export class BrowseSession {
         pendingFocus: { index: 0 }, scrollAnchor: null, reload: null, queryError: null
       })
       this.loadWindow(null)
+      this.resolveSelection()
       return
     }
     if (revisionChanged) {
       this.reloadToken++
       this.deckKey = key
       this.update({ deck, revision, reload: { token: this.reloadToken, revision: true } })
+      this.resolveSelection()
       return
     }
     this.deckKey = key
@@ -154,10 +184,13 @@ export class BrowseSession {
     this.loadGeneration++
     this.deckKey = deck ? keyOf(deck) : ''
     this.lastLoadedRevision = this.state.revision
+    this.navGeneration++
+    this.imageAttempt = 0
     this.update({
       deck, block: 0, pages: {}, total: deck?.count ?? 0,
       focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
-      pendingFocus: { index: 0 }, scrollAnchor: null, reload: null, queryError: null
+      pendingFocus: { index: 0 }, scrollAnchor: null, reload: null, queryError: null,
+      selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
     })
     if (deck) this.loadWindow(null)
   }
@@ -167,10 +200,12 @@ export class BrowseSession {
     this.deckKey = ''
     this.loadGeneration++
     this.reloadToken++
+    this.navGeneration++
     this.update({
       deck: null, block: 0, pages: {}, total: 0,
       focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
-      pendingFocus: null, scrollAnchor: null, reload: null, queryError: null
+      pendingFocus: null, scrollAnchor: null, reload: null, queryError: null,
+      selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
     })
   }
 
@@ -225,7 +260,167 @@ export class BrowseSession {
   // second copy of the Work.
   confirmKeep(workId: string, value: boolean) {
     const focused = this.state.focusedWork
-    if (focused?.id === workId) this.update({ focusedWork: { ...focused, kept: value } })
+    const selection = this.state.selection
+    let pages = this.state.pages
+    let pagesChanged = false
+    for (const [key, page] of Object.entries(pages)) {
+      const local = page.works.findIndex(item => item.id === workId)
+      if (local < 0) continue
+      if (pages === this.state.pages) pages = { ...pages }
+      pages[Number(key)] = { ...page, works: page.works.map(item => item.id === workId ? { ...item, kept: value } : item) }
+      pagesChanged = true
+    }
+    const nextFocused = focused?.id === workId ? { ...focused, kept: value } : focused
+    const nextSelection = selection?.work.id === workId ? { ...selection, work: { ...selection.work, kept: value } } : selection
+    this.update({
+      ...(pagesChanged ? { pages } : {}),
+      focusedWork: nextFocused,
+      selection: nextSelection
+    })
+    if (selection?.work.id === workId) this.resolveSelection()
+  }
+
+  openDetail(work: Work, index: number) {
+    if (!this.state.deck) return
+    this.navGeneration++
+    this.navTarget = index
+    this.selectionInstance++
+    this.imageAttempt = 0
+    this.update({
+      selection: { work, index, page: 0, instance: this.selectionInstance },
+      detailTotal: null, detailDirection: 0, navigationError: null,
+      image: this.demand(work.id, 0)
+    })
+    this.resolveSelection()
+  }
+
+  closeDetail() {
+    const selection = this.state.selection
+    if (!selection) return
+    this.navGeneration++
+    this.navTarget = selection.index
+    const loaded: { work: Work; index: number }[] = []
+    for (const [key, page] of Object.entries(this.state.pages)) {
+      page.works.forEach((work, local) => loaded.push({ work, index: Number(key) * PAGE + local }))
+    }
+    const origin = loaded.find(item => item.work.id === selection.work.id)
+    let target = origin
+    if (!target) {
+      const index = Math.max(0, Math.min(Math.max(0, this.state.total - 1), selection.index))
+      target = loaded.reduce<{ work: Work; index: number } | undefined>((nearest, item) => {
+        if (!nearest) return item
+        return Math.abs(item.index - index) < Math.abs(nearest.index - index) ? item : nearest
+      }, undefined)
+      if (target) target = { ...target, index }
+    }
+    this.update({
+      selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null,
+      pendingFocus: target ? { index: target.index, id: target.work.id } : { index: selection.index },
+      focusOwner: true
+    })
+  }
+
+  navigate(delta: number) {
+    const selection = this.state.selection
+    const deck = this.state.deck
+    if (!selection || !deck) return
+    const desired = Math.max(0, this.navTarget + delta)
+    if (desired === this.navTarget && delta < 0) return
+    const base = selection
+    const steps = desired - base.index
+    const token = ++this.navGeneration
+    this.navTarget = desired
+    this.update({ navigationError: null })
+    this.track((async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          // Resolve the displayed identity before applying accumulated rapid key presses.
+          const anchor = await this.source.page({ deck: deck.id, offset: base.index, limit: 1, anchor: base.work.id })
+          if (token !== this.navGeneration) return
+          const present = anchor.works[0]?.id === base.work.id
+          const n = Math.max(0, (present ? anchor.offset : base.index) + steps - (!present && steps > 0 ? 1 : 0))
+          const data = await this.source.page({ deck: deck.id, offset: n, limit: 1, revision: anchor.revision })
+          if (token !== this.navGeneration) return
+          const next = data.works[0]
+          if (!next) {
+            this.navTarget = this.state.selection?.index ?? 0
+            this.update({ detailTotal: data.total })
+            return
+          }
+          this.navTarget = data.offset
+          this.update({
+            detailTotal: data.total,
+            detailDirection: delta > 0 ? 1 : -1,
+            selection: { work: next, index: data.offset, page: 0, instance: base.instance },
+            image: this.demand(next.id, 0)
+          })
+          return
+        } catch (error) {
+          if (token !== this.navGeneration) return
+          if (String(error).includes('STALE_REVISION') && attempt < 2) continue
+          this.navTarget = this.state.selection?.index ?? 0
+          this.update({ navigationError: 'Could not load the next artwork. Try moving again.' })
+          return
+        }
+      }
+    })())
+  }
+
+  detailPage(delta: number) {
+    const selection = this.state.selection
+    if (!selection) return
+    const page = Math.max(0, Math.min(selection.work.pages - 1, selection.page + delta))
+    if (page === selection.page) return
+    this.update({ selection: { ...selection, page }, image: this.demand(selection.work.id, page) })
+  }
+
+  retryImage() {
+    if (!this.state.selection) return
+    this.imageAttempt++
+    this.update({ image: this.demand(this.state.selection.work.id, this.state.selection.page) })
+  }
+
+  imageSettled(identity: string, status: 'loaded' | 'error') {
+    const image = this.state.image
+    if (!image || image.identity !== identity) return
+    this.update({ image: { ...image, status } })
+  }
+
+  clearNavigationError() {
+    if (this.state.navigationError) this.update({ navigationError: null })
+  }
+
+  private demand(workId: string, page: number): BrowseImageDemand {
+    this.imageGeneration++
+    return {
+      identity: `${workId}:${page}:${this.imageAttempt}:${this.imageGeneration}`,
+      work: workId, page, attempt: this.imageAttempt, status: 'loading'
+    }
+  }
+
+  private resolveSelection() {
+    const deck = this.state.deck
+    const selection = this.state.selection
+    if (!deck || !selection) return
+    const token = this.navGeneration
+    const identity = selection.work.id
+    this.track((async () => {
+      try {
+        const data = await this.source.page({ deck: deck.id, offset: 0, limit: 1, anchor: identity })
+        if (token !== this.navGeneration) return
+        const current = this.state.selection
+        if (!current || current.work.id !== identity || this.navTarget !== current.index) return
+        if (data.works[0]?.id === identity) {
+          this.navTarget = data.offset
+          this.update({
+            detailTotal: data.total,
+            selection: { ...current, work: data.works[0], index: data.offset }
+          })
+        } else {
+          this.update({ detailTotal: data.total })
+        }
+      } catch {}
+    })())
   }
 
   anchorApplied() {
