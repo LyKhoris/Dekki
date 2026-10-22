@@ -131,6 +131,7 @@ export class Pixiv {
       throw new RemoteError('auth', 'Pixiv needs you to sign in again')
     }
     if (response.status === 429) this.throttled(response)
+    if (response.status === 408 || response.status >= 500) throw new RemoteError('offline', 'Pixiv is temporarily unavailable. Indexing will retry automatically. Progress is preserved.')
     if (!response.ok) throw new RemoteError('protocol', 'Pixiv request failed (' + response.status + '). Progress is preserved.')
     const data = await this.json(response)
     if (data.error) throw new RemoteError('protocol', 'Pixiv rejected this request. Progress is preserved.')

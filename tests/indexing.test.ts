@@ -34,7 +34,7 @@ test('opening an unfinished paused Deck preserves explicit pause and historical 
 async function until(check:()=>Promise<boolean>) { const end=performance.now()+5000;while(performance.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,20))}assert.fail('observable state did not settle') }
 test('failed automatic catch-up retains Complete coverage and cards while reporting stale freshness',async()=>{
  let requests=0
- const app=await library(()=>++requests===1?page([1]):new Response('bad',{status:503}))
+ const app=await library(()=>++requests===1?page([1]):new Response('bad',{status:400}))
  try {
   const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
   await app.run({op:'view',deck})
@@ -162,7 +162,7 @@ test('Retry immediately clears a local failure delay but cannot bypass the persi
  const app=await library(()=>{
   calls++
   if(calls===1)return page([1],30)
-  if(calls===2)return new Response('',{status:503})
+  if(calls===2)return new Response('',{status:400})
   if(calls===3)return new Response('',{status:429,headers:{'retry-after':'7200'}})
   return page([2])
  })
@@ -221,3 +221,32 @@ test('offline startup recovers previously login-blocked work automatically once 
   assert.equal(snapshot.session,'Signed in');assert.equal(snapshot.decks[0]!.count,2);assert.equal(snapshot.decks[0]!.id,deck)
  }finally{app.close()}
 })
+
+for (const status of [408, 503]) for (const catchup of [false, true]) {
+ test(`HTTP ${status} during ${catchup ? 'catch-up' : 'historical paging'} retains data and retries automatically`, async t => {
+  t.mock.timers.enable({apis:['Date'],now:Date.now()})
+  const offsets:string[]=[]
+  const app=await library(url=>{
+   offsets.push(url.searchParams.get('offset')!)
+   if(offsets.length===1)return page([1],catchup?null:30)
+   if(offsets.length===2)return new Response('temporarily unavailable',{status})
+   return page([2])
+  })
+  try {
+   const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+   if(catchup)await app.run({op:'view',deck})
+   await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
+   const paused=(await app.snapshot()).decks[0]!
+   assert.equal(paused.count,1)
+   assert.equal(paused.completeness,catchup?'Complete':'Indexing')
+   if(catchup)assert.equal(paused.freshness,'stale')
+   await new Promise(resolve=>setTimeout(resolve,1600))
+   assert.equal(offsets.length,2,'the retry deadline prevents immediate repeated requests')
+   t.mock.timers.tick(120000)
+   await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
+   const recovered=(await app.snapshot()).decks[0]!
+   assert.equal(recovered.count,2);assert.equal(recovered.completeness,'Complete');assert.equal(recovered.freshness,'current')
+   assert.deepEqual(offsets,catchup?['0','0','0']:['0','30','30'])
+  } finally {app.close()}
+ })
+}
