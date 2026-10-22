@@ -64,6 +64,10 @@ export class Store {
         PRAGMA user_version = 1;
       `)
     })()
+    // The image-jobs-backfill marker is set only when upgrading a v1 library
+    // that already has Works, so those existing Works have their missing
+    // thumbnails queued once. A library already at v2 or later keeps its
+    // original migration outcome, so no user_version bump is needed.
     if (version < 2) this.db.transaction(() => {
       this.db.exec(`CREATE TABLE image_jobs (work TEXT PRIMARY KEY REFERENCES works(id), retry_at INTEGER NOT NULL DEFAULT 0);
         INSERT INTO preferences(key,value) SELECT 'image-jobs-backfill','1' WHERE EXISTS(SELECT 1 FROM works);
