@@ -12,11 +12,11 @@ import { Crawler } from '../src/backend/crawler'
 import { Images } from '../src/backend/images'
 import { defaults, validate, type Command, type Snapshot, type WorkPage } from '../src/shared/contract'
 const work=(id:number)=>({id,type:'illust',title:'Example',user:{name:'Artist'},tags:[],image_urls:{medium:`https://i.pximg.net/${id}_thumb.jpg`,large:`https://i.pximg.net/${id}_full.jpg`},meta_single_page:{original_image_url:`https://i.pximg.net/${id}_original.jpg`},create_date:new Date().toISOString(),width:100,height:100,total_bookmarks:id,total_view:100,x_restrict:0})
-async function library(options:{directory?:string;fetch?:typeof fetch;unlink?:typeof unlink;palette?:(file:string)=>Promise<string>}={}) {
+async function library(options:{directory?:string;ids?:number[];fetch?:typeof fetch;unlink?:typeof unlink;palette?:(file:string)=>Promise<string>}={}) {
  const directory=options.directory||mkdtempSync(join(tmpdir(),'dekki-cache-'))
  const cache=join(directory,'cache');await mkdir(cache,{recursive:true})
  const store=new Store(directory)
- const api=new Pixiv(async()=>null,()=>{}, {fetch:async input=>String(input).includes('/auth/token')?Response.json({access_token:'fake',refresh_token:'fake',expires_in:3600}):Response.json({illusts:[work(1),work(2),work(3)],next_url:null}),sleep:async()=>{}})
+ const api=new Pixiv(async()=>null,()=>{}, {fetch:async input=>String(input).includes('/auth/token')?Response.json({access_token:'fake',refresh_token:'fake',expires_in:3600}):Response.json({illusts:(options.ids||[1,2,3]).map(work),next_url:null}),sleep:async()=>{}})
  await api.authorize('fake','fake')
  const images=new Images(store,cache,()=>{}, {fetch:options.fetch||(()=>{throw Error('offline')}),unlink:options.unlink||unlink,palette:options.palette|| (async file=>{const {dominant}=await sharp(file).stats();return `rgb(${dominant.r} ${dominant.g} ${dominant.b})`})})
  const crawler=new Crawler(store,api,()=>{},()=>{})
@@ -116,4 +116,22 @@ test('shutdown waits for in-flight eviction accounting before closing the durabl
   await new Promise(r=>setImmediate(r));release()
   await settled
  }finally{release?.();if(closing)await closing;else await app.close(true);rmSync(app.directory,{recursive:true,force:true})}
+})
+
+test('cached-thumbnail palette recovery shares the bounded image-processing slots',async()=>{
+ const png=await sharp({create:{width:2,height:2,channels:3,background:'#c04060'}}).png().toBuffer()
+ let interrupted=true,active=0,peak=0
+ const app=await library({ids:[1,2,3,4],fetch:async()=>bytes(png),palette:async()=>{
+  if(interrupted)throw Error('interrupted')
+  active++;peak=Math.max(peak,active)
+  await new Promise(r=>setTimeout(r,20));active--
+  return 'rgb(192 64 96)'
+ }})
+ try{
+  await app.run({op:'search',tags:['example']})
+  for(const id of ['1','2','3','4'])await assert.rejects(app.image(id),/interrupted/)
+  interrupted=false
+  await Promise.all(['1','2','3','4'].map(id=>app.image(id)))
+  assert.ok(peak<=3,'recovery must not fan out unbounded concurrent decoding')
+ }finally{await app.close()}
 })

@@ -145,7 +145,7 @@ export class Images {
       const size = (await stat(target)).size
       this.store.db.prepare('INSERT INTO cache(work,page,kind,file,size,used,source) VALUES (?,?,?,?,?,?,?) ON CONFLICT(work,page,kind) DO UPDATE SET file=excluded.file,size=excluded.size,used=excluded.used,source=excluded.source')
         .run(work, page, kind, file, size, Date.now(), sourceURL)
-      if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target)
+      if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target, true)
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
       this.lastStorageError = ''
@@ -165,12 +165,16 @@ export class Images {
   private reportStorage(message: string) {
     if (message !== this.lastStorageError) { this.lastStorageError = message; this.report(message) }
   }
-  private async finishThumbnail(work: string, path: string) {
+  private async finishThumbnail(work: string, path: string, ownsSlot = false) {
     const row = this.store.db.prepare('SELECT palette FROM works WHERE id=?').get(work) as { palette: string | null }
     if (!row.palette) {
-      const palette = await this.io.palette(path)
-      this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
-      this.changed()
+      if (!ownsSlot) await this.slot()
+      try {
+        if (this.stopping) throw Error('Application is closing')
+        const palette = await this.io.palette(path)
+        this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
+        this.changed()
+      } finally { if (!ownsSlot) this.release() }
     }
     this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
   }
