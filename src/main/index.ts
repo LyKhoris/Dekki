@@ -5,8 +5,8 @@ import { constants } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mkdir, readFile, writeFile, rename, unlink, copyFile } from 'node:fs/promises'
 import { randomBytes, createHash } from 'node:crypto'
-import { validate, type Command, type HostCommand } from '../shared/contract'
-import { callback } from '../backend/pixiv'
+import { callback, validate, validateWorkerMessage, type Command, type HostCommand, type VaultOperation, type WorkerRequest } from '../shared/contract'
+import { storageUnavailable, vaultResponse } from './vault'
 
 // Linux is native Wayland, including launches from shells without session hints.
 if (process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') !== 'wayland') {
@@ -37,7 +37,7 @@ const cachePath = join(cacheRoot, 'Dekki-Rebuild-v1', 'artwork')
 const vaultPath = join(dataPath, 'session.vault')
 const productionURL = pathToFileURL(join(__dirname, '../renderer/index.html')).href
 const devURL = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
-function send(message: Record<string, unknown>): Promise<any> {
+function send(message: WorkerRequest): Promise<any> {
   if (!worker || stopping) return Promise.reject(Error('Backend is unavailable. Reopen Dekki to recover saved work.'))
   const id = ++next
   return new Promise((resolve, reject) => {
@@ -46,7 +46,6 @@ function send(message: Record<string, unknown>): Promise<any> {
     worker!.postMessage({ ...message, id })
   })
 }
-const storageUnavailable = 'Your computer’s password manager is unavailable. Unlock it, then try signing in again.'
 function requireProtectedFormat(bytes: Buffer) {
   if (process.platform === 'linux' && !['v11', 'v12'].includes(bytes.subarray(0, 3).toString('ascii'))) throw Error(storageUnavailable)
 }
@@ -64,7 +63,7 @@ async function checkProtectedStorage() {
   const encrypted = await encryptProtected(probe)
   if ((await safeStorage.decryptStringAsync(encrypted)).result !== probe) throw Error(storageUnavailable)
 }
-async function vault(op: string, value?: string) {
+async function vault(op: VaultOperation, value?: string) {
   if (op === 'delete') { await unlink(vaultPath).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e }); return null }
   if (op === 'read') {
     const bytes = await readFile(vaultPath).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e })
@@ -100,7 +99,7 @@ async function exchange(input: string) {
   if (!/^[A-Za-z0-9_\-]{8,1024}$/.test(code)) throw Error('Invalid callback code')
   exchanging = true
   try {
-    await send({ auth: true, code, verifier: current.verifier })
+    await send({ type: 'auth', code, verifier: current.verifier })
     if (attempt !== current) throw Error('This sign-in attempt is no longer active. Continue with your current attempt.')
     attempt = null
     login?.destroy(); login = null
@@ -173,7 +172,7 @@ async function host(c: HostCommand) {
     case 'login-code': await exchange(c.code); break
     case 'logout':
       attempt = null; login?.destroy(); login = null
-      await send({ logout: true }); break
+      await send({ type: 'logout' }); break
     case 'window':
       if (c.action === 'close') window?.close()
       else if (c.action === 'minimize') window?.minimize()
@@ -184,7 +183,7 @@ async function host(c: HostCommand) {
     case 'save': {
       try {
         // Resolve a known original; no renderer-controlled URL or filesystem path.
-        const source: string = await send({ image: true, work: c.work, page: c.page, kind: 'original' })
+        const source: string = await send({ type: 'image', work: c.work, page: c.page, kind: 'original' })
         const extension = source.slice(source.lastIndexOf('.'))
         const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
         if (!result.canceled && result.filePath) {
@@ -224,20 +223,25 @@ else {
     Menu.setApplicationMenu(null)
     await mkdir(dataPath, { recursive: true })
     worker = utilityProcess.fork(join(__dirname, 'backend.js'), [], { serviceName: 'Dekki library', stdio: 'ignore' })
-    worker.on('message', async m => {
-      if (m.vault) {
-        try { worker?.postMessage({ vaultResult: m.vault, value: await vault(m.op, m.value) }) }
-        catch { worker?.postMessage({ vaultResult: m.vault, error: storageUnavailable }) }
+    worker.on('message', async raw => {
+      try { validateWorkerMessage(raw) } catch { return }
+      const m = raw
+      if (m.type === 'vault') {
+        worker?.postMessage(await vaultResponse(m.id, m.op, m.value, vault))
         return
       }
-      if (m.ready) { readyResolve(); return }
-      if (m.fatal) { readyReject(Error(m.error)); notify(m.error); return }
-      if (m.stopped) { stopped = true; app.quit(); return }
-      if (m.event) { window?.webContents.send('dekki:change', m.event); return }
-      const p = pending.get(m.id)
-      if (p) {
-        clearTimeout(p.timer); pending.delete(m.id)
-        if (m.error) p.reject(Error(m.error)); else p.resolve(m.result)
+      if (m.type === 'ready') { readyResolve(); return }
+      if (m.type === 'failure' && m.fatal) { readyReject(Error(m.error)); notify(m.error); return }
+      if (m.type === 'stopped') { stopped = true; app.quit(); return }
+      if (m.type === 'event') { window?.webContents.send('dekki:change', m.event); return }
+      if (m.type === 'failure' && m.id !== undefined) {
+        const p = pending.get(m.id)
+        if (p) { clearTimeout(p.timer); pending.delete(m.id); p.reject(Error(m.error)) }
+        return
+      }
+      if (m.type === 'reply') {
+        const p = pending.get(m.id)
+        if (p) { clearTimeout(p.timer); pending.delete(m.id); p.resolve(m.result) }
       }
     })
     worker.on('exit', () => {
@@ -247,7 +251,7 @@ else {
       for (const p of pending.values()) { clearTimeout(p.timer); p.reject(e) }
       pending.clear(); worker = undefined; notify(e.message)
     })
-    worker.postMessage({ init: true, data: dataPath, cache: cachePath })
+    worker.postMessage({ type: 'init', data: dataPath, cache: cachePath })
     ipcMain.handle('dekki:command', async (event, c: unknown) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
         event.senderFrame.url !== (devURL ? new URL(devURL).href : productionURL)) throw Error('Unauthorized sender')
@@ -255,7 +259,7 @@ else {
       if (c.op === 'window') return host(c)
       await ready
       if (['login', 'login-code', 'logout', 'external', 'copy', 'save', 'window'].includes(c.op)) return host(c as HostCommand)
-      return send({ command: c as Command })
+      return send({ type: 'command', command: c as Command })
     })
     protocol.handle('artwork', async request => {
       try {
@@ -263,7 +267,7 @@ else {
         const match = /^\/(\d+)\/(thumb|full)\/(\d+)$/.exec(u.pathname)
         if (u.hostname !== 'image' || !match || u.search || u.hash || Number(match[3]) > 10000) return new Response(null, { status: 400 })
         await ready
-        const path = await send({ image: true, work: match[1], kind: match[2], page: Number(match[3]) })
+        const path = await send({ type: 'image', work: match[1], kind: match[2] as 'thumb' | 'full', page: Number(match[3]) })
         const response = await net.fetch(pathToFileURL(path).href)
         return new Response(response.body, { headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/octet-stream', 'Cache-Control': 'no-store' } })
       } catch { return new Response(null, { status: 404 }) }
@@ -282,7 +286,7 @@ app.on('before-quit', event => {
   if (stopping) return
   stopping = true
   login?.destroy()
-  worker.postMessage({ shutdown: true })
+  worker.postMessage({ type: 'shutdown' })
   // A hung remote request is bounded; last committed pages remain durable.
   setTimeout(() => { worker?.kill(); stopped = true; app.quit() }, 70_000).unref()
 })
