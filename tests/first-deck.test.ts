@@ -143,3 +143,23 @@ test('a failed offline startup restoration retries saved credentials automatical
     assert.equal(refreshes, 3); assert.equal(deleted, false)
   } finally { crawler.stop(); store.close(); rmSync(directory, { recursive: true, force: true }) }
 })
+
+test('a search during startup shares the saved-credential exchange instead of rotating the same refresh token twice', async () => {
+  let exchanges = 0, complete!: (response: Response) => void, requested!: () => void
+  const started = new Promise<void>(resolve => { requested = resolve })
+  const pending = new Promise<Response>(resolve => { complete = resolve })
+  const api = new Pixiv(async op => op === 'read' ? 'saved-refresh' : null, () => {}, {
+    fetch: async input => {
+      if (String(input).includes('/auth/token')) { exchanges++; requested(); return pending }
+      return Response.json({ tags: [{ name: 'example' }] })
+    }, sleep: async () => {},
+  })
+  const startup = api.restore()
+  await started
+  const searching = command({ op: 'suggest', text: 'example', counts: false }, { api })
+  await new Promise(resolve => setImmediate(resolve))
+  complete(Response.json({ access_token: 'restored', refresh_token: 'rotated', expires_in: 3600 }))
+  await startup
+  assert.deepEqual(await searching, [{ tag: 'example', count: null }])
+  assert.equal(exchanges, 1)
+})

@@ -20,6 +20,7 @@ export class Pixiv {
   private vaultTail: Promise<unknown> = Promise.resolve()
   private last = 0
   private generation = 0
+  private restoring?: { generation: number; result: Promise<boolean> }
   private blockedUntil = 0
   private suggestionGeneration = 0
   private suggestions = new Map<string, { names: string[]; expires: number }>()
@@ -64,11 +65,18 @@ export class Pixiv {
       return data
     } catch { throw new RemoteError('protocol', 'Unsupported Pixiv response. Please try again. Your library is safe.') }
   }
-  async restore() {
+  restore(): Promise<boolean> {
     const generation = this.generation
-    const refresh = await this.vaultOperation('read')
-    if (refresh && generation === this.generation) return this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
-    return false
+    if (this.restoring?.generation === generation) return this.restoring.result
+    const result = (async () => {
+      const refresh = await this.vaultOperation('read')
+      if (refresh && generation === this.generation) return this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+      return false
+    })().finally(() => {
+      if (this.restoring?.result === result) this.restoring = undefined
+    })
+    this.restoring = { generation, result }
+    return result
   }
   async authorize(code: string, verifier: string) {
     // A fresh sign-in owns the session; older restoration must not replace it.
