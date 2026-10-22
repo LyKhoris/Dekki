@@ -110,5 +110,36 @@ test('a new Deck shows its first page before history finishes and resumes from t
     assert.equal(d.completeness, 'Complete')
     const works = await app.run({ op: 'works', deck, offset: 0, limit: 20 }) as { works: { id: string }[] }
     assert.deepEqual(works.works.map(w => w.id).sort(), ['1', '2', '3'])
+    assert.equal(calls[0]!.searchParams.get('start_date'), '1970-01-01')
+  } finally { app.close() }
+})
+
+test('a temporary failure backoff survives restart without repeating the request before its deadline', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let calls = 0
+  const offsets: string[] = []
+  const response = (url: URL) => {
+    offsets.push(url.searchParams.get('offset')!)
+    calls++
+    if (calls === 1) return page([1], 30)
+    if (calls === 2) throw new TypeError('offline')
+    if (calls === 3) return page([1])
+    return page([2])
+  }
+  let app = await library(response)
+  try {
+    await app.run({ op: 'search', tags: ['example'] })
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'backoff')
+    const directory = app.directory
+    app.close(true)
+    app = await library(response, directory)
+    await app.startup()
+    await new Promise(resolve => setTimeout(resolve, 1700))
+    assert.equal(calls, 3, 'the persisted per-window deadline still blocks the retry')
+    t.mock.timers.tick(120000)
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
+    assert.equal(calls, 4)
+    assert.deepEqual(offsets, ['0', '30', '0', '30'], 'history resumes from the committed checkpoint')
+    assert.equal((await app.snapshot()).decks[0]!.count, 2)
   } finally { app.close() }
 })
