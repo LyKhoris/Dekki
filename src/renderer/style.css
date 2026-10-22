@@ -106,3 +106,10 @@ main{transition:--ambient 2s ease}
 
 /* The explicit motion preference also applies to CSS-only decoration. */
 .reduced-motion,.reduced-motion *,.reduced-motion *::before,.reduced-motion *::after{animation:none!important;scroll-behavior:auto!important;transition-duration:.08s!important}
+
+/* Signed-out Home is only a sign-in prompt: no Decks, no add tile, no tag entry. */
+.signed-out{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding:0 24px}
+.signed-out h1{font-size:19px;font-weight:550;letter-spacing:-.02em}
+.signed-out p{max-width:330px;color:#9a9a9a;font-size:13px;line-height:1.55}
+.signed-out .primary{min-width:190px;padding:13px 22px;margin-top:4px}
+.signed-out .text-button{color:#8a8a8a}

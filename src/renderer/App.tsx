@@ -666,6 +666,7 @@ function App() {
   const reduced = !!systemReduced || state.preferences.reducedMotion
   const low = state.preferences.effects === 'low' || (state.preferences.effects === 'auto' && navigator.hardwareConcurrency <= 4)
   const deck = state.decks.find(d => d.id === deckId)
+  const signedIn = state.session === 'Signed in'
   const deckFailure = deck?.reason && ['error', 'needs-login'].includes(deck.state) ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
   const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
   const visibleError = error || deckError
@@ -686,6 +687,11 @@ function App() {
       return result
     } catch (e) { setError(String(e instanceof Error ? e.message : e)); return null }
   }, [refresh])
+  const [signingIn, setSigningIn] = useState(false)
+  const signIn = useCallback(async (browser = false) => {
+    setSigningIn(true)
+    try { await run({ op: 'login', browser }) } finally { setSigningIn(false) }
+  }, [run])
   const closeOverlay = useCallback(() => setOverlay(null), [])
   const updateViewer = useCallback((work: Work, index: number, page: number) => setSelected(v => v ? { ...v, work, index, page } : v), [])
   const closeViewer = useCallback(() => setSelected(null), [])
@@ -730,18 +736,18 @@ function App() {
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || (e.target as HTMLElement)?.isContentEditable
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay('palette'); return }
       if (typing || overlay) return
-      if (e.key === '/') { e.preventDefault(); setOverlay('search'); return }
+      if (e.key === '/') { e.preventDefault(); if (signedIn) setOverlay('search'); return }
       if (e.key === '?') { e.preventDefault(); setOverlay('help'); return }
       if (selected) return
       if (e.key === 'Escape' || e.key === 'H') setDeckId(null)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [overlay, selected])
+  }, [overlay, selected, signedIn])
   const filter = (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => { if (deck) void run({ op: 'filters', deck: deck.id, sort: deck.sort, adult: deck.adult, kept: deck.kept, ...value }) }
   const actionWork = selected?.work || focusedWork
   const commands = [
-    { label: 'Build a new Deck', action: () => setOverlay('search') },
+    ...(signedIn ? [{ label: 'Build a new Deck', action: () => setOverlay('search') }] : []),
     { label: 'Go Home', action: () => { setOverlay(null); setSelected(null); setDeckId(null) } },
     { label: 'Settings & Pixiv sign-in', action: () => setOverlay('settings') },
     { label: 'Activity', action: () => setOverlay('activity') },
@@ -772,7 +778,7 @@ function App() {
       {deck ? <>
         <Grid key={deck.id} onFocused={setFocusedWork} deck={deck} revision={state.revision} run={run} ambient={setAmbient} open={(work, index, rect) => setSelected({ work, index, rect, instance: Date.now() })} />
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
-      </> : <div className="home">
+      </> : signedIn ? <div className="home">
         <div className="deck-row" onKeyDown={e => {
           const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(':scope > button'))
           const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -784,13 +790,20 @@ function App() {
         }}>{state.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
           {d.cover && <Image id={d.cover} title="" />}<span className="tile-name">{d.name}</span>
         </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => setOverlay('search')} aria-label="Build a new Deck" whileHover={{ y: -3 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
-        {state.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p><button className="text-button" onClick={() => state.session === 'Signed in' ? setOverlay('settings') : void run({ op: 'login', browser: false })}>{state.session === 'Signed in' ? 'Account & settings' : 'Sign in to Pixiv'}</button></div>}
+        {state.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
+      </div> : <div className="home">
+        <div className="signed-out">
+          <h1>Sign in to Pixiv</h1>
+          <p>Dekki needs your Pixiv account to search tags and build Decks.</p>
+          <button className="primary" disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in to Pixiv'}</button>
+          <button className="text-button" onClick={() => setOverlay('settings')}>Trouble signing in?</button>
+        </div>
       </div>}
-      {!deck && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}><button className="edge-button" aria-label="Activity" onClick={() => setOverlay('activity')}><Icon name="activity" /><span>Activity</span></button></EdgeGroup>}
+      {!deck && signedIn && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}><button className="edge-button" aria-label="Activity" onClick={() => setOverlay('activity')}><Icon name="activity" /><span>Activity</span></button></EdgeGroup>}
       <AnimatePresence>{selected && <Viewer key={selected.instance} deck={deck!} selected={selected} run={run} close={closeViewer} reduced={reduced} low={low} ambient={setAmbient} updated={updateViewer} revision={state.revision} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : ''}>
         {overlay === 'login-error' && <div className="login-error"><p>{loginError}</p><div className="button-row"><button className="primary" onClick={() => { setOverlay(null); void run({ op: 'login', browser: false }) }}>Try again</button><button onClick={closeOverlay}>Close</button></div></div>}
-        {overlay === 'search' && <Search state={state} run={run} open={open} />}
+        {overlay === 'search' && (signedIn ? <Search state={state} run={run} open={open} /> : <div className="fallback"><p>Sign in to Pixiv to search for tags.</p><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in to Pixiv</button></div>)}
         {overlay === 'activity' && <Activity state={state} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <div className="shortcuts">{[
