@@ -2,36 +2,49 @@ import type { Store } from './store'
 import type { Pixiv } from './pixiv'
 import type { Crawler } from './crawler'
 import type { Images } from './images'
-import type { Command, Suggestion } from '../shared/contract'
+import {
+  createDispatcher, type Command, type LibraryOperation, type OperationHandlers,
+  type Request, type Result, type Suggestion
+} from '../shared/contract'
 
-interface CommandServices { store: Store; api: Pixiv; crawler: Crawler; images: Images; changed: () => void }
+export interface CommandServices { store: Store; api: Pixiv; crawler: Crawler; images: Images; changed: () => void }
 
-type SuggestCommand = Extract<Command, { op: 'suggest' }>
-export function command(c: SuggestCommand, services: Pick<CommandServices, 'api'>): Promise<Suggestion[]>
-export function command(c: Command, services: CommandServices): Promise<unknown>
-export async function command(c: Command, services: CommandServices | Pick<CommandServices, 'api'>): Promise<unknown> {
-  if (c.op === 'suggest') return services.api.suggest(c.text, c.counts)
-  if (!('store' in services)) throw Error('Backend services unavailable')
+function handlers(services: CommandServices): OperationHandlers<CommandServices, LibraryOperation> {
   const { store, api, crawler, images, changed } = services
-  switch (c.op) {
-    case 'snapshot': return { revision: store.revision, decks: store.decks(), preferences: store.preferences(), recents: store.recents(), session: api.session }
-    case 'preferences': store.setPreferences(c.value); await images.evict().finally(changed); return null
-    case 'search': return { deck: await crawler.first(c.tags) }
-    case 'works':
+  return {
+    snapshot: async () => ({ revision: store.revision, decks: store.decks(), preferences: store.preferences(), recents: store.recents(), session: api.session }),
+    preferences: async c => { store.setPreferences(c.value); await images.evict().finally(changed); return null },
+    search: async c => ({ deck: await crawler.first(c.tags) }),
+    suggest: async c => api.suggest(c.text, c.counts),
+    works: async c => {
       if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
       return store.works(c.deck, c.offset, c.limit, c.anchor)
-    case 'view': store.view(c.deck); crawler.refresh(c.deck, true); break
-    case 'filters': store.filters(c.deck, c.sort, c.adult, c.kept); break
-    case 'keep':
+    },
+    view: async c => { store.view(c.deck); crawler.refresh(c.deck, true); changed(); return null },
+    filters: async c => { store.filters(c.deck, c.sort, c.adult, c.kept); changed(); return null },
+    keep: async c => {
       store.keep(c.work, c.value)
       if (!c.value) { await images.evict().finally(changed); return null }
-      break
-    case 'reorder': store.reorder(c.deck, c.work, c.before); break
-    case 'job': crawler.action(c.deck, c.action); break
-    case 'download': await images.download(c.deck, c.action === 'start'); break
+      changed(); return null
+    },
+    reorder: async c => { store.reorder(c.deck, c.work, c.before); changed(); return null },
+    job: async c => { crawler.action(c.deck, c.action); changed(); return null },
+    download: async c => { await images.download(c.deck, c.action === 'start'); changed(); return null }
   }
-  changed()
-  return null
+}
+
+// The in-memory adapter used by backend tests and the utility process. It is
+// the only library routing path; `command()` delegates here.
+export function createLibraryAdapter(services: CommandServices) {
+  const dispatch = createDispatcher(handlers(services))
+  return <K extends LibraryOperation>(request: Request<K>): Promise<Result<K>> => dispatch(request, services)
+}
+
+export function command(c: Extract<Command, { op: 'suggest' }>, services: Pick<CommandServices, 'api'>): Promise<Suggestion[]>
+export function command(c: Command, services: CommandServices): Promise<unknown>
+export async function command(c: Command, services: CommandServices | Pick<CommandServices, 'api'>): Promise<unknown> {
+  if (!('store' in services) && c.op !== 'suggest') throw Error('Backend services unavailable')
+  return createLibraryAdapter(services as CommandServices)(c)
 }
 
 // Existing privileged utility image request; not a renderer/user-facing command.
@@ -39,3 +52,5 @@ export function imageRequest(c: { work: string; page: number; kind: 'thumb' | 'f
   if (!/^\d+$/.test(c.work) || !Number.isInteger(c.page) || c.page < 0 || c.page > 10000 || !['thumb', 'full', 'original'].includes(c.kind)) throw Error('Invalid artwork request')
   return services.images.get(c.work, c.page, c.kind)
 }
+
+export type { Request, Result }

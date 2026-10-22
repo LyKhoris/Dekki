@@ -1,0 +1,78 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { command, createLibraryAdapter, type CommandServices } from '../src/backend/commands'
+import type { Pixiv } from '../src/backend/pixiv'
+import { defaults, operations, type LibraryOperation, type Request, type Snapshot, type Suggestion, type WorkPage } from '../src/shared/contract'
+
+// In-memory adapter: the same declared library dispatcher used by the utility
+// process, with no SQLite, HTTP or file system.
+function memory() {
+  const calls: string[] = []
+  const page: WorkPage = { revision: 7, total: 1, offset: 0, works: [] }
+  const snapshot: Snapshot = { revision: 7, decks: [], preferences: defaults, recents: ['example'], session: 'Signed in' }
+  const suggestions: Suggestion[] = [{ tag: 'example', count: 12 }]
+  const store = {
+    revision: 7,
+    decks: () => { calls.push('decks'); return snapshot.decks },
+    preferences: () => { calls.push('preferences'); return defaults },
+    recents: () => { calls.push('recents'); return snapshot.recents },
+    setPreferences: () => { calls.push('setPreferences') },
+    works: () => { calls.push('works'); return page },
+    view: () => { calls.push('view') },
+    filters: () => { calls.push('filters') },
+    keep: () => { calls.push('keep') },
+    reorder: () => { calls.push('reorder') },
+  }
+  const api = { session: 'Signed in', suggest: async () => { calls.push('suggest'); return suggestions } }
+  const crawler = {
+    first: async () => { calls.push('first'); return 'deck-1' },
+    refresh: () => { calls.push('refresh') },
+    action: () => { calls.push('action') },
+  }
+  const images = {
+    evict: async () => { calls.push('evict') },
+    download: async () => { calls.push('download') },
+  }
+  const services = { store, api, crawler, images, changed: () => { calls.push('changed') } } as unknown as CommandServices
+  return { calls, page, snapshot, suggestions, services, adapter: createLibraryAdapter(services) }
+}
+
+test('every current library operation is declared with its owner', () => {
+  const library = Object.entries(operations).filter(([, definition]) => definition.owner === 'library').map(([op]) => op).sort()
+  assert.deepEqual(library, ['download', 'filters', 'job', 'keep', 'preferences', 'reorder', 'search', 'snapshot', 'suggest', 'view', 'works'])
+  for (const definition of Object.values(operations)) assert.equal(typeof definition.validate, 'function')
+})
+
+test('the in-memory adapter routes every declared library operation and returns its declared result', async () => {
+  const app = memory()
+  assert.deepEqual(await app.adapter({ op: 'snapshot' }), app.snapshot)
+  assert.equal(await app.adapter({ op: 'preferences', value: defaults }), null)
+  assert.deepEqual(await app.adapter({ op: 'search', tags: ['example'] }), { deck: 'deck-1' })
+  assert.deepEqual(await app.adapter({ op: 'suggest', text: 'exa', counts: false }), app.suggestions)
+  assert.deepEqual(await app.adapter({ op: 'works', deck: '1', offset: 0, limit: 60 }), app.page)
+  assert.equal(await app.adapter({ op: 'view', deck: '1' }), null)
+  assert.equal(await app.adapter({ op: 'filters', deck: '1', sort: 'popular', adult: false, kept: false }), null)
+  assert.equal(await app.adapter({ op: 'keep', work: '1', value: true }), null)
+  assert.equal(await app.adapter({ op: 'reorder', deck: '1', work: '1', before: null }), null)
+  assert.equal(await app.adapter({ op: 'job', deck: '1', action: 'pause' }), null)
+  assert.equal(await app.adapter({ op: 'download', deck: '1', action: 'start' }), null)
+  assert.deepEqual(new Set(app.calls), new Set([
+    'decks', 'preferences', 'recents', 'setPreferences', 'first', 'suggest', 'works', 'view', 'filters',
+    'keep', 'reorder', 'action', 'download', 'evict', 'changed', 'refresh'
+  ]))
+})
+
+test('the adapter validates through the same declaration before routing', async () => {
+  const app = memory()
+  await assert.rejects(app.adapter({ op: 'keep', work: 'not-an-id', value: true }), /Invalid artwork/)
+  await assert.rejects(app.adapter({ op: 'search', tags: ['two words'] }), /Enter individual tags without spaces/)
+  await assert.rejects(app.adapter({ op: 'works', deck: '1', offset: -1, limit: 60 }), /Invalid page/)
+  await assert.rejects(app.adapter({ op: 'unknown' } as unknown as Request<LibraryOperation>), /Unknown operation/)
+  assert.deepEqual(app.calls, [])
+})
+
+test('the public command seam delegates to the declared dispatcher', async () => {
+  const app = memory()
+  assert.deepEqual(await command({ op: 'search', tags: ['example'] }, app.services) as { deck: string }, { deck: 'deck-1' })
+  assert.deepEqual(await command({ op: 'suggest', text: 'exa' }, { api: { suggest: async () => app.suggestions } as unknown as Pixiv }), app.suggestions)
+})
