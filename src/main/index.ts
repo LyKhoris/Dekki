@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, utilityProcess, safeStorage, shell, clipboard, dialog, protocol, net, Menu } from 'electron'
 import type { UtilityProcess } from 'electron'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { constants } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mkdir, readFile, writeFile, rename, unlink, copyFile } from 'node:fs/promises'
@@ -10,7 +10,13 @@ import { callback } from '../backend/pixiv'
 
 // Linux is native Wayland, including launches from shells without session hints.
 if (process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') !== 'wayland') {
-  app.relaunch({ args: [...process.argv.slice(1).filter(arg => !arg.startsWith('--ozone-platform=')), '--ozone-platform=wayland'] })
+  // Relaunch the durable AppImage, not its executable in a mount that exits
+  // with this process. Unpacked/native installations retain Electron's default.
+  const appImage = process.env.APPIMAGE
+  app.relaunch({
+    ...(appImage && isAbsolute(appImage) ? { execPath: appImage } : {}),
+    args: [...process.argv.slice(1).filter(arg => !arg.startsWith('--ozone-platform=')), '--ozone-platform=wayland']
+  })
   app.exit(0)
 }
 

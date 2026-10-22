@@ -88,15 +88,17 @@ test('shared cached art and global Keep survive budget pressure, and unkeep prom
  }finally{await app.close()}
 })
 
-test('an unusable cache folder reports storage recovery while metadata survives and a later retry succeeds',async()=>{
+for (const obstruction of ['file', 'missing'] as const) test(`a ${obstruction} cache folder reports storage recovery while metadata survives and a later retry succeeds`,async()=>{
  const png=await sharp({create:{width:2,height:2,channels:3,background:'#c04060'}}).png().toBuffer()
  const app=await library({fetch:async()=>bytes(png)})
  try{
   const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
-  rmSync(app.cache,{recursive:true});await writeFile(app.cache,'not a directory')
+  rmSync(app.cache,{recursive:true})
+  if(obstruction==='file')await writeFile(app.cache,'not a directory')
   await assert.rejects(app.image('1'),/free space.*permissions/i)
   assert.equal(((await app.run({op:'works',deck,offset:0,limit:20})) as WorkPage).total,3)
-  await unlink(app.cache);await mkdir(app.cache)
+  if(obstruction==='file')await unlink(app.cache)
+  await mkdir(app.cache)
   assert.ok(existsSync(await app.image('1')))
  }finally{await app.close()}
 })
