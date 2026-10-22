@@ -103,3 +103,6 @@ main{transition:--ambient 2s ease}
 @media(max-width:650px){.edge-back{left:16px;top:16px}.edge-window{right:12px;top:12px}.edge-browse{left:16px;bottom:16px}.activity-list>section{gap:10px 16px}.activity-state{flex-direction:column;align-items:flex-end;gap:8px}.activity-status{max-width:110px}}
 
 .suggestion-status{font-size:11px;color:#999;margin:8px 10px;line-height:1.5}
+
+/* The explicit motion preference also applies to CSS-only decoration. */
+.reduced-motion,.reduced-motion *,.reduced-motion *::before,.reduced-motion *::after{animation:none!important;scroll-behavior:auto!important;transition-duration:.08s!important}
