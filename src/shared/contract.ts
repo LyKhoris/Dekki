@@ -140,7 +140,7 @@ export function validate(value: unknown): asserts value is Request<Operation> {
 
 export type OperationHandler<C, K extends Operation> = (request: Request<K>, context: C) => Promise<Result<K>>
 export type OperationHandlers<C, T extends Operation> = { [K in T]: OperationHandler<C, K> }
-export type HostHandlers = { [K in HostOperation]: OperationHandler<undefined, K> }
+export type HostHandlers = { [K in HostOperation]: (request: Request<K>) => Promise<Result<K>> }
 
 // The single runtime routing path. Both the production adapters and the
 // in-memory test adapter call this dispatcher.

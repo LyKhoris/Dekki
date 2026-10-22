@@ -5,7 +5,8 @@ import { constants } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mkdir, readFile, writeFile, rename, unlink, copyFile } from 'node:fs/promises'
 import { randomBytes, createHash } from 'node:crypto'
-import { callback, validate, validateWorkerMessage, type Command, type HostCommand, type VaultOperation, type WorkerRequest } from '../shared/contract'
+import { callback, validateWorkerMessage, type HostHandlers, type LibraryOperation, type Request, type Result, type VaultOperation, type WorkerRequest } from '../shared/contract'
+import { createCommandRouter } from './router'
 import { storageUnavailable, vaultResponse } from './vault'
 
 // Linux is native Wayland, including launches from shells without session hints.
@@ -166,41 +167,43 @@ async function beginLogin(browser: boolean) {
   try { await loginWindow.loadURL(attempt.url) }
   catch (error) { if ((error as { code?: string }).code !== 'ERR_ABORTED') fail() }
 }
-async function host(c: HostCommand) {
-  switch (c.op) {
-    case 'login': await beginLogin(c.browser); break
-    case 'login-code': await exchange(c.code); break
-    case 'logout':
-      attempt = null; login?.destroy(); login = null
-      await send({ type: 'logout' }); break
-    case 'window':
-      if (c.action === 'close') window?.close()
-      else if (c.action === 'minimize') window?.minimize()
-      else if (window?.isMaximized()) window.unmaximize(); else window?.maximize()
-      break
-    case 'copy': clipboard.writeText('https://www.pixiv.net/artworks/' + c.work); break
-    case 'external': await shell.openExternal('https://www.pixiv.net/artworks/' + c.work); break
-    case 'save': {
-      try {
-        // Resolve a known original; no renderer-controlled URL or filesystem path.
-        const source: string = await send({ type: 'image', work: c.work, page: c.page, kind: 'original' })
-        const extension = source.slice(source.lastIndexOf('.'))
-        const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
-        if (!result.canceled && result.filePath) {
-          // Stage beside the destination: failed copies never truncate an accepted overwrite.
-          const temporary = join(dirname(result.filePath), '.dekki-save-' + randomBytes(16).toString('hex') + '.tmp')
-          try {
-            await copyFile(source, temporary, constants.COPYFILE_EXCL)
-            await rename(temporary, result.filePath)
-          } finally { await unlink(temporary).catch(() => {}) }
-        }
-      } catch {
-        throw Error('Could not save the original. Check your connection, free space and destination-folder permissions, then try again.')
+async function sendCommand<K extends LibraryOperation>(request: Request<K>): Promise<Result<K>> {
+  return send({ type: 'command', command: request })
+}
+const host: HostHandlers = {
+  login: async c => { await beginLogin(c.browser); return null },
+  'login-code': async c => { await exchange(c.code); return null },
+  logout: async () => {
+    attempt = null; login?.destroy(); login = null
+    await send({ type: 'logout' }); return null
+  },
+  window: async c => {
+    if (c.action === 'close') window?.close()
+    else if (c.action === 'minimize') window?.minimize()
+    else if (window?.isMaximized()) window.unmaximize(); else window?.maximize()
+    return null
+  },
+  copy: async c => { clipboard.writeText('https://www.pixiv.net/artworks/' + c.work); return null },
+  external: async c => { await shell.openExternal('https://www.pixiv.net/artworks/' + c.work); return null },
+  save: async c => {
+    try {
+      // Resolve a known original; no renderer-controlled URL or filesystem path.
+      const source: string = await send({ type: 'image', work: c.work, page: c.page, kind: 'original' })
+      const extension = source.slice(source.lastIndexOf('.'))
+      const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
+      if (!result.canceled && result.filePath) {
+        // Stage beside the destination: failed copies never truncate an accepted overwrite.
+        const temporary = join(dirname(result.filePath), '.dekki-save-' + randomBytes(16).toString('hex') + '.tmp')
+        try {
+          await copyFile(source, temporary, constants.COPYFILE_EXCL)
+          await rename(temporary, result.filePath)
+        } finally { await unlink(temporary).catch(() => {}) }
       }
-      break
+    } catch {
+      throw Error('Could not save the original. Check your connection, free space and destination-folder permissions, then try again.')
     }
+    return null
   }
-  return null
 }
 function createWindow() {
   window = new BrowserWindow({
@@ -252,15 +255,16 @@ else {
       pending.clear(); worker = undefined; notify(e.message)
     })
     worker.postMessage({ type: 'init', data: dataPath, cache: cachePath })
-    ipcMain.handle('dekki:command', async (event, c: unknown) => {
-      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
-        event.senderFrame.url !== (devURL ? new URL(devURL).href : productionURL)) throw Error('Unauthorized sender')
-      validate(c)
-      if (c.op === 'window') return host(c)
-      await ready
-      if (['login', 'login-code', 'logout', 'external', 'copy', 'save', 'window'].includes(c.op)) return host(c as HostCommand)
-      return send({ type: 'command', command: c as Command })
-    })
+    ipcMain.handle('dekki:command', createCommandRouter({
+      authorized: event => {
+        const sender = event as Electron.IpcMainInvokeEvent
+        return !!window && sender.sender === window.webContents && sender.senderFrame === window.webContents.mainFrame &&
+          sender.senderFrame.url === (devURL ? new URL(devURL).href : productionURL)
+      },
+      ready,
+      host,
+      send: sendCommand
+    }))
     protocol.handle('artwork', async request => {
       try {
         const u = new URL(request.url)
