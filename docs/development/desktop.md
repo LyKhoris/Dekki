@@ -254,3 +254,9 @@ not mean the agent continuously watches between messages.
 
 Ambient color is absent until artwork supplies a palette. A small static tiled
 grain image dithers artwork-derived gradients without per-frame noise generation.
+
+Linux packages install a launcher beside the Electron binary. The launcher selects
+native Wayland before Electron initializes; AppImage AppRun, desktop entries and
+direct unpacked launches use it. The adjacent `.bin` remains the real executable
+for Electron utility processes. This avoids depending on a relaunch helper inside
+an AppImage mount that disappears when its original process exits.
