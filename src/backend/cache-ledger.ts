@@ -20,6 +20,8 @@ export interface CacheStorage {
   overBudget: boolean
   protectedOverBudget: boolean
 }
+export interface DurableJob { work: string; retryAt: number }
+export interface ManifestEntry { cursor: number; work: string; page: number; kind: ImageKind }
 export interface LedgerIO {
   unlink?: typeof unlink
   report?: (message: string) => void
@@ -31,6 +33,11 @@ export const storageMessages = {
   replace: 'Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.',
   evict: 'Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.',
   write: 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.',
+} as const
+export const downloadMessages = {
+  newArtwork: 'New artwork arrived. Resume to include it.',
+  changedOriginal: 'An original changed. Resume to update the download.',
+  interrupted: 'Download interrupted. Check connection, free space and folder permissions; then retry.',
 } as const
 
 const gibibyte = 1024 ** 3
@@ -146,6 +153,107 @@ export class CacheLedger {
 
   stop() { this.stopped = true }
   get idle() { return this.evicting === 0 }
+
+  // Durable thumbnail jobs. Page commits and cache invalidation only enqueue;
+  // the queue itself is the single trigger for background thumbnail work.
+  queueThumbnail(work: string) {
+    this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
+  }
+
+  queueMissingThumbnail(work: string) {
+    this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT ? WHERE NOT EXISTS(
+      SELECT 1 FROM cache WHERE work=? AND kind='thumb' AND page=0)`).run(work, work)
+  }
+
+  // Thumbnails cached before a restart may still need their palette extracted.
+  queueInterruptedPalettes() {
+    this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT w.id FROM works w
+      WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)`).run()
+  }
+
+  jobs(now = Date.now(), limit = 20): DurableJob[] {
+    return this.store.db.prepare('SELECT work,retry_at AS retryAt FROM image_jobs WHERE retry_at<=? ORDER BY rowid DESC LIMIT ?')
+      .all(now, limit) as DurableJob[]
+  }
+
+  completeJob(work: string) {
+    this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+  }
+
+  retryJob(work: string, at: number) {
+    this.store.db.prepare('UPDATE image_jobs SET retry_at=? WHERE work=?').run(at, work)
+  }
+
+  // Deck download manifests and status. A manifest row is also the durable
+  // protection that keeps downloaded artwork out of eviction.
+  beginDownload(deck: string) {
+    this.store.db.transaction(() => {
+      this.store.db.prepare(`INSERT OR IGNORE INTO manifest
+        SELECT ?,p.work,p.page,'original' FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=?`).run(deck, deck)
+      this.store.db.prepare(`INSERT OR IGNORE INTO manifest
+        SELECT ?,p.work,p.page,'thumb' FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=? AND p.page=0`).run(deck, deck)
+      this.store.db.prepare("UPDATE decks SET download_state='running',download_error=NULL WHERE id=?").run(deck)
+    })()
+  }
+
+  pauseDownload(deck: string) {
+    this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id=?").run(deck)
+  }
+
+  nextManifest(deck: string, cursor: number): ManifestEntry | undefined {
+    return this.store.db.prepare('SELECT rowid AS cursor,work,page,kind FROM manifest WHERE deck=? AND rowid>? ORDER BY rowid LIMIT 1')
+      .get(deck, cursor) as ManifestEntry | undefined
+  }
+
+  finishDownload(deck: string) {
+    const missing = this.missingManifestEntries(deck)
+    this.store.db.prepare('UPDATE decks SET download_state=?,download_error=? WHERE id=?')
+      .run(this.downloadComplete(deck) ? 'complete' : 'paused', missing ? downloadMessages.newArtwork : null, deck)
+  }
+
+  failDownload(deck: string) {
+    this.store.db.prepare("UPDATE decks SET download_state='error',download_error=? WHERE id=?").run(downloadMessages.interrupted, deck)
+  }
+
+  // Startup verification: a complete download is re-derived from its manifest
+  // instead of trusting the last process's state. An interrupted run pauses.
+  verifyDownloads() {
+    this.store.db.transaction(() => {
+      this.store.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
+      const rows = this.store.db.prepare("SELECT id FROM decks WHERE download_state='verifying'").all() as { id: string }[]
+      const update = this.store.db.prepare('UPDATE decks SET download_state=? WHERE id=?')
+      for (const row of rows) update.run(this.downloadComplete(row.id) ? 'complete' : 'paused', row.id)
+    })()
+  }
+
+  // A new membership after a completed download means the copy silently omits
+  // art, so it pauses until the owner resumes it.
+  newArrival(deck: string) {
+    this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id=? AND download_state='complete'").run(deck)
+  }
+
+  originalChanged(work: string) {
+    this.store.db.prepare("UPDATE decks SET download_state='paused',download_error=? WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'")
+      .run(downloadMessages.changedOriginal, work)
+  }
+
+  pauseDownloads(work: string) {
+    this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(work)
+  }
+
+  private missingManifestEntries(deck: string): number {
+    return (this.store.db.prepare(`SELECT count(*) AS n FROM pages p JOIN membership m ON m.work=p.work
+      WHERE m.deck=? AND NOT EXISTS(SELECT 1 FROM manifest f WHERE f.deck=m.deck AND f.work=p.work AND f.page=p.page AND f.kind='original')`)
+      .get(deck) as { n: number }).n
+  }
+
+  private downloadComplete(deck: string): boolean {
+    const manifest = (this.store.db.prepare('SELECT count(*) AS n FROM manifest WHERE deck=?').get(deck) as { n: number }).n
+    if (!manifest) return false
+    const uncached = (this.store.db.prepare(`SELECT count(*) AS n FROM manifest m LEFT JOIN cache c
+      ON c.work=m.work AND c.page=m.page AND c.kind=m.kind WHERE m.deck=? AND c.file IS NULL`).get(deck) as { n: number }).n
+    return !uncached && !this.missingManifestEntries(deck)
+  }
 
   private reportStorage(message: string) {
     if (message !== this.lastStorageError) { this.lastStorageError = message; this.report(message) }

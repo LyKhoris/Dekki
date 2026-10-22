@@ -83,7 +83,6 @@ export class Store {
         INSERT INTO account_backoff VALUES (1,0);
         PRAGMA user_version = 5;`)
     })()
-    this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
   backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }
   setBackoff(until: number) { this.db.prepare('UPDATE account_backoff SET until=max(until,?) WHERE id=1').run(until) }

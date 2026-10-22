@@ -47,7 +47,7 @@ export class Images {
     return this.initialization
   }
   private async removeCached(row: any) {
-    if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
+    if (row.kind === 'thumb' && row.page === 0) this.ledger.queueThumbnail(row.work)
     await this.ledger.remove(row)
   }
   private async initialize() {
@@ -63,13 +63,8 @@ export class Images {
       }
     }
     if (this.stopping) return
-    this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT w.id FROM works w
-      WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)`).run()
-    this.store.db.prepare(`UPDATE decks SET download_state=CASE WHEN
-      EXISTS(SELECT 1 FROM manifest WHERE deck=decks.id)
-      AND NOT EXISTS(SELECT 1 FROM manifest m LEFT JOIN cache c ON c.work=m.work AND c.page=m.page AND c.kind=m.kind WHERE m.deck=decks.id AND c.file IS NULL)
-      AND NOT EXISTS(SELECT 1 FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=decks.id AND NOT EXISTS(SELECT 1 FROM manifest f WHERE f.deck=m.deck AND f.work=p.work AND f.page=p.page AND f.kind='original'))
-      THEN 'complete' ELSE 'paused' END WHERE download_state='verifying'`).run()
+    this.ledger.queueInterruptedPalettes()
+    this.ledger.verifyDownloads()
     this.changed()
     await this.evict()
     void this.drain()
@@ -119,10 +114,10 @@ export class Images {
       }
       await this.removeCached(cached)
       if (kind === 'thumb' && page === 0 && cached.source !== sourceURL) this.store.db.prepare('UPDATE works SET palette=NULL WHERE id=?').run(work)
-      this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(work)
+      this.ledger.pauseDownloads(work)
       this.changed()
     }
-    if (kind === 'thumb' && page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
+    if (kind === 'thumb' && page === 0) this.ledger.queueThumbnail(work)
     const url = new URL(metadata[kind === 'thumb' ? 'thumb' : kind === 'full' ? 'full' : 'original'])
     if (url.protocol !== 'https:' || !(url.hostname === 'i.pximg.net' || url.hostname.endsWith('.pximg.net')) || url.username || url.password || url.port) throw Error('Unsupported artwork host')
     const extension = kind === 'original' ? extname(url.pathname).toLowerCase() : '.webp'
@@ -148,7 +143,7 @@ export class Images {
       this.ledger.record({ work, page, kind, file, size, used: Date.now(), source: sourceURL })
       if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target, true)
       await this.evict(file)
-      if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+      if (kind === 'thumb' && page === 0) this.ledger.completeJob(work)
       this.lastStorageError = ''
       this.changed()
       return target
@@ -180,26 +175,25 @@ export class Images {
         this.changed()
       } finally { if (!ownsSlot) this.release() }
     }
-    this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+    this.ledger.completeJob(work)
   }
   evict(exclude = ''): Promise<void> {
     return this.ledger.evict(exclude, row => this.pending.has(cacheKey(row.work, row.page, row.kind)))
   }
-  thumbnails(_ids: string[]) { clearTimeout(this.backgroundTimer); void this.drain() }
   private draining = false
   private async drain() {
     if (this.draining || this.stopping) return
     this.draining = true
     try {
       // Only a small batch is resident; pending jobs survive restart.
-      const jobs = this.store.db.prepare('SELECT work FROM image_jobs WHERE retry_at<=? ORDER BY rowid DESC LIMIT 20').all(Date.now()) as { work: string }[]
+      const jobs = this.ledger.jobs()
       for (const job of jobs) {
         if (this.stopping) break
         try {
           await this.get(job.work, 0, 'thumb')
-          this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(job.work)
+          this.ledger.completeJob(job.work)
         } catch {
-          this.store.db.prepare('UPDATE image_jobs SET retry_at=? WHERE work=?').run(Date.now() + 60_000, job.work)
+          this.ledger.retryJob(job.work, Date.now() + 60_000)
         }
       }
     } finally {
@@ -211,17 +205,11 @@ export class Images {
     this.store.deck(deck)
     if (!start) {
       this.downloading.delete(deck)
-      this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id=?").run(deck)
+      this.ledger.pauseDownload(deck)
       this.changed(); return
     }
     if (this.downloading.has(deck)) return
-    this.store.db.transaction(() => {
-      this.store.db.prepare(`INSERT OR IGNORE INTO manifest
-        SELECT ?,p.work,p.page,'original' FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=?`).run(deck, deck)
-      this.store.db.prepare(`INSERT OR IGNORE INTO manifest
-        SELECT ?,p.work,p.page,'thumb' FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=? AND p.page=0`).run(deck, deck)
-      this.store.db.prepare("UPDATE decks SET download_state='running',download_error=NULL WHERE id=?").run(deck)
-    })()
+    this.ledger.beginDownload(deck)
     this.downloading.add(deck); this.changed()
     void this.runDownload(deck)
   }
@@ -229,7 +217,7 @@ export class Images {
     try {
       let cursor = 0
       for (;;) {
-        const row = this.store.db.prepare('SELECT rowid AS cursor,work,page,kind FROM manifest WHERE deck=? AND rowid>? ORDER BY rowid LIMIT 1').get(deck, cursor) as any
+        const row = this.ledger.nextManifest(deck, cursor)
         if (!row) break
         cursor = row.cursor
         if (!this.downloading.has(deck) || this.stopping) return
@@ -238,12 +226,9 @@ export class Images {
       }
       if (!this.downloading.has(deck) || this.stopping) return
       // New memberships arriving during download require another explicit pass.
-      const missing = this.store.db.prepare(`SELECT count(*) AS n FROM pages p JOIN membership m ON m.work=p.work
-        WHERE m.deck=? AND NOT EXISTS(SELECT 1 FROM manifest f WHERE f.deck=m.deck AND f.work=p.work AND f.page=p.page AND f.kind='original')`).get(deck) as any
-      this.store.db.prepare('UPDATE decks SET download_state=?,download_error=? WHERE id=?')
-        .run(missing.n ? 'paused' : 'complete', missing.n ? 'New artwork arrived. Resume to include it.' : null, deck)
+      this.ledger.finishDownload(deck)
     } catch {
-      this.store.db.prepare("UPDATE decks SET download_state='error',download_error='Download interrupted. Check connection, free space and folder permissions; then retry.' WHERE id=?").run(deck)
+      this.ledger.failDownload(deck)
     } finally { this.downloading.delete(deck); this.changed() }
   }
   stop() { this.stopping = true; this.ledger.stop(); for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }

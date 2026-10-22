@@ -2,6 +2,8 @@ import { Store } from './store'
 import { Pixiv } from './pixiv'
 import { Crawler } from './crawler'
 import { Images } from './images'
+import { CacheLedger } from './cache-ledger'
+import { DeckLifecycle } from './lifecycle'
 import { command, imageRequest } from './commands'
 import { restoreSession, authorizeSession } from './session'
 import { VaultChannel } from './vault-channel'
@@ -24,9 +26,11 @@ function changed() {
 }
 async function initialize(data: string, cache: string) {
   store = new Store(data)
-  images = new Images(store, cache, changed, undefined, message => port.postMessage({ type: 'event', event: { error: message } }))
+  const report = (message: string) => port.postMessage({ type: 'event', event: { error: message } })
+  const ledger = new CacheLedger(store, cache, { report })
+  images = new Images(store, cache, changed, undefined, report, ledger)
   api = new Pixiv((op, value) => vault.request(op, value), changed, undefined, { read: () => store.backoff(), write: until => store.setBackoff(until) })
-  crawler = new Crawler(store, api, changed, ids => images.thumbnails(ids))
+  crawler = new Crawler(store, api, changed, undefined, new DeckLifecycle(store, changed, ledger))
   void images.init().catch(() => port.postMessage({ type: 'event', event: { error: 'Image storage unavailable. Check free space and cache-folder permissions. Metadata is preserved.' } }))
   void restoreSession({ store, api, crawler, changed }, () => closing)
 }

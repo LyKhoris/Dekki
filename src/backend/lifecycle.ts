@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Store } from './store'
+import type { CacheLedger } from './cache-ledger'
 import { RemoteError } from './pixiv'
 
 export type WindowKind = 'history' | 'catchup'
@@ -18,7 +19,7 @@ export interface CrawlWork {
 // Search, visits, jobs, sessions and the crawler all express intent here; no
 // other module writes Deck or window transition state.
 export class DeckLifecycle {
-  constructor(private store: Store, private changed: () => void = () => {}) {
+  constructor(private store: Store, private changed: () => void = () => {}, private cache?: CacheLedger) {
     this.reconcileStartup()
   }
 
@@ -217,14 +218,14 @@ export class DeckLifecycle {
         .run(id, w.title, w.user.name, JSON.stringify(w.tags.map((t: any) => t.name)), w.width, w.height, w.total_bookmarks, w.total_view, w.create_date, pages.length, Number(w.x_restrict > 0))
       pages.forEach((p: any, page: number) => {
         const previous = this.store.db.prepare('SELECT original FROM pages WHERE work=? AND page=?').get(id, page) as { original: string } | undefined
-        if (previous && previous.original !== p.original) this.store.db.prepare("UPDATE decks SET download_state='paused',download_error='An original changed. Resume to update the download.' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(id)
+        if (previous && previous.original !== p.original) this.cache?.originalChanged(id)
         this.store.db.prepare('INSERT INTO pages VALUES (?,?,?,?,?) ON CONFLICT(work,page) DO UPDATE SET thumb=excluded.thumb,full=excluded.full,original=excluded.original')
           .run(id, page, p.medium || p.large, p.large || p.original, p.original || '')
       })
       this.store.db.prepare('DELETE FROM pages WHERE work=? AND page>=?').run(id, pages.length)
-      this.store.db.prepare("INSERT OR IGNORE INTO image_jobs(work) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM cache WHERE work=? AND kind='thumb' AND page=0)").run(id, id)
+      this.cache?.queueMissingThumbnail(id)
       const added = this.store.db.prepare('INSERT OR IGNORE INTO membership VALUES (?,?,?,?)').run(deck, id, Date.now(), position++)
-      if (added.changes) this.store.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'paused' ELSE download_state END WHERE id=?").run(deck)
+      if (added.changes) this.cache?.newArrival(deck)
     }
     this.store.db.prepare('UPDATE windows SET offset=?, status=?, attempts=0, retry_at=0 WHERE id=?').run(next ?? 0, next === null ? 'done' : 'pending', window)
     this.store.revision++

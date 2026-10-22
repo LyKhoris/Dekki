@@ -11,6 +11,7 @@ import { Pixiv } from '../src/backend/pixiv'
 import { Crawler } from '../src/backend/crawler'
 import { Images } from '../src/backend/images'
 import { CacheLedger } from '../src/backend/cache-ledger'
+import { DeckLifecycle } from '../src/backend/lifecycle'
 import { defaults, validate, type Command, type Snapshot, type WorkPage } from '../src/shared/contract'
 
 // Real temp folder + real SQLite; only Pixiv HTTP, palette and unlink are fake.
@@ -19,14 +20,14 @@ const bytes = (value: Uint8Array) => new Response(new ReadableStream({ start(con
 const originals: typeof fetch = async () => bytes(new Uint8Array(60 * 1024 * 1024))
 const thumbnail = () => sharp({ create: { width: 2, height: 2, channels: 3, background: '#c04060' } }).png().toBuffer()
 
-async function library(options: { directory?: string; ids?: number[]; fetch?: typeof fetch; unlink?: typeof unlink; palette?: (file: string) => Promise<string> } = {}) {
+async function library(options: { directory?: string; ids?: number[]; fetch?: typeof fetch; unlink?: typeof unlink; palette?: (file: string) => Promise<string>; response?: (url: URL) => Response | Promise<Response> } = {}) {
   const directory = options.directory || mkdtempSync(join(tmpdir(), 'dekki-ledger-'))
   const cache = join(directory, 'cache'); await mkdir(cache, { recursive: true })
   const store = new Store(directory)
   const api = new Pixiv(async () => null, () => {}, {
     fetch: async input => String(input).includes('/auth/token')
       ? Response.json({ access_token: 'fake', refresh_token: 'fake', expires_in: 3600 })
-      : Response.json({ illusts: (options.ids || [1, 2, 3]).map(id => work(id)), next_url: null }),
+      : (options.response ? options.response(new URL(String(input))) : Response.json({ illusts: (options.ids || [1, 2, 3]).map(id => work(id)), next_url: null })),
     sleep: async () => {},
   })
   await api.authorize('fake', 'fake')
@@ -36,7 +37,7 @@ async function library(options: { directory?: string; ids?: number[]; fetch?: ty
     unlink: options.unlink || unlink,
     palette: options.palette || (async () => 'rgb(1 2 3)'),
   }, () => {}, ledger)
-  const crawler = new Crawler(store, api, () => {}, () => {})
+  const crawler = new Crawler(store, api, () => {}, () => {}, new DeckLifecycle(store, () => {}, ledger))
   const services = { store, api, crawler, images, changed: () => {} }
   return {
     directory, cache, store, ledger, images,
@@ -83,5 +84,67 @@ test('a failed eviction keeps its row and accounting so a later retry still know
     await app.run({ op: 'preferences', value: { ...defaults, cacheGiB: 0.1 } })
     assert.equal(app.ledger.storage().used, 60 * 1024 * 1024)
     assert.equal(readdirSync(app.cache).filter(file => !file.endsWith('.part')).length, 1)
+  } finally { await app.close() }
+})
+
+async function until(check: () => boolean | Promise<boolean>) {
+  const end = performance.now() + 5000
+  while (performance.now() < end) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 20)) }
+  assert.fail('observable state did not settle')
+}
+
+test('page commits queue durable thumbnail work and a restart resumes only unfinished thumbnails', async () => {
+  let fetched = 0
+  let app = await library({ fetch: async () => { fetched++; return bytes(await thumbnail()) } })
+  try {
+    await app.run({ op: 'search', tags: ['example'] })
+    await app.image('1')
+    assert.equal(fetched, 1)
+    const directory = app.directory
+    await app.close(true)
+    app = await library({ directory, fetch: async () => { fetched++; return bytes(await thumbnail()) } })
+    await app.init()
+    await until(() => readdirSync(app.cache).filter(file => !file.endsWith('.part')).length === 3)
+    assert.equal(fetched, 3, 'only the two unfinished thumbnails are fetched after restart')
+    assert.ok(app.ledger.storage().used > 0)
+  } finally { await app.close() }
+})
+
+test('download completeness comes from the manifest, and a new arrival after completion pauses it', async () => {
+  let calls = 0
+  const app = await library({
+    fetch: async () => bytes(await thumbnail()),
+    response: () => Response.json({ illusts: (++calls === 1 ? [1, 2] : [3]).map(id => work(id)), next_url: null }),
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'download', deck, action: 'start' })
+    await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'complete')
+    const complete = (await app.snapshot()).decks[0]!
+    assert.equal(complete.downloaded, complete.downloadTotal, 'complete means every manifest entry is cached')
+    assert.equal(complete.downloadTotal, 4, 'two originals and two first-page thumbnails')
+    await app.run({ op: 'view', deck })
+    await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'paused')
+    assert.notEqual((await app.snapshot()).decks[0]!.downloadState, 'complete')
+    assert.equal((await app.snapshot()).decks[0]!.count, 3)
+  } finally { await app.close() }
+})
+
+test('a changed original pauses an affected completed download', async () => {
+  let calls = 0
+  const app = await library({
+    fetch: async () => bytes(await thumbnail()),
+    response: () => Response.json({
+      illusts: [calls++ === 0 ? work(1) : work(1, '1_changed_original.jpg')],
+      next_url: null,
+    }),
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'download', deck, action: 'start' })
+    await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'complete')
+    await app.run({ op: 'view', deck })
+    await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'paused')
+    assert.match((await app.snapshot()).decks[0]!.downloadError || '', /original changed/i)
   } finally { await app.close() }
 })
