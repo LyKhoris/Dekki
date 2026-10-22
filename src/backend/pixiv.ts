@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
+import { callback } from '../shared/contract'
 
 // Public mobile protocol identifiers, not user credentials.
 // Protocol references: docs/development/auth.md (gallery-dl, checked 2026-10-21).
 const client_id = 'MOBrBDS8blbauoSck0ZfDbtuzpyT'
 const client_secret = 'lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj'
 const hashSalt = '28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c'
-export const callback = 'https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback'
 const userAgent = 'PixivIOSApp/7.19.1 (iOS 16.7.2; iPhone12,8)'
 export class RemoteError extends Error {
   constructor(public kind: 'auth' | 'offline' | 'throttle' | 'protocol', message: string, public retry = 60_000) { super(message) }

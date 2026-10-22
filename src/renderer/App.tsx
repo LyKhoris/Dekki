@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import type { Command, HostCommand, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
+import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
 import { defaults, sorts } from '../shared/contract'
 
 const art = (id: string, kind = 'thumb', page = 0) => `artwork://image/${id}/${kind}/${page}`
@@ -68,11 +68,12 @@ function ArtworkImage({ id, kind = 'thumb', page = 0, title = '', className = ''
   return failed ? <button className={'unavailable ' + className} onClick={() => setFailed(false)} aria-label={'Retry image: ' + title}>Image unavailable<span>Connect and retry</span></button>
     : <img className={className} src={art(id, kind, page)} alt={title} loading="lazy" decoding="async" onError={() => setFailed(true)} />
 }
-type Run = (command: Command | HostCommand) => Promise<any>
+type Run = <K extends Operation>(command: CommandFor<K>) => Promise<Result<K> | null>
+function isKeep(request: { op: Operation }): request is Request<'keep'> { return request.op === 'keep' }
 function Actions({ work, page = 0, run }: { work: Work; page?: number; run: Run }) {
   return <div className="actions">
     <button className={'icon ' + (work.kept ? 'selected' : '')} onClick={e => { e.stopPropagation(); void run({ op: 'keep', work: work.id, value: !work.kept }) }} aria-label={work.kept ? 'Unkeep artwork' : 'Keep artwork'} title="Keep"><Icon name="star" /></button>
-    {(['external', 'copy', 'save'] as const).map((op, index) => <button className="icon" key={op} aria-label={['Open on Pixiv', 'Copy link', 'Save original'][index]} title={['Open on Pixiv', 'Copy link', 'Save original'][index]} onClick={e => { e.stopPropagation(); void run(op === 'save' ? { op, work: work.id, page } : { op, work: work.id }) }}><Icon name={['external', 'link', 'download'][index]} /></button>)}
+    {(['external', 'copy', 'save'] as const).map((op, index) => <button className="icon" key={op} aria-label={['Open on Pixiv', 'Copy link', 'Save original'][index]} title={['Open on Pixiv', 'Copy link', 'Save original'][index]} onClick={e => { e.stopPropagation(); void (op === 'save' ? run({ op: 'save', work: work.id, page }) : run({ op, work: work.id })) }}><Icon name={['external', 'link', 'download'][index]} /></button>)}
   </div>
 }
 function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: string) => void }) {
@@ -90,12 +91,12 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
     if (!text.trim()) return
     const timer = setTimeout(() => {
       void (async () => {
-        const names = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: false }) as Suggestion[]
+        const names = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: false })
         if (sequence.current !== current) return
         setSuggestions(names)
         if (names.some(s => s.count === null)) {
           setSuggestionPhase('counts')
-          const counted = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: true }) as Suggestion[]
+          const counted = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: true })
           if (sequence.current === current) setSuggestions(counted)
         }
       })().catch(() => {
@@ -289,13 +290,13 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
       for (let attempt = 0; attempt < 3 && current(); attempt++) {
         try {
           const identity = changed && ownsFocus.current && !pendingFocus.current ? focusedId.current : null
-          const first = await window.dekki.command({ op: 'works', deck: deck.id, offset: block * PAGE, limit: PAGE, ...((identity || anchor) ? { anchor: identity || anchor!.id } : {}) }) as WorkPage
+          const first = await window.dekki.command({ op: 'works', deck: deck.id, offset: block * PAGE, limit: PAGE, ...((identity || anchor) ? { anchor: identity || anchor!.id } : {}) })
           if (!current()) return
           const base = Math.floor(first.offset / PAGE)
           const entries: [number, WorkPage][] = [[base, first]]
           for (const n of [base - 1, base + 1]) {
             if (n < 0 || n * PAGE >= first.total) continue
-            const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: n * PAGE, limit: PAGE, revision: first.revision }) as WorkPage
+            const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: n * PAGE, limit: PAGE, revision: first.revision })
             if (!current()) return
             entries.push([n, result])
           }
@@ -373,7 +374,7 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
   }, [pages, focused, viewport.scroll])
   const reorder = async (work: Work, index: number, direction: number) => {
     if (index + direction < 0 || index + direction >= total) return
-    const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: direction > 0 ? index + 2 : index - 1, limit: 1 }) as WorkPage
+    const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: direction > 0 ? index + 2 : index - 1, limit: 1 })
     await run({ op: 'reorder', deck: deck.id, work: work.id, before: result.works[0]?.id || null })
   }
   return <>
@@ -449,7 +450,7 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
     let canceled = false
     void window.dekki.command({ op: 'works', deck: deck.id, offset: 0, limit: 1, anchor: identity }).then(result => {
       if (canceled || sequence.current !== token || currentRef.current.work.id !== identity || target.current !== currentRef.current.index) return
-      const data = result as WorkPage
+      const data = result
       setViewTotal(data.total)
       if (data.works[0]?.id === identity) {
         target.current = data.offset
@@ -490,11 +491,11 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           // Resolve the displayed identity before applying accumulated rapid key presses.
-          const anchor = await window.dekki.command({ op: 'works', deck: deck.id, offset: base.index, limit: 1, anchor: base.work.id }) as WorkPage
+          const anchor = await window.dekki.command({ op: 'works', deck: deck.id, offset: base.index, limit: 1, anchor: base.work.id })
           if (sequence.current !== token) return
           const present = anchor.works[0]?.id === base.work.id
           const n = Math.max(0, (present ? anchor.offset : base.index) + steps - (!present && steps > 0 ? 1 : 0))
-          const data = await window.dekki.command({ op: 'works', deck: deck.id, offset: n, limit: 1, revision: anchor.revision }) as WorkPage
+          const data = await window.dekki.command({ op: 'works', deck: deck.id, offset: n, limit: 1, revision: anchor.revision })
           if (sequence.current !== token) return
           setViewTotal(data.total)
           const next = data.works[0]
@@ -676,13 +677,13 @@ function App() {
   const visibleError = error || deckError
   const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }
   const refresh = useCallback(async () => {
-    try { setState(await window.dekki.command({ op: 'snapshot' }) as Snapshot) }
+    try { setState(await window.dekki.command({ op: 'snapshot' })) }
     catch (e) { setError(String(e instanceof Error ? e.message : e)) }
   }, [])
   const run = useCallback<Run>(async command => {
     try {
       const result = await window.dekki.command(command)
-      if (command.op === 'keep') {
+      if (isKeep(command)) {
         setSelected(value => value?.work.id === command.work ? { ...value, work: { ...value.work, kept: command.value } } : value)
         setFocusedWork(value => value?.id === command.work ? { ...value, kept: command.value } : value)
       }
@@ -761,7 +762,7 @@ function App() {
       { label: actionWork.kept ? 'Unkeep artwork' : 'Keep artwork', action: () => { void run({ op: 'keep', work: actionWork.id, value: !actionWork.kept }); setOverlay(null) } },
       ...(['external', 'copy', 'save'] as const).map((op, i) => ({
         label: ['Open artwork on Pixiv', 'Copy artwork link', 'Save original artwork'][i],
-        action: () => { void run(op === 'save' ? { op, work: actionWork.id, page: selected?.page || 0 } : { op, work: actionWork.id }); setOverlay(null) }
+        action: () => { void (op === 'save' ? run({ op: 'save', work: actionWork.id, page: selected?.page || 0 }) : run({ op, work: actionWork.id })); setOverlay(null) }
       }))
     ] : [])
   ]
