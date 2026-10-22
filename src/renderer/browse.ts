@@ -56,6 +56,7 @@ export interface BrowseImageDemand {
 
 export interface BrowseState {
   deck: Deck | null
+  decks: Deck[]
   revision: number
   block: number
   pages: Record<number, WorkPage>
@@ -78,7 +79,7 @@ const keyOf = (deck: Deck) => [deck.id, deck.sort, Number(deck.adult), Number(de
 
 function emptyState(): BrowseState {
   return {
-    deck: null, revision: 0, block: 0, pages: {}, total: 0,
+    deck: null, decks: [], revision: 0, block: 0, pages: {}, total: 0,
     focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
     pendingFocus: null, scrollAnchor: null, reload: null, queryError: null,
     selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
@@ -137,8 +138,9 @@ export class BrowseSession {
   // Applies one snapshot to browse state. A revision change requests a view
   // measurement before reloading; a Deck/filter change starts a fresh window.
   reconcile(snapshot: Snapshot) {
-    this.decks = snapshot.decks
-    const deck = this.deckId ? snapshot.decks.find(item => item.id === this.deckId) ?? null : null
+    const decks = snapshot.decks
+    this.decks = decks
+    const deck = this.deckId ? decks.find(item => item.id === this.deckId) ?? null : null
     const revision = snapshot.revision
     const key = deck ? keyOf(deck) : ''
     const deckChanged = key !== this.deckKey
@@ -147,7 +149,7 @@ export class BrowseSession {
       this.deckKey = ''
       this.navGeneration++
       this.update({
-        deck: null, revision, block: 0, pages: {}, total: 0,
+        deck: null, decks, revision, block: 0, pages: {}, total: 0,
         focused: { index: 0, id: null }, pendingFocus: null,
         scrollAnchor: null, reload: null, queryError: null,
         selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
@@ -159,7 +161,7 @@ export class BrowseSession {
       this.deckKey = key
       this.lastLoadedRevision = revision
       this.update({
-        deck, revision, block: 0, pages: {}, total: deck.count,
+        deck, decks, revision, block: 0, pages: {}, total: deck.count,
         focused: { index: 0, id: null },
         pendingFocus: { index: 0 }, scrollAnchor: null, reload: null, queryError: null
       })
@@ -170,12 +172,12 @@ export class BrowseSession {
     if (revisionChanged) {
       this.reloadToken++
       this.deckKey = key
-      this.update({ deck, revision, reload: { token: this.reloadToken, revision: true } })
+      this.update({ deck, decks, revision, reload: { token: this.reloadToken, revision: true } })
       this.resolveSelection()
       return
     }
     this.deckKey = key
-    this.update({ deck, revision })
+    this.update({ deck, decks, revision })
   }
 
   open(deckId: string) {

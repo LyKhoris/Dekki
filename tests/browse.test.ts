@@ -297,6 +297,7 @@ test('one snapshot reconciliation feeds the same state to Grid and Detail', asyn
   session.reconcile(snapshot(2, deck('1', { count: 3 })))
   assert.deepEqual(session.getState().reload, { token: 1, revision: true })
   assert.equal(session.getState().deck?.count, 3)
+  assert.equal(session.getState().decks[0].id, '1')
   await tick()
   assert.equal(pages.pending.filter(request => request.request.limit === 1 && request.request.anchor === '2').length, 1)
 

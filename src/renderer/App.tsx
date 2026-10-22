@@ -77,7 +77,7 @@ function Actions({ work, page = 0, run }: { work: Work; page?: number; run: Run 
     {(['external', 'copy', 'save'] as const).map((op, index) => <button className="icon" key={op} aria-label={['Open on Pixiv', 'Copy link', 'Save original'][index]} title={['Open on Pixiv', 'Copy link', 'Save original'][index]} onClick={e => { e.stopPropagation(); void (op === 'save' ? run({ op: 'save', work: work.id, page }) : run({ op, work: work.id })) }}><Icon name={['external', 'link', 'download'][index]} /></button>)}
   </div>
 }
-function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: string) => void }) {
+function Search({ state, decks, run, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
@@ -129,7 +129,7 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
     {message && <p className="muted" role="status">{message}</p>}
     {suggestionPhase !== 'idle' && <p className="suggestion-status" role="status">{suggestionPhase === 'tags' ? 'Finding tags…' : 'Counting artworks…'}</p>}
     <div className="suggestions" aria-busy={suggestionPhase !== 'idle'}>{suggestions.map(s => <button key={s.tag} onClick={() => add(s.tag)}><span>{s.tag}</span><small title={s.count !== null ? 'Pixiv’s public illustration and manga total. Restricted artwork may differ.' : undefined}>{s.count === null ? suggestionPhase === 'counts' ? 'Counting…' : 'Count unavailable' : s.count.toLocaleString() + (s.count === 1 ? ' work' : ' works')}</small></button>)}</div>
-    {state.decks.some(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())) && <div className="suggestions"><h2>Your Decks</h2>{state.decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
+    {decks.some(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())) && <div className="suggestions"><h2>Your Decks</h2>{decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
     {!!state.recents.length && <div className="suggestions"><h2>Recent searches</h2>{state.recents.slice(0, 8).map(r => <button key={r} onClick={() => { setTags(r.split(' + ')); setText('') }}>{r}<small>Use tags</small></button>)}</div>}
   </>
 }
@@ -506,8 +506,8 @@ function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: bo
     </div>
   </EdgeGroup>
 }
-function Activity({ state, run, open, signIn }: { state: Snapshot; run: Run; open: (id: string) => void; signIn: () => void }) {
-  return <div className="activity-list">{!state.decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{state.decks.map(d => {
+function Activity({ state, decks, run, open, signIn }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void; signIn: () => void }) {
+  return <div className="activity-list">{!decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{decks.map(d => {
     const active = deckActive[d.state]
     const status = deckStatus[d.state]
     const coverage = coverageLabel[d.completeness]
@@ -605,7 +605,7 @@ function App() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t) }, [toast])
   useEffect(() => {
     if (deck || selected) return
-    const colors = state.decks.filter(d => {
+    const colors = browse.decks.filter(d => {
       const tile = document.querySelector<HTMLElement>(`[data-deck="${d.id}"]`)
       if (!tile) return false
       const r = tile.getBoundingClientRect()
@@ -614,7 +614,7 @@ function App() {
     if (!colors.length) { setAmbient('transparent'); return }
     const average = [0, 1, 2].map(i => Math.round(colors.reduce((sum, c) => sum + c[i], 0) / colors.length))
     setAmbient(`rgb(${average.join(' ')})`)
-  }, [deck, selected, state.decks])
+  }, [deck, selected, browse.decks])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -637,7 +637,7 @@ function App() {
     { label: 'Settings & Pixiv sign-in', action: () => setOverlay('settings') },
     { label: 'Activity', action: () => setOverlay('activity') },
     { label: 'Keyboard shortcuts', action: () => setOverlay('help') },
-    ...state.decks.map(d => ({ label: 'Open ' + d.name, action: () => open(d.id) })),
+    ...browse.decks.map(d => ({ label: 'Open ' + d.name, action: () => open(d.id) })),
     ...(actionWork ? [
       { label: actionWork.kept ? 'Unkeep artwork' : 'Keep artwork', action: () => { void run({ op: 'keep', work: actionWork.id, value: !actionWork.kept }); setOverlay(null) } },
       ...(['external', 'copy', 'save'] as const).map((op, i) => ({
@@ -672,10 +672,10 @@ function App() {
             const next = e.key === 'g' ? 0 : e.key === 'G' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + (['ArrowLeft', 'h'].includes(e.key) ? -1 : 1)))
             buttons[next]?.focus()
           }
-        }}>{state.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
+        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
           {d.cover && <Image id={d.cover} title="" />}<span className="tile-name">{d.name}</span>
         </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => setOverlay('search')} aria-label="Build a new Deck" whileHover={{ y: -3 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
-        {state.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
+        {browse.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
       </div> : <div className="home">
         <div className="signed-out">
           <h1>Sign in to Pixiv</h1>
@@ -688,8 +688,8 @@ function App() {
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} ambient={setAmbient} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : ''}>
         {overlay === 'login-error' && <div className="login-error"><p>{loginError}</p><div className="button-row"><button className="primary" onClick={() => { setOverlay(null); void run({ op: 'login', browser: false }) }}>Try again</button><button onClick={closeOverlay}>Close</button></div></div>}
-        {overlay === 'search' && (signedIn ? <Search state={state} run={run} open={open} /> : <div className="fallback"><p>Sign in to Pixiv to search for tags.</p><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in to Pixiv</button></div>)}
-        {overlay === 'activity' && <Activity state={state} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
+        {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} run={run} open={open} /> : <div className="fallback"><p>Sign in to Pixiv to search for tags.</p><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in to Pixiv</button></div>)}
+        {overlay === 'activity' && <Activity state={state} decks={browse.decks} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <div className="shortcuts">{[
           ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
