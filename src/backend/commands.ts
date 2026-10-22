@@ -3,7 +3,7 @@ import type { Pixiv } from './pixiv'
 import type { Crawler } from './crawler'
 import type { Images } from './images'
 import {
-  createDispatcher, type Command, type LibraryOperation, type OperationHandlers,
+  createDispatcher, type LibraryOperation, type OperationHandlers,
   type Request, type Result, type Suggestion
 } from '../shared/contract'
 
@@ -40,9 +40,9 @@ export function createLibraryAdapter(services: CommandServices) {
   return <K extends LibraryOperation>(request: Request<K>): Promise<Result<K>> => dispatch(request, services)
 }
 
-export function command(c: Extract<Command, { op: 'suggest' }>, services: Pick<CommandServices, 'api'>): Promise<Suggestion[]>
-export function command(c: Command, services: CommandServices): Promise<unknown>
-export async function command(c: Command, services: CommandServices | Pick<CommandServices, 'api'>): Promise<unknown> {
+export function command(c: Extract<Request<LibraryOperation>, { op: 'suggest' }>, services: Pick<CommandServices, 'api'>): Promise<Suggestion[]>
+export function command(c: Request<LibraryOperation>, services: CommandServices): Promise<unknown>
+export async function command(c: Request<LibraryOperation>, services: CommandServices | Pick<CommandServices, 'api'>): Promise<unknown> {
   if (!('store' in services) && c.op !== 'suggest') throw Error('Backend services unavailable')
   return createLibraryAdapter(services as CommandServices)(c)
 }
@@ -52,5 +52,3 @@ export function imageRequest(c: { work: string; page: number; kind: 'thumb' | 'f
   if (!/^\d+$/.test(c.work) || !Number.isInteger(c.page) || c.page < 0 || c.page > 10000 || !['thumb', 'full', 'original'].includes(c.kind)) throw Error('Invalid artwork request')
   return services.images.get(c.work, c.page, c.kind)
 }
-
-export type { Request, Result }

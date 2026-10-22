@@ -63,7 +63,6 @@ export type CommandFor<K extends Operation> = Omit<Request<K>, 'op'> & { op: K }
 // Compatibility alias for the public command/query test seam. It is derived
 // from the declaration above rather than kept as a second hand-written union.
 export type Command = Request<LibraryOperation>
-export type HostCommand = Request<HostOperation>
 
 export type Owner = 'library' | 'host'
 export interface OperationDefinition {

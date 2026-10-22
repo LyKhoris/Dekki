@@ -1,5 +1,5 @@
 import {
-  operations, validate, type Command, type HostHandlers, type HostOperation,
+  operations, validate, type HostHandlers, type HostOperation,
   type LibraryOperation, type Operation, type Request, type Result
 } from '../shared/contract'
 
@@ -25,6 +25,6 @@ export function createCommandRouter(dependencies: RouterDependencies) {
       const handler = dependencies.host[request.op as HostOperation] as unknown as (request: Request<Operation>) => Promise<Result<Operation>>
       return handler(request)
     }
-    return dependencies.send(request as Command)
+    return dependencies.send(request as Request<LibraryOperation>)
   }
 }
