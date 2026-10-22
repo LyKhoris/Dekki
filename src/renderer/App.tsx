@@ -311,7 +311,10 @@ function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; brows
     const el = container.current
     if (!target || !el || !browse.focusOwner) return
     const item = positioned.find(p => target.id ? p.work.id === target.id : p.index === target.index)
-    if (!item) return
+    if (!item) {
+      if (!total) { session.focusApplied(); el.focus({ preventScroll: true }) }
+      return
+    }
     if (item.y < el.scrollTop || item.y + item.height > el.scrollTop + el.clientHeight) {
       el.scrollTo({ top: Math.max(0, item.y - 80) })
     }

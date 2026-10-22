@@ -219,8 +219,9 @@ export class BrowseSession {
   // session decides whether the measurement is used and when it is released.
   reload(anchor: BrowseAnchor | null) {
     if (!this.state.deck) return
+    const revision = this.state.reload?.revision === true
     if (this.state.reload) this.update({ reload: null })
-    this.loadWindow(anchor)
+    this.loadWindow(anchor, revision || this.state.revision !== this.lastLoadedRevision)
   }
 
   retry() {
@@ -434,11 +435,11 @@ export class BrowseSession {
     return page.works[0]?.id ?? null
   }
 
-  private loadWindow(anchor: BrowseAnchor | null) {
+  private loadWindow(anchor: BrowseAnchor | null, revisionChanged = this.state.revision !== this.lastLoadedRevision) {
     const deck = this.state.deck
     if (!deck) return
     const token = ++this.loadGeneration
-    const changed = this.state.revision !== this.lastLoadedRevision
+    const changed = revisionChanged
     this.lastLoadedRevision = this.state.revision
     const identity = changed && this.state.focusOwner && !this.state.pendingFocus ? this.state.focused.id : null
     const block = this.state.block

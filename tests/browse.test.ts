@@ -216,6 +216,135 @@ test('Detail previous and next follow the current filtered order', async () => {
   assert.equal(session.getState().selection?.index, 1)
 })
 
+test('closing Detail returns focus to the displayed card, or the nearest anchor when it disappeared', async () => {
+  let works = [1, 2, 3, 4, 5].map(id => work(id))
+  const pages = pageSource(() => ({ works, revision: 1 }))
+  const session = createBrowseSession(pages.source)
+  session.reconcile(snapshot(1, deck()))
+  session.open('1')
+  await session.idle()
+
+  session.setFocusOwner(true)
+  session.focusWork(works[2], 2)
+  session.focusApplied()
+  session.openDetail(works[2], 2)
+  await session.idle()
+  session.navigate(1)
+  await session.idle()
+  assert.equal(session.getState().selection?.work.id, '4')
+
+  session.closeDetail()
+  assert.equal(session.getState().selection, null)
+  assert.deepEqual(session.getState().pendingFocus, { index: 3, id: '4' })
+  assert.equal(session.getState().focusOwner, true)
+
+  // The card displayed at close time leaves the filtered ranking before it is restored.
+  session.focusWork(works[4], 4)
+  session.focusApplied()
+  session.openDetail(works[4], 4)
+  await session.idle()
+  works = [1, 2, 3, 4].map(id => work(id))
+  session.reconcile(snapshot(2, deck('1', { count: 4 })))
+  session.reload({ id: '5', top: 80 })
+  await session.idle()
+  session.closeDetail()
+
+  assert.deepEqual(session.getState().pendingFocus, { index: 3, id: '4' })
+  assert.equal(session.getState().total, 4)
+})
+
+test('a confirmed Keep echoes through selection, focus and loaded cards from one owner', async () => {
+  let works = [1, 2, 3].map(id => work(id))
+  const pages = pageSource(() => ({ works, revision: 1 }))
+  const session = createBrowseSession(pages.source)
+  session.reconcile(snapshot(1, deck('1', { count: 3 })))
+  session.open('1')
+  await session.idle()
+
+  session.setFocusOwner(true)
+  session.focusWork(works[1], 1)
+  session.focusApplied()
+  session.openDetail(works[1], 1)
+  await session.idle()
+  const image = session.getState().image?.identity
+
+  works = works.map(item => item.id === '2' ? { ...item, kept: true } : item)
+  session.confirmKeep('2', true)
+  assert.equal(session.getState().selection?.work.kept, true)
+  assert.equal(session.getState().focusedWork?.kept, true)
+  assert.equal(session.getState().pages[0].works[1].kept, true)
+  assert.equal(session.getState().image?.identity, image)
+  await session.idle()
+  assert.equal(session.getState().selection?.work.kept, true)
+  assert.deepEqual(session.getState().selection?.index, 1)
+})
+
+test('one snapshot reconciliation feeds the same state to Grid and Detail', async () => {
+  let works = [1, 2, 3].map(id => work(id))
+  const pages = controlledSource(() => ({ works, revision: 1 }))
+  const session = createBrowseSession(pages.source)
+  session.reconcile(snapshot(1, deck('1', { count: 3 })))
+  session.open('1')
+  await pages.respond(request => request.limit === PAGE)
+  await session.idle()
+
+  session.setFocusOwner(true)
+  session.focusWork(works[1], 1)
+  session.focusApplied()
+  await openDetail(session, pages, works[1], 1)
+
+  works = [2, 3, 1].map(id => work(id))
+  session.reconcile(snapshot(2, deck('1', { count: 3 })))
+  assert.deepEqual(session.getState().reload, { token: 1, revision: true })
+  assert.equal(session.getState().deck?.count, 3)
+  await tick()
+  assert.equal(pages.pending.filter(request => request.request.limit === 1 && request.request.anchor === '2').length, 1)
+
+  session.reload({ id: '2', top: 24 })
+  await tick()
+  assert.ok(pages.at(request => request.limit === PAGE && request.anchor === '2'))
+
+  await pages.respond(request => request.limit === 1 && request.anchor === '2')
+  await pages.respond(request => request.limit === PAGE && request.anchor === '2')
+
+  const state = session.getState()
+  assert.equal(state.selection?.work.id, '2')
+  assert.equal(state.selection?.index, 0)
+  assert.equal(state.detailTotal, 3)
+  assert.deepEqual(state.focused, { index: 0, id: '2' })
+  assert.deepEqual(state.pages[0].works.map(item => item.id), ['2', '3', '1'])
+  assert.deepEqual(state.scrollAnchor, { id: '2', top: 24 })
+
+  // Re-applying the same snapshot does not produce a second reconciliation.
+  session.reconcile(snapshot(2, deck('1', { count: 3 })))
+  assert.equal(session.getState().reload, null)
+  await tick()
+  assert.equal(pages.pending.length, 0)
+})
+
+test('stale revision reads retry before the existing loading error is shown', async () => {
+  const works = [1, 2, 3].map(id => work(id))
+  const pages = controlledSource(() => ({ works, revision: 1 }))
+  const session = createBrowseSession(pages.source)
+  session.reconcile(snapshot(1, deck('1', { count: 3 })))
+  session.open('1')
+
+  await pages.fail(request => request.limit === PAGE, Error('STALE_REVISION'))
+  await pages.fail(request => request.limit === PAGE, Error('STALE_REVISION'))
+  await pages.respond(request => request.limit === PAGE)
+  await session.idle()
+  assert.equal(session.getState().queryError, null)
+  assert.equal(session.getState().pages[0].works.length, 3)
+
+  session.reconcile(snapshot(2, deck('1', { count: 3 })))
+  session.reload(null)
+  await pages.fail(request => request.limit === PAGE, Error('STALE_REVISION'))
+  await pages.fail(request => request.limit === PAGE, Error('STALE_REVISION'))
+  await pages.fail(request => request.limit === PAGE, Error('STALE_REVISION'))
+  assert.equal(session.getState().queryError, 'This Deck is changing. Try loading its latest view again.')
+  assert.equal(session.getState().pages[0].works.length, 3)
+})
+
 test('manga page navigation is separate from Work navigation and superseded image demands cannot win', async () => {
   const pages = controlledSource(() => ({ works: [work(1), work(2)], revision: 4 }))
   const session = createBrowseSession(pages.source)
