@@ -1,4 +1,7 @@
 export type Sort = 'popular' | 'newest' | 'oldest' | 'views' | 'custom'
+export type DeckState = 'queued' | 'running' | 'backoff' | 'paused' | 'needs-login' | 'error' | 'idle'
+export type Completeness = 'Indexing' | 'Complete' | 'Partial'
+export type Freshness = 'unchecked' | 'checking' | 'current' | 'stale'
 export interface Preferences {
   cacheGiB: number
   effects: 'auto' | 'low' | 'full'
@@ -8,9 +11,9 @@ export interface Preferences {
 export const defaults: Preferences = { cacheGiB: 2, effects: 'auto', reducedMotion: false, defaultSort: 'popular' }
 export interface Deck {
   id: string; name: string; tags: string[]; count: number; cover: string | null; palette: string | null
-  freshness: 'unchecked' | 'checking' | 'current' | 'stale'; lastChecked: number | null
-  completeness: 'Indexing' | 'Complete' | 'Partial'
-  state: string; reason: string | null; sort: Sort; adult: boolean; kept: boolean
+  freshness: Freshness; lastChecked: number | null
+  completeness: Completeness
+  state: DeckState; reason: string | null; sort: Sort; adult: boolean; kept: boolean
   lastViewed: number; newCount: number; downloadState: string; downloadError: string | null; downloaded: number; downloadTotal: number
 }
 export interface Work {

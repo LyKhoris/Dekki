@@ -20,14 +20,14 @@ export async function command(c: Command, services: CommandServices | Pick<Comma
     case 'works':
       if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
       return store.works(c.deck, c.offset, c.limit, c.anchor)
-    case 'view': store.view(c.deck); crawler.refresh(c.deck, true); break
+    case 'view': crawler.lifecycle.open(c.deck); crawler.wake(); break
     case 'filters': store.filters(c.deck, c.sort, c.adult, c.kept); break
     case 'keep':
       store.keep(c.work, c.value)
       if (!c.value) { await images.evict().finally(changed); return null }
       break
     case 'reorder': store.reorder(c.deck, c.work, c.before); break
-    case 'job': crawler.action(c.deck, c.action); break
+    case 'job': crawler.lifecycle.act(c.deck, c.action); crawler.wake(); break
     case 'download': await images.download(c.deck, c.action === 'start'); break
   }
   changed()

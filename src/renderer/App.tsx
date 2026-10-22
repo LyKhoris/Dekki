@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import type { Command, HostCommand, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort } from '../shared/contract'
+import type { Command, HostCommand, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
 import { defaults, sorts } from '../shared/contract'
 
 const art = (id: string, kind = 'thumb', page = 0) => `artwork://image/${id}/${kind}/${page}`
 const initial: Snapshot = { revision: 0, decks: [], preferences: defaults, recents: [], session: 'Starting library…' }
 const labels: Record<Sort, string> = { popular: 'Popular', newest: 'Newest', oldest: 'Oldest', views: 'Views', custom: 'Custom' }
+const deckStatus: Record<DeckState, string> = { running: 'Indexing', queued: 'Waiting to index', backoff: 'Waiting to retry automatically', paused: 'Paused', 'needs-login': 'Sign in to continue', error: 'Needs attention', idle: '' }
+const deckActive: Record<DeckState, boolean> = { running: true, queued: true, backoff: true, paused: false, 'needs-login': false, error: false, idle: false }
+const coverageLabel: Record<Completeness, string> = { Complete: 'Index complete', Partial: 'Partial index', Indexing: 'Index incomplete' }
+const freshnessLabel: Record<Exclude<Freshness, 'checking'>, string> = { current: 'Up to date', stale: 'Update pending', unchecked: 'Not checked yet' }
 function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
     check: <path d="m5 12 4 4 10-10" />, sort: <><path d="M4 6h16M4 12h11M4 18h6" /></>, filters: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="currentColor" /><circle cx="15" cy="17" r="2" fill="currentColor" /></>, activity: <path d="M3 12h4l3-7 4 14 3-7h4" />, forward: <path d="m10 6 6 6-6 6" />,
@@ -625,10 +629,10 @@ function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: bo
 }
 function Activity({ state, run, open, signIn }: { state: Snapshot; run: Run; open: (id: string) => void; signIn: () => void }) {
   return <div className="activity-list">{!state.decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{state.decks.map(d => {
-    const active = ['running', 'queued', 'backoff'].includes(d.state)
-    const status = d.state === 'running' ? 'Indexing' : d.state === 'queued' ? 'Waiting to index' : d.state === 'backoff' ? 'Waiting to retry automatically' : d.state === 'paused' ? 'Paused' : d.state === 'needs-login' ? 'Sign in to continue' : d.state === 'error' ? 'Needs attention' : ''
-    const coverage = d.completeness === 'Complete' ? 'Index complete' : d.completeness === 'Partial' ? 'Partial index' : 'Index incomplete'
-    const freshness = d.freshness === 'current' ? 'Up to date' : d.freshness === 'checking' ? (d.state === 'running' || d.state === 'queued' ? 'Checking for new work' : 'Update pending') : d.freshness === 'stale' ? 'Update pending' : 'Not checked yet'
+    const active = deckActive[d.state]
+    const status = deckStatus[d.state]
+    const coverage = coverageLabel[d.completeness]
+    const freshness = d.freshness === 'checking' ? (d.state === 'running' || d.state === 'queued' ? 'Checking for new work' : 'Update pending') : freshnessLabel[d.freshness]
     return <section key={d.id}>
       <div className="activity-summary"><button className="activity-deck" onClick={() => open(d.id)}>{d.name}<Icon name="forward" /></button><p>{d.count.toLocaleString()} works{d.newCount > 0 && <span>{d.newCount.toLocaleString()} new</span>}</p><p className="activity-progress"><span>{coverage}</span><span title={d.lastChecked ? 'Last checked ' + new Date(d.lastChecked).toLocaleString() : undefined}>{freshness}</span></p></div>
       <div className="activity-state">{status && <span className={'activity-status ' + (active ? 'working' : '')}>{status}</span>}
@@ -667,7 +671,7 @@ function App() {
   const low = state.preferences.effects === 'low' || (state.preferences.effects === 'auto' && navigator.hardwareConcurrency <= 4)
   const deck = state.decks.find(d => d.id === deckId)
   const signedIn = state.session === 'Signed in'
-  const deckFailure = deck?.reason && ['error', 'needs-login'].includes(deck.state) ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
+  const deckFailure = deck?.reason && (deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
   const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
   const visibleError = error || deckError
   const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }

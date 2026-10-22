@@ -1,8 +1,7 @@
 import Database from 'better-sqlite3'
-import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { defaults, type Deck, type Preferences, type Sort, type WorkPage } from '../shared/contract'
+import { defaults, type Completeness, type Deck, type DeckState, type Freshness, type Preferences, type Sort, type WorkPage } from '../shared/contract'
 
 const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
 
@@ -84,8 +83,6 @@ export class Store {
         INSERT INTO account_backoff VALUES (1,0);
         PRAGMA user_version = 5;`)
     })()
-    this.db.prepare("UPDATE decks SET freshness='stale' WHERE freshness='checking'").run()
-    this.db.prepare("UPDATE decks SET state='queued' WHERE state='running'").run()
     this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
   backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }
@@ -106,10 +103,11 @@ export class Store {
       (SELECT count(*) FROM manifest f JOIN cache c ON c.work=f.work AND c.page=f.page AND c.kind=f.kind WHERE f.deck=d.id) AS downloaded,
       (SELECT count(*) FROM manifest WHERE deck=d.id) AS downloadTotal
       FROM decks d ORDER BY d.last_viewed DESC,d.id
-    `).all() as any[]).map(d => ({
+    `).all() as any[]).map((d): Deck => ({
       palette: d.cover ? (this.db.prepare('SELECT palette FROM works WHERE id=?').get(d.cover) as any)?.palette || null : null,
       id: d.id, name: d.name, tags: JSON.parse(d.tags), count: d.count, cover: d.cover,
-      completeness: d.completeness, freshness: d.freshness, lastChecked: d.last_checked, state: d.state, reason: d.reason, sort: d.sort,
+      completeness: d.completeness as Completeness, freshness: d.freshness as Freshness, lastChecked: d.last_checked,
+      state: d.state as DeckState, reason: d.reason, sort: d.sort as Sort,
       adult: !!d.adult, kept: !!d.kept, lastViewed: d.last_viewed, newCount: d.newCount,
       downloadState: d.download_state, downloadError: d.download_error, downloaded: d.downloaded, downloadTotal: d.downloadTotal
     }))
@@ -119,30 +117,11 @@ export class Store {
     if (!row) throw Error('Deck no longer exists')
     return row
   }
-  create(tags: string[]): string {
-    const normalized = [...new Set(tags.map(t => t.trim()).filter(Boolean))].sort()
-    const identity = JSON.stringify(normalized)
-    const existing = this.db.prepare('SELECT id FROM decks WHERE identity=?').get(identity) as { id: string } | undefined
-    if (existing) return existing.id
-    const id = randomUUID()
-    this.db.prepare('INSERT INTO decks(id,identity,name,tags,sort) VALUES (?,?,?,?,?)')
-      .run(id, identity, normalized.join(' + '), identity, this.preferences().defaultSort)
-    this.addWindow(id, '1970-01-01', new Date().toISOString().slice(0, 10))
-    return id
-  }
-  addWindow(deck: string, start: string, end: string, kind = 'history') {
-    this.db.prepare('INSERT INTO windows(id,deck,start,end,kind) VALUES (?,?,?,?,?)').run(randomUUID(), deck, start, end, kind)
-  }
   recent(tags: string[]) {
     this.db.prepare('INSERT INTO recents VALUES (?,?) ON CONFLICT(query) DO UPDATE SET used=excluded.used').run(tags.join(' + '), Date.now())
     this.db.prepare('DELETE FROM recents WHERE query NOT IN (SELECT query FROM recents ORDER BY used DESC LIMIT 30)').run()
   }
   recents(): string[] { return (this.db.prepare('SELECT query FROM recents ORDER BY used DESC LIMIT 30').all() as any[]).map(r => r.query) }
-  view(id: string) {
-    const d = this.deck(id)
-    this.db.prepare('UPDATE decks SET visit_cutoff=?,last_viewed=? WHERE id=?').run(d.last_viewed, Date.now(), id)
-    this.revision++
-  }
   filters(id: string, sort: Sort, adult: boolean, kept: boolean) {
     this.db.transaction(() => {
       const previous = this.deck(id).sort as Sort
@@ -188,33 +167,6 @@ export class Store {
       const update = this.db.prepare('UPDATE membership SET position=? WHERE deck=? AND work=?')
       ids.forEach((id, index) => update.run(index, deck, id))
       this.db.prepare("UPDATE decks SET sort='custom' WHERE id=?").run(deck)
-    })()
-    this.revision++
-  }
-  commitPage(deck: string, window: string, works: any[], next: number | null) {
-    this.db.transaction(() => {
-      let position = (this.db.prepare('SELECT coalesce(max(position),-1) AS n FROM membership WHERE deck=?').get(deck) as any).n + 1
-      for (const w of works) {
-        // Ugoira animation is outside the illustrations/manga release.
-        if (w.type !== 'illust' && w.type !== 'manga') continue
-        if (!Number.isSafeInteger(w.id) || !w.user || !Array.isArray(w.tags) || !w.image_urls || !w.create_date) throw Error('Pixiv returned an unsupported artwork')
-        const id = String(w.id)
-        const pages = w.meta_pages?.length ? w.meta_pages.map((p: any) => p.image_urls) : [{ ...w.image_urls, original: w.meta_single_page?.original_image_url || '' }]
-        this.db.prepare(`INSERT INTO works(id,title,artist,tags,width,height,bookmarks,views,date,pages,adult) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET title=excluded.title,artist=excluded.artist,tags=excluded.tags,bookmarks=excluded.bookmarks,views=excluded.views,width=excluded.width,height=excluded.height,date=excluded.date,pages=excluded.pages,adult=excluded.adult`)
-          .run(id, w.title, w.user.name, JSON.stringify(w.tags.map((t: any) => t.name)), w.width, w.height, w.total_bookmarks, w.total_view, w.create_date, pages.length, Number(w.x_restrict > 0))
-        pages.forEach((p: any, page: number) => {
-          const previous = this.db.prepare('SELECT original FROM pages WHERE work=? AND page=?').get(id, page) as any
-          if (previous && previous.original !== p.original) this.db.prepare("UPDATE decks SET download_state='paused',download_error='An original changed. Resume to update the download.' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(id)
-          this.db.prepare('INSERT INTO pages VALUES (?,?,?,?,?) ON CONFLICT(work,page) DO UPDATE SET thumb=excluded.thumb,full=excluded.full,original=excluded.original')
-          .run(id, page, p.medium || p.large, p.large || p.original, p.original || '')
-        })
-        this.db.prepare('DELETE FROM pages WHERE work=? AND page>=?').run(id, pages.length)
-        this.db.prepare("INSERT OR IGNORE INTO image_jobs(work) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM cache WHERE work=? AND kind='thumb' AND page=0)").run(id, id)
-        const added = this.db.prepare('INSERT OR IGNORE INTO membership VALUES (?,?,?,?)').run(deck, id, Date.now(), position++)
-        if (added.changes) this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'paused' ELSE download_state END WHERE id=?").run(deck)
-      }
-      this.db.prepare('UPDATE windows SET offset=?, status=?, attempts=0, retry_at=0 WHERE id=?').run(next ?? 0, next === null ? 'done' : 'pending', window)
     })()
     this.revision++
   }
