@@ -55,13 +55,11 @@ export interface HostOperations {
 }
 export type LibraryOperation = keyof LibraryOperations
 export type HostOperation = keyof HostOperations
-export type Operation = LibraryOperation | HostOperation
-export type Request<K extends Operation> = K extends LibraryOperation
-  ? LibraryOperations[K]['request']
-  : K extends HostOperation ? HostOperations[K]['request'] : never
-export type Result<K extends Operation> = K extends LibraryOperation
-  ? LibraryOperations[K]['result']
-  : K extends HostOperation ? HostOperations[K]['result'] : never
+export interface Operations extends LibraryOperations, HostOperations {}
+export type Operation = keyof Operations
+export type Request<K extends Operation> = Operations[K]['request']
+export type Result<K extends Operation> = Operations[K]['result']
+export type CommandFor<K extends Operation> = Omit<Request<K>, 'op'> & { op: K }
 // Compatibility alias for the public command/query test seam. It is derived
 // from the declaration above rather than kept as a second hand-written union.
 export type Command = Request<LibraryOperation>
@@ -150,7 +148,7 @@ export function createDispatcher<C, T extends Operation>(handlers: OperationHand
   return async function dispatch<K extends T>(request: Request<K>, context: C): Promise<Result<K>> {
     validate(request)
     if (!Object.prototype.hasOwnProperty.call(handlers, request.op)) throw Error('Unknown operation')
-    const handler = handlers[request.op as T] as OperationHandler<C, K>
+    const handler = handlers[request.op as T] as unknown as OperationHandler<C, K>
     return handler(request, context)
   }
 }
@@ -221,6 +219,6 @@ export function validateWorkerMessage(value: unknown): asserts value is WorkerMe
 }
 
 export interface Bridge {
-  command<K extends Operation>(command: Request<K>): Promise<Result<K>>
+  command<K extends Operation>(command: CommandFor<K>): Promise<Result<K>>
   subscribe(listener: (event: Change) => void): () => void
 }

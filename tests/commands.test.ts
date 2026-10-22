@@ -71,6 +71,26 @@ test('the adapter validates through the same declaration before routing', async 
   assert.deepEqual(app.calls, [])
 })
 
+test('the in-memory adapter propagates each library operation failure', async () => {
+  const fail = () => { throw Error('service failed') }
+  const services = {
+    store: { revision: 1, decks: fail, preferences: fail, recents: fail, setPreferences: fail, works: fail, view: fail, filters: fail, keep: fail, reorder: fail },
+    api: { session: 'Signed out', suggest: async () => fail() },
+    crawler: { first: async () => fail(), refresh: fail, action: fail },
+    images: { evict: async () => fail(), download: async () => fail() },
+    changed: () => {},
+  } as unknown as CommandServices
+  const adapter = createLibraryAdapter(services)
+  const requests: Request<LibraryOperation>[] = [
+    { op: 'snapshot' }, { op: 'preferences', value: defaults }, { op: 'search', tags: ['example'] },
+    { op: 'suggest', text: 'example' }, { op: 'works', deck: '1', offset: 0, limit: 20 },
+    { op: 'view', deck: '1' }, { op: 'filters', deck: '1', sort: 'popular', adult: false, kept: false },
+    { op: 'keep', work: '1', value: true }, { op: 'reorder', deck: '1', work: '1', before: null },
+    { op: 'job', deck: '1', action: 'pause' }, { op: 'download', deck: '1', action: 'start' }
+  ]
+  for (const request of requests) await assert.rejects(adapter(request), /service failed/)
+})
+
 test('the public command seam delegates to the declared dispatcher', async () => {
   const app = memory()
   assert.deepEqual(await command({ op: 'search', tags: ['example'] }, app.services) as { deck: string }, { deck: 'deck-1' })
