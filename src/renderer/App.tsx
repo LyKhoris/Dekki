@@ -525,7 +525,7 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
       if (['ArrowUp', 'k'].includes(e.key)) { setPage(p => Math.max(0, p - 1)) }
       if (e.key === 'Escape') exit()
       if (e.key === 'Tab') {
-        const buttons = Array.from(card.current!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
+        const buttons = Array.from(card.current!.closest('.viewer')!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
         const i = buttons.indexOf(document.activeElement as HTMLElement)
         if (e.shiftKey && i <= 0) { e.preventDefault(); buttons.at(-1)?.focus() }
         else if (!e.shiftKey && i === buttons.length - 1) { e.preventDefault(); buttons[0]?.focus() }
