@@ -202,3 +202,29 @@ test('startup queues a Deck left running and turns its checking freshness stale'
     app.close()
   }
 })
+
+test('repeated opens use the previous visit as the cutoff without double-counting new arrivals', async () => {
+  let calls = 0
+  const app = await library(() => {
+    calls++
+    if (calls === 1) return page([1])
+    return page([1, 2])
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'view', deck })
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
+    assert.equal((await app.snapshot()).decks[0]!.newCount, 0, 'a first visit has no earlier cutoff')
+    await app.run({ op: 'view', deck })
+    await until(async () => (await app.snapshot()).decks[0]!.newCount === 1)
+    let works = await app.run({ op: 'works', deck, offset: 0, limit: 20 }) as { works: { id: string; isNew: boolean }[] }
+    assert.deepEqual(works.works.filter(w => w.isNew).map(w => w.id), ['2'])
+    await app.run({ op: 'view', deck })
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
+    const d = (await app.snapshot()).decks[0]!
+    assert.equal(d.newCount, 0, 'reopening without arrivals does not repeat the previous count')
+    works = await app.run({ op: 'works', deck, offset: 0, limit: 20 }) as { works: { id: string; isNew: boolean }[] }
+    assert.deepEqual(works.works.filter(w => w.isNew).map(w => w.id), [])
+    assert.equal((await app.snapshot()).decks[0]!.count, 2)
+  } finally { app.close() }
+})
