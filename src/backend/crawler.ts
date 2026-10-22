@@ -1,20 +1,24 @@
 import { Store } from './store'
 import { Pixiv, RemoteError } from './pixiv'
+import { DeckLifecycle } from './lifecycle'
 
 export class Crawler {
   private busy = false
   private stopped = false
   private timer: ReturnType<typeof setTimeout> | undefined
-  constructor(private store: Store, private api: Pixiv, private changed: () => void, private thumbs: (ids: string[]) => void) {}
+  readonly lifecycle: DeckLifecycle
+  constructor(private store: Store, private api: Pixiv, private changed: () => void, private thumbs: (ids: string[]) => void, lifecycle?: DeckLifecycle) {
+    this.lifecycle = lifecycle ?? new DeckLifecycle(store, changed)
+  }
   wake() {
     if (this.stopped || this.busy) return
     clearTimeout(this.timer)
     this.timer = setTimeout(() => void this.tick(), 100)
   }
   async first(tags: string[]) {
-    const normalized = [...new Set(tags.map(t => t.trim()))].sort()
-    const existing = this.store.db.prepare('SELECT id FROM decks WHERE identity=?').get(JSON.stringify(normalized)) as any
-    if (existing) { this.refresh(existing.id, true); return existing.id as string }
+    const existing = this.lifecycle.find(tags)
+    if (existing) { this.refresh(existing, true); return existing }
+    const normalized = this.lifecycle.normalize(tags)
     const end = new Date().toISOString().slice(0, 10)
     const page = await this.api.search(normalized, '1970-01-01', end)
     if (!page.works.length) throw Error('No artworks match these tags. No empty Deck was saved.')
@@ -23,10 +27,9 @@ export class Crawler {
     }
     let id = ''
     this.store.db.transaction(() => {
-      id = this.store.create(normalized)
+      id = this.lifecycle.create(normalized)
       const w = this.store.db.prepare('SELECT id FROM windows WHERE deck=?').get(id) as any
       this.store.commitPage(id, w.id, page.works, page.next)
-      this.store.recent(normalized)
       if (page.next === null) this.store.db.prepare("UPDATE decks SET state='idle',completeness='Complete',freshness='current',last_checked=? WHERE id=?").run(Date.now(), id)
     })()
     this.thumbs(page.works.filter((w: any) => w.x_restrict === 0).map((w: any) => String(w.id)))

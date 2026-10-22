@@ -119,17 +119,6 @@ export class Store {
     if (!row) throw Error('Deck no longer exists')
     return row
   }
-  create(tags: string[]): string {
-    const normalized = [...new Set(tags.map(t => t.trim()).filter(Boolean))].sort()
-    const identity = JSON.stringify(normalized)
-    const existing = this.db.prepare('SELECT id FROM decks WHERE identity=?').get(identity) as { id: string } | undefined
-    if (existing) return existing.id
-    const id = randomUUID()
-    this.db.prepare('INSERT INTO decks(id,identity,name,tags,sort) VALUES (?,?,?,?,?)')
-      .run(id, identity, normalized.join(' + '), identity, this.preferences().defaultSort)
-    this.addWindow(id, '1970-01-01', new Date().toISOString().slice(0, 10))
-    return id
-  }
   addWindow(deck: string, start: string, end: string, kind = 'history') {
     this.db.prepare('INSERT INTO windows(id,deck,start,end,kind) VALUES (?,?,?,?,?)').run(randomUUID(), deck, start, end, kind)
   }
