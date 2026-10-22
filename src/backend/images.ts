@@ -16,7 +16,8 @@ const imageIO: ImageIO = {
   fetch: (...args) => fetch(...args), unlink,
   palette: async file => { const { dominant } = await sharp(file).stats(); return `rgb(${dominant.r} ${dominant.g} ${dominant.b})` }
 }
-sharp.cache({ memory: 24, files: 8, items: 32 })
+// Cached file handles prevent artwork replacement/removal on Windows.
+sharp.cache({ memory: 24, files: 0, items: 32 })
 sharp.concurrency(1)
 export class Images {
   private active = 0
@@ -153,7 +154,11 @@ export class Images {
       return target
     } catch (error) {
       await this.io.unlink(temporary).catch(() => {})
-      if (['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) {
+      const failure = error as NodeJS.ErrnoException
+      // Windows reports ENOENT when a cache parent is a file, as well as
+      // when it was removed. Only destination-file failures are storage errors.
+      const missingDestination = failure.code === 'ENOENT' && (failure.path === temporary || failure.path === target)
+      if (missingDestination || ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes(failure.code || '')) {
         const message = 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.'
         this.reportStorage(message)
         throw Error(message)
