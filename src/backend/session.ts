@@ -9,7 +9,7 @@ export async function restoreSession({ store, api, crawler, changed }: SessionSe
   await api.restore().then(restored => { if (restored && !closing()) resumeLoginBlocked(store) }).catch((error: Error) => {
     // An unreachable token endpoint is temporary, not evidence that credentials
     // expired. Let the durable crawler retry restoration after its backoff.
-    if (error instanceof RemoteError && error.kind === 'offline' && !closing()) resumeLoginBlocked(store)
+    if (error instanceof RemoteError && (error.kind === 'offline' || error.kind === 'throttle') && !closing()) resumeLoginBlocked(store)
     api.session = error.message; changed()
   }).finally(() => {
     if (closing()) return
