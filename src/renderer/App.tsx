@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
+import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
 import { defaults, sorts } from '../shared/contract'
+import { createBrowseSession, PAGE, type BrowseState, type BrowseSession } from './browse'
 
 const art = (id: string, kind = 'thumb', page = 0) => `artwork://image/${id}/${kind}/${page}`
 const initial: Snapshot = { revision: 0, decks: [], preferences: defaults, recents: [], session: 'Starting library…' }
@@ -76,7 +77,7 @@ function Actions({ work, page = 0, run }: { work: Work; page?: number; run: Run 
     {(['external', 'copy', 'save'] as const).map((op, index) => <button className="icon" key={op} aria-label={['Open on Pixiv', 'Copy link', 'Save original'][index]} title={['Open on Pixiv', 'Copy link', 'Save original'][index]} onClick={e => { e.stopPropagation(); void (op === 'save' ? run({ op: 'save', work: work.id, page }) : run({ op, work: work.id })) }}><Icon name={['external', 'link', 'download'][index]} /></button>)}
   </div>
 }
-function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: string) => void }) {
+function Search({ state, decks, run, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
@@ -128,7 +129,7 @@ function Search({ state, run, open }: { state: Snapshot; run: Run; open: (id: st
     {message && <p className="muted" role="status">{message}</p>}
     {suggestionPhase !== 'idle' && <p className="suggestion-status" role="status">{suggestionPhase === 'tags' ? 'Finding tags…' : 'Counting artworks…'}</p>}
     <div className="suggestions" aria-busy={suggestionPhase !== 'idle'}>{suggestions.map(s => <button key={s.tag} onClick={() => add(s.tag)}><span>{s.tag}</span><small title={s.count !== null ? 'Pixiv’s public illustration and manga total. Restricted artwork may differ.' : undefined}>{s.count === null ? suggestionPhase === 'counts' ? 'Counting…' : 'Count unavailable' : s.count.toLocaleString() + (s.count === 1 ? ' work' : ' works')}</small></button>)}</div>
-    {state.decks.some(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())) && <div className="suggestions"><h2>Your Decks</h2>{state.decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
+    {decks.some(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())) && <div className="suggestions"><h2>Your Decks</h2>{decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
     {!!state.recents.length && <div className="suggestions"><h2>Recent searches</h2>{state.recents.slice(0, 8).map(r => <button key={r} onClick={() => { setTags(r.split(' + ')); setText('') }}>{r}<small>Use tags</small></button>)}</div>}
   </>
 }
@@ -196,25 +197,16 @@ function Settings({ state, run }: { state: Snapshot; run: Run }) {
   </div>
 }
 interface Positioned { work: Work; index: number; x: number; y: number; width: number; height: number }
-const PAGE = 60
-function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; revision: number; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; ambient: (color: string) => void; onFocused: (work: Work) => void }) {
+function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; browse: BrowseState; session: BrowseSession; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; ambient: (color: string) => void }) {
   const container = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState({ width: 1200, height: 800, scroll: 0 })
-  const [pages, setPages] = useState<Record<number, WorkPage>>({})
-  const [total, setTotal] = useState(deck.count)
   const [context, setContext] = useState<{ work: Work; index: number } | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
-  const [focused, setFocused] = useState(0)
   const [dealing, setDealing] = useState(true)
-  const [queryError, setQueryError] = useState<string | null>(null)
-  const [retry, setRetry] = useState(0)
-  const focusedId = useRef<string | null>(null)
-  const ownsFocus = useRef(false)
-  const pendingFocus = useRef<{ index: number; id?: string } | null>({ index: 0 })
+  const pages = browse.pages
+  const total = browse.total
+  const focused = browse.focused.index
   const heights = useRef(new Map<number, number>())
-  const generation = useRef(0)
-  const priorRevision = useRef(revision)
-  const pendingAnchor = useRef<{ id: string; top: number } | null>(null)
   const columns = Math.max(2, Math.floor(viewport.width / 250))
   const cardWidth = (viewport.width - 16 * (columns + 1)) / columns
   const estimate = Math.ceil(PAGE / columns) * (cardWidth * 1.25 + 16)
@@ -246,80 +238,39 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
     el.addEventListener('scroll', scroll, { passive: true })
     return () => { resize.disconnect(); el.removeEventListener('scroll', scroll) }
   }, [])
+  useEffect(() => { session.setBlock(block) }, [block, session])
   useEffect(() => {
-    generation.current++; heights.current.clear(); pendingAnchor.current = null
-    focusedId.current = null; pendingFocus.current = { index: 0 }
-    setPages({}); setFocused(0); setTotal(deck.count); setQueryError(null)
+    heights.current.clear()
     container.current?.scrollTo(0, 0)
     setViewport(v => ({ ...v, scroll: 0 }))
   }, [deck.id, deck.sort, deck.adult, deck.kept])
   useEffect(() => {
     const el = container.current!
     const releaseFocus = (event: Event) => {
-      if (event.target instanceof Node && !el.contains(event.target)) {
-        ownsFocus.current = false
-        pendingFocus.current = null
-      }
+      if (event.target instanceof Node && !el.contains(event.target)) session.setFocusOwner(false)
     }
     document.addEventListener('focusin', releaseFocus)
     document.addEventListener('pointerdown', releaseFocus)
     // Opening a Deck provides a keyboard entry point without taking focus from a dialog.
     if (!document.querySelector('[role="dialog"]')) {
-      ownsFocus.current = true
+      session.setFocusOwner(true)
       el.focus({ preventScroll: true })
     }
     return () => {
       document.removeEventListener('focusin', releaseFocus)
       document.removeEventListener('pointerdown', releaseFocus)
     }
-  }, [deck.id])
+  }, [deck.id, session])
   useEffect(() => {
-    const token = ++generation.current
-    let canceled = false
+    const reload = browse.reload
+    if (!reload) return
     const el = container.current!
-    const changed = priorRevision.current !== revision
-    priorRevision.current = revision
-    const visible = changed ? Array.from(el.querySelectorAll<HTMLElement>('[data-work]')).find(node => {
+    const visible = reload.revision ? Array.from(el.querySelectorAll<HTMLElement>('[data-work]')).find(node => {
       const rect = node.getBoundingClientRect()
       return rect.top >= -20 && rect.top < el.clientHeight
     }) : undefined
-    const anchor = visible ? { id: visible.dataset.work!, top: visible.getBoundingClientRect().top } : null
-    const current = () => !canceled && generation.current === token
-    void (async () => {
-      // A revision race invalidates the whole window. Retry reads only, at most twice.
-      for (let attempt = 0; attempt < 3 && current(); attempt++) {
-        try {
-          const identity = changed && ownsFocus.current && !pendingFocus.current ? focusedId.current : null
-          const first = await window.dekki.command({ op: 'works', deck: deck.id, offset: block * PAGE, limit: PAGE, ...((identity || anchor) ? { anchor: identity || anchor!.id } : {}) })
-          if (!current()) return
-          const base = Math.floor(first.offset / PAGE)
-          const entries: [number, WorkPage][] = [[base, first]]
-          for (const n of [base - 1, base + 1]) {
-            if (n < 0 || n * PAGE >= first.total) continue
-            const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: n * PAGE, limit: PAGE, revision: first.revision })
-            if (!current()) return
-            entries.push([n, result])
-          }
-          if (anchor) pendingAnchor.current = anchor
-          if (identity) {
-            const local = first.works.findIndex(work => work.id === identity)
-            const index = local < 0 ? Math.min(focused, Math.max(0, first.total - 1)) : first.offset + local
-            pendingFocus.current = { index, ...(local < 0 ? {} : { id: identity }) }
-            setFocused(index)
-          }
-          setPages(Object.fromEntries(entries)); setTotal(first.total); setQueryError(null)
-          return
-        } catch (error) {
-          if (!current()) return
-          const stale = String(error).includes('STALE_REVISION')
-          if (stale && attempt < 2) continue
-          setQueryError(stale ? 'This Deck is changing. Try loading its latest view again.' : 'Could not load this Deck. Your artwork and saved order are unchanged.')
-          return
-        }
-      }
-    })()
-    return () => { canceled = true }
-  }, [block, revision, deck.id, deck.sort, deck.adult, deck.kept, retry])
+    session.reload(visible ? { id: visible.dataset.work!, top: visible.getBoundingClientRect().top } : null)
+  }, [browse.reload?.token, session])
   const positioned: Positioned[] = []
   for (const [key, page] of Object.entries(pages).sort((a, b) => Number(a[0]) - Number(b[0]))) {
     const n = Number(key), columnHeights = Array(columns).fill(0) as number[]
@@ -333,13 +284,12 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
     heights.current.set(n, Math.max(...columnHeights))
   }
   useEffect(() => {
-    const anchor = pendingAnchor.current
-    if (anchor) {
-      pendingAnchor.current = null
-      const node = container.current?.querySelector<HTMLElement>(`[data-work="${anchor.id}"]`)
-      if (node) container.current!.scrollTop += node.getBoundingClientRect().top - anchor.top
-    }
-  }, [pages])
+    const anchor = browse.scrollAnchor
+    if (!anchor) return
+    const node = container.current?.querySelector<HTMLElement>(`[data-work="${anchor.id}"]`)
+    if (node) container.current!.scrollTop += node.getBoundingClientRect().top - anchor.top
+    session.anchorApplied()
+  }, [browse.pages, browse.scrollAnchor, session])
   useEffect(() => {
     const color = positioned.find(p => p.y + p.height >= viewport.scroll && p.work.palette)?.work.palette
     if (!color) return
@@ -349,36 +299,38 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
   const moveFocus = (index: number) => {
     if (!total) return
     const next = Math.max(0, Math.min(total - 1, index))
-    ownsFocus.current = true
-    pendingFocus.current = { index: next }
-    setFocused(next); setDealing(false)
+    session.moveFocus(next)
+    setDealing(false)
     const item = positioned.find(p => p.index === next)
     if (item) {
       if (item.y < viewport.scroll || item.y + item.height > viewport.scroll + viewport.height) container.current?.scrollTo({ top: Math.max(0, item.y - 80) })
     } else container.current?.scrollTo({ top: blockTop(Math.floor(next / PAGE)) })
   }
   useLayoutEffect(() => {
-    const target = pendingFocus.current
+    const target = browse.pendingFocus
     const el = container.current
-    if (!target || !el || !ownsFocus.current) return
+    if (!target || !el || !browse.focusOwner) return
     const item = positioned.find(p => target.id ? p.work.id === target.id : p.index === target.index)
-    if (!item) return
+    if (!item) {
+      if (!total) { session.focusApplied(); el.focus({ preventScroll: true }) }
+      return
+    }
     if (item.y < el.scrollTop || item.y + item.height > el.scrollTop + el.clientHeight) {
       el.scrollTo({ top: Math.max(0, item.y - 80) })
     }
     const button = Array.from(el.querySelectorAll<HTMLButtonElement>('.art-open')).find(node => node.dataset.work === item.work.id)
     if (button) {
-      pendingFocus.current = null
+      session.focusApplied()
       button.focus({ preventScroll: true })
     }
-  }, [pages, focused, viewport.scroll])
+  }, [browse.pages, browse.focused.index, browse.pendingFocus, browse.focusOwner, viewport.scroll, session])
   const reorder = async (work: Work, index: number, direction: number) => {
     if (index + direction < 0 || index + direction >= total) return
-    const result = await window.dekki.command({ op: 'works', deck: deck.id, offset: direction > 0 ? index + 2 : index - 1, limit: 1 })
-    await run({ op: 'reorder', deck: deck.id, work: work.id, before: result.works[0]?.id || null })
+    const before = await session.neighbour(index, direction)
+    await run({ op: 'reorder', deck: deck.id, work: work.id, before })
   }
   return <>
-    <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => { ownsFocus.current = true }} onKeyDown={e => {
+    <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => session.setFocusOwner(true)} onKeyDown={e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault()
@@ -397,8 +349,8 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
       if (e.key in delta) { e.preventDefault(); moveFocus(focused + delta[e.key]) }
       if (e.key === 'g' || e.key === 'G') { e.preventDefault(); moveFocus(e.key === 'g' ? 0 : total - 1) }
     }}>
-      {queryError && <div className="error-banner" role="alert"><span>{queryError}</span><button onClick={() => setRetry(value => value + 1)}>Try again</button></div>}
-      {!queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
+      {browse.queryError && <div className="error-banner" role="alert"><span>{browse.queryError}</span><button onClick={() => session.retry()}>Try again</button></div>}
+      {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
       <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
         {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height }) => <motion.article
           key={work.id} layout="position" whileHover={{ y: -2, transition: { duration: .12 } }} whileTap={{ scale: .98 }} className="art-card" style={{ position: 'absolute', left: x, top: y, width, height }}
@@ -408,7 +360,7 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
           onDrop={e => { e.preventDefault(); const source = e.dataTransfer.getData('text/dekki-work'); if (source && source !== work.id) void run({ op: 'reorder', deck: deck.id, work: source, before: work.id }) }}
           onContextMenu={e => { e.preventDefault(); setContext({ work, index }) }}>
           <button className="art-open" data-index={index} data-work={work.id} tabIndex={index === focused ? 0 : -1}
-            onFocus={() => { focusedId.current = work.id; setFocused(index); onFocused(work) }} onClick={e => { setDealing(false); open(work, index, e.currentTarget.getBoundingClientRect()) }}
+            onFocus={() => session.focusWork(work, index)} onClick={e => { setDealing(false); open(work, index, e.currentTarget.getBoundingClientRect()) }}
             aria-label={work.title + ' by ' + work.artist}>
             <Image id={work.id} title={work.title} />
           </button>
@@ -421,117 +373,43 @@ function Grid({ deck, revision, run, open, ambient, onFocused }: { deck: Deck; r
     {context && <Overlay title="Artwork actions" close={closeContext}><p>{context.work.title}</p><Actions work={context.work} run={run} /><div className="button-row"><button onClick={() => { void reorder(context.work, context.index, -1); closeContext() }}>Move earlier</button><button onClick={() => { void reorder(context.work, context.index, 1); closeContext() }}>Move later</button></div></Overlay>}
   </>
 }
-function Viewer({ deck, selected, run, close, reduced, ambient, updated, revision, low }: { deck: Deck; selected: { work: Work; index: number; rect: DOMRect }; run: Run; close: () => void; reduced: boolean; ambient: (color: string) => void; updated: (work: Work, index: number, page: number) => void; revision: number; low: boolean }) {
-  const [current, setCurrent] = useState(selected)
-  const [page, setPage] = useState(0)
-  const [fullAttempt, setFullAttempt] = useState(0)
-  const [imageState, setImageState] = useState<{ identity: string; status: 'loaded' | 'error' } | null>(null)
-  const activeImage = useRef('')
-  const imageGeneration = useRef({ key: '', generation: 0 })
-  const [navigationError, setNavigationError] = useState<string | null>(null)
-  const [viewTotal, setViewTotal] = useState<number | null>(null)
+function Viewer({ browse, session, rect, run, close, reduced, ambient, low }: { browse: BrowseState; session: BrowseSession; rect: DOMRect; run: Run; close: () => void; reduced: boolean; ambient: (color: string) => void; low: boolean }) {
+  const selection = browse.selection!
+  const work = selection.work
+  const page = selection.page
+  const image = browse.image!
+  const loaded = image.status === 'loaded'
+  const fullError = image.status === 'error'
+  const viewTotal = browse.detailTotal
+  const direction = browse.detailDirection
+  const navigationError = browse.navigationError
   const [, resized] = useState(0)
   useEffect(() => {
     const listener = () => resized(n => n + 1)
     window.addEventListener('resize', listener)
     return () => window.removeEventListener('resize', listener)
   }, [])
-  const [direction, setDirection] = useState(0)
   const [exiting, setExiting] = useState(false)
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
-  const sequence = useRef(0)
-  const target = useRef(selected.index)
-  const currentRef = useRef(current)
-  currentRef.current = current
-  useEffect(() => {
-    const token = sequence.current
-    const identity = current.work.id
-    let canceled = false
-    void window.dekki.command({ op: 'works', deck: deck.id, offset: 0, limit: 1, anchor: identity }).then(result => {
-      if (canceled || sequence.current !== token || currentRef.current.work.id !== identity || target.current !== currentRef.current.index) return
-      const data = result
-      setViewTotal(data.total)
-      if (data.works[0]?.id === identity) {
-        target.current = data.offset
-        setCurrent(v => ({ ...v, index: data.offset, work: data.works[0] }))
-      }
-    }).catch(() => {})
-    return () => { canceled = true }
-  }, [revision, current.work.id, deck.id, selected.work.kept])
-  // Keep commands from every surface update selected only after backend confirmation.
-  useEffect(() => {
-    setCurrent(value => value.work.id === selected.work.id && value.work.kept !== selected.work.kept
-      ? { ...value, work: { ...value.work, kept: selected.work.kept } } : value)
-  }, [selected.work.id, selected.work.kept])
-
   const card = useRef<HTMLDivElement>(null)
-  const work = current.work
-  const imageKey = work.id + ':' + page + ':' + fullAttempt
-  if (imageGeneration.current.key !== imageKey) imageGeneration.current = { key: imageKey, generation: imageGeneration.current.generation + 1 }
-  const imageIdentity = imageKey + ':' + imageGeneration.current.generation
-  activeImage.current = imageIdentity
-  const loaded = imageState?.identity === imageIdentity && imageState.status === 'loaded'
-  const fullError = imageState?.identity === imageIdentity && imageState.status === 'error'
-  useLayoutEffect(() => updated(work, current.index, page), [work.id, work.kept, current.index, page])
   const ratio = work.width / work.height
   const width = Math.min(window.innerWidth - 140, (window.innerHeight - 110) * ratio, 1800)
   const height = width / ratio
   const exit = useCallback(() => { if (!exiting) setExiting(true) }, [exiting])
   const navigate = useCallback((delta: number) => {
     if (exiting) setExiting(false)
-    const base = currentRef.current
-    const desired = Math.max(0, target.current + delta)
-    if (desired === target.current && delta < 0) return
-    const steps = desired - base.index
-    const token = ++sequence.current
-    target.current = desired
-    setNavigationError(null)
-    void (async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          // Resolve the displayed identity before applying accumulated rapid key presses.
-          const anchor = await window.dekki.command({ op: 'works', deck: deck.id, offset: base.index, limit: 1, anchor: base.work.id })
-          if (sequence.current !== token) return
-          const present = anchor.works[0]?.id === base.work.id
-          const n = Math.max(0, (present ? anchor.offset : base.index) + steps - (!present && steps > 0 ? 1 : 0))
-          const data = await window.dekki.command({ op: 'works', deck: deck.id, offset: n, limit: 1, revision: anchor.revision })
-          if (sequence.current !== token) return
-          setViewTotal(data.total)
-          const next = data.works[0]
-          if (!next) { target.current = currentRef.current.index; return }
-          target.current = data.offset
-          setDirection(delta); setCurrent({ work: next, index: data.offset, rect: base.rect }); setPage(0)
-          if (next.palette) ambient(next.palette)
-          return
-        } catch (error) {
-          if (sequence.current !== token) return
-          if (String(error).includes('STALE_REVISION') && attempt < 2) continue
-          target.current = currentRef.current.index
-          setNavigationError('Could not load the next artwork. Try moving again.')
-          return
-        }
-      }
-    })()
-  }, [deck.id, exiting, ambient])
-  useEffect(() => () => { sequence.current++; activeImage.current = '' }, [])
-  useEffect(() => {
-    const prior = document.activeElement as HTMLElement
-    card.current?.focus()
-    return () => {
-      const anchor = Array.from(document.querySelectorAll<HTMLButtonElement>('.grid-scroll .art-open')).find(node => node.dataset.work === currentRef.current.work.id)
-      const destination = anchor || document.querySelector<HTMLElement>('.grid-scroll') || (prior?.isConnected ? prior : null)
-      destination?.focus({ preventScroll: true })
-    }
-  }, [])
+    session.navigate(delta)
+  }, [exiting, session])
+  useEffect(() => { card.current?.focus() }, [])
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest('.panel, input, textarea, select, [contenteditable="true"]')) return
       if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k', 'Escape'].includes(e.key)) e.preventDefault()
       if (['ArrowRight', 'l'].includes(e.key)) navigate(1)
       if (['ArrowLeft', 'h'].includes(e.key)) navigate(-1)
-      if (['ArrowDown', 'j'].includes(e.key)) { setPage(p => Math.min(work.pages - 1, p + 1)) }
-      if (['ArrowUp', 'k'].includes(e.key)) { setPage(p => Math.max(0, p - 1)) }
+      if (['ArrowDown', 'j'].includes(e.key)) session.detailPage(1)
+      if (['ArrowUp', 'k'].includes(e.key)) session.detailPage(-1)
       if (e.key === 'Escape') exit()
       if (e.key === 'Tab') {
         const buttons = Array.from(card.current!.closest('.viewer')!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
@@ -542,9 +420,9 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
     }
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
-  }, [navigate, work.pages, exit])
+  }, [navigate, session, exit])
   useEffect(() => { if (work.palette) ambient(work.palette) }, [work.id])
-  const original = selected.rect
+  const original = rect
   const anchor = document.querySelector<HTMLElement>(`[data-work="${work.id}"]`)?.getBoundingClientRect()
   const destination = anchor && anchor.top > -anchor.height && anchor.top < window.innerHeight ? anchor : null
   const from = { x: original.x + original.width / 2 - window.innerWidth / 2, y: original.y + original.height / 2 - window.innerHeight / 2, scale: original.width / width }
@@ -553,8 +431,8 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
     {!low && !reduced && <div className="zoom-ambient" style={{ backgroundImage: `url("${art(work.id)}")` }} />}
     <div ref={card} tabIndex={-1} className="viewer-controls">
       <button className="icon viewer-close" aria-label="Close artwork" onClick={exit}><Icon name="close" /></button>
-      <button className="viewer-prev icon" aria-label="Previous artwork" disabled={current.index === 0} onClick={() => navigate(-1)}><Icon name="back" /></button>
-      <button className="viewer-next icon" aria-label="Next artwork" disabled={viewTotal !== null && current.index >= viewTotal - 1} onClick={() => navigate(1)}><span className="reverse"><Icon name="back" /></span></button>
+      <button className="viewer-prev icon" aria-label="Previous artwork" disabled={selection.index === 0} onClick={() => navigate(-1)}><Icon name="back" /></button>
+      <button className="viewer-next icon" aria-label="Next artwork" disabled={viewTotal !== null && selection.index >= viewTotal - 1} onClick={() => navigate(1)}><span className="reverse"><Icon name="back" /></span></button>
       <motion.div className="zoom-card" onContextMenu={e => { e.preventDefault(); setMenu(true) }} style={{ width, height }} initial={reduced ? { opacity: 0 } : from}
         animate={exiting ? (reduced ? { opacity: 0 } : to) : { x: 0, y: 0, scale: 1, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 330, damping: 31 }}
@@ -562,16 +440,16 @@ function Viewer({ deck, selected, run, close, reduced, ambient, updated, revisio
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div key={work.id + ':' + page} className="zoom-image" initial={{ x: reduced ? 0 : direction * 70, opacity: .5 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduced ? 0 : direction * -70, opacity: 0 }} transition={{ duration: .18 }}>
             <Image id={work.id} page={page} title={work.title} />
-            {!fullError && <img key={imageIdentity} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'loaded' }) }} onError={() => { if (activeImage.current === imageIdentity) setImageState({ identity: imageIdentity, status: 'error' }) }} />}
+            {!fullError && <img key={image.identity} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => session.imageSettled(image.identity, 'loaded')} onError={() => session.imageSettled(image.identity, 'error')} />}
           </motion.div>
         </AnimatePresence>
         <div className="zoom-scrim"><h1>{work.title}</h1><p>{work.artist}</p><div className="zoom-tags">{work.tags.map(t => <span key={t}>{t}</span>)}</div></div>
       </motion.div>
-      <div className="zoom-tools">{fullError && <button onClick={() => { setFullAttempt(n => n + 1) }}>Retry detail image</button>}<Actions work={work} page={page} run={run} />
-        {work.pages > 1 && <div className="page-controls"><button disabled={page === 0} onClick={() => { setPage(p => p - 1) }}>Previous page</button><span>{page + 1} / {work.pages}</span><button disabled={page === work.pages - 1} onClick={() => { setPage(p => p + 1) }}>Next page</button></div>}
+      <div className="zoom-tools">{fullError && <button onClick={() => session.retryImage()}>Retry detail image</button>}<Actions work={work} page={page} run={run} />
+        {work.pages > 1 && <div className="page-controls"><button disabled={page === 0} onClick={() => session.detailPage(-1)}>Previous page</button><span>{page + 1} / {work.pages}</span><button disabled={page === work.pages - 1} onClick={() => session.detailPage(1)}>Next page</button></div>}
       </div>
     </div>
-    {navigationError && <div className="error-banner" role="alert"><span>{navigationError}</span><button onClick={() => setNavigationError(null)} aria-label="Dismiss navigation error">Dismiss</button></div>}
+    {navigationError && <div className="error-banner" role="alert"><span>{navigationError}</span><button onClick={() => session.clearNavigationError()} aria-label="Dismiss navigation error">Dismiss</button></div>}
     {menu && <Overlay title="Artwork actions" close={closeMenu}><Actions work={work} page={page} run={run} /></Overlay>}
   </motion.div>
 }
@@ -628,8 +506,8 @@ function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: bo
     </div>
   </EdgeGroup>
 }
-function Activity({ state, run, open, signIn }: { state: Snapshot; run: Run; open: (id: string) => void; signIn: () => void }) {
-  return <div className="activity-list">{!state.decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{state.decks.map(d => {
+function Activity({ state, decks, run, open, signIn }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void; signIn: () => void }) {
+  return <div className="activity-list">{!decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{decks.map(d => {
     const active = deckActive[d.state]
     const status = deckStatus[d.state]
     const coverage = coverageLabel[d.completeness]
@@ -648,10 +526,13 @@ function Activity({ state, run, open, signIn }: { state: Snapshot; run: Run; ope
 
 function App() {
   const [state, setState] = useState<Snapshot>(initial)
-  const [deckId, setDeckId] = useState<string | null>(null)
+  const session = useMemo(() => createBrowseSession({
+    page: request => window.dekki.command({ op: 'works', ...request })
+  }), [])
+  const browse = useSyncExternalStore(session.subscribe, session.getState, session.getState)
+  const selected = browse.selection
+  const [detailRect, setDetailRect] = useState<DOMRect | null>(null)
   const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | null>(null)
-  const [selected, setSelected] = useState<{ work: Work; index: number; rect: DOMRect; page?: number; instance: number } | null>(null)
-  const [focusedWork, setFocusedWork] = useState<Work | null>(null)
   const [loginError, setLoginError] = useState('')
   const [error, setError] = useState('')
   const [dismissedDeckFailure, setDismissedDeckFailure] = useState('')
@@ -670,40 +551,39 @@ function App() {
   }, [])
   const reduced = !!systemReduced || state.preferences.reducedMotion
   const low = state.preferences.effects === 'low' || (state.preferences.effects === 'auto' && navigator.hardwareConcurrency <= 4)
-  const deck = state.decks.find(d => d.id === deckId)
+  const deck = browse.deck
   const signedIn = state.session === 'Signed in'
   const deckFailure = deck?.reason && (deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
   const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
   const visibleError = error || deckError
   const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }
   const refresh = useCallback(async () => {
-    try { setState(await window.dekki.command({ op: 'snapshot' })) }
-    catch (e) { setError(String(e instanceof Error ? e.message : e)) }
-  }, [])
+    try {
+      const next = await window.dekki.command({ op: 'snapshot' })
+      session.reconcile(next)
+      setState(next)
+    } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
+  }, [session])
   const run = useCallback<Run>(async command => {
     try {
       const result = await window.dekki.command(command)
-      if (isKeep(command)) {
-        setSelected(value => value?.work.id === command.work ? { ...value, work: { ...value.work, kept: command.value } } : value)
-        setFocusedWork(value => value?.id === command.work ? { ...value, kept: command.value } : value)
-      }
+      if (isKeep(command)) session.confirmKeep(command.work, command.value)
       if (!['suggest', 'works', 'window'].includes(command.op)) await refresh()
       if (command.op === 'copy') setToast('Link copied')
       return result
     } catch (e) { setError(String(e instanceof Error ? e.message : e)); return null }
-  }, [refresh])
+  }, [refresh, session])
   const [signingIn, setSigningIn] = useState(false)
   const signIn = useCallback(async (browser = false) => {
     setSigningIn(true)
     try { await run({ op: 'login', browser }) } finally { setSigningIn(false) }
   }, [run])
   const closeOverlay = useCallback(() => setOverlay(null), [])
-  const updateViewer = useCallback((work: Work, index: number, page: number) => setSelected(v => v ? { ...v, work, index, page } : v), [])
-  const closeViewer = useCallback(() => setSelected(null), [])
+  const closeViewer = useCallback(() => { session.closeDetail(); setDetailRect(null) }, [session])
   const open = useCallback((id: string) => {
-    setOverlay(null); setDeckId(id); setSelected(null); setFocusedWork(null); setPeek(false)
+    setOverlay(null); session.open(id); setDetailRect(null); setPeek(false)
     void run({ op: 'view', deck: id })
-  }, [run])
+  }, [run, session])
   useEffect(() => {
     void refresh()
     let peekTimer: ReturnType<typeof setTimeout> | undefined
@@ -725,7 +605,7 @@ function App() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t) }, [toast])
   useEffect(() => {
     if (deck || selected) return
-    const colors = state.decks.filter(d => {
+    const colors = browse.decks.filter(d => {
       const tile = document.querySelector<HTMLElement>(`[data-deck="${d.id}"]`)
       if (!tile) return false
       const r = tile.getBoundingClientRect()
@@ -734,7 +614,7 @@ function App() {
     if (!colors.length) { setAmbient('transparent'); return }
     const average = [0, 1, 2].map(i => Math.round(colors.reduce((sum, c) => sum + c[i], 0) / colors.length))
     setAmbient(`rgb(${average.join(' ')})`)
-  }, [deckId, selected, state.decks])
+  }, [deck, selected, browse.decks])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -744,20 +624,20 @@ function App() {
       if (e.key === '/') { e.preventDefault(); if (signedIn) setOverlay('search'); return }
       if (e.key === '?') { e.preventDefault(); setOverlay('help'); return }
       if (selected) return
-      if (e.key === 'Escape' || e.key === 'H') setDeckId(null)
+      if (e.key === 'Escape' || e.key === 'H') session.home()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [overlay, selected, signedIn])
+  }, [overlay, selected, session, signedIn])
   const filter = (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => { if (deck) void run({ op: 'filters', deck: deck.id, sort: deck.sort, adult: deck.adult, kept: deck.kept, ...value }) }
-  const actionWork = selected?.work || focusedWork
+  const actionWork = selected?.work || browse.focusedWork
   const commands = [
     ...(signedIn ? [{ label: 'Build a new Deck', action: () => setOverlay('search') }] : []),
-    { label: 'Go Home', action: () => { setOverlay(null); setSelected(null); setDeckId(null) } },
+    { label: 'Go Home', action: () => { setOverlay(null); session.home() } },
     { label: 'Settings & Pixiv sign-in', action: () => setOverlay('settings') },
     { label: 'Activity', action: () => setOverlay('activity') },
     { label: 'Keyboard shortcuts', action: () => setOverlay('help') },
-    ...state.decks.map(d => ({ label: 'Open ' + d.name, action: () => open(d.id) })),
+    ...browse.decks.map(d => ({ label: 'Open ' + d.name, action: () => open(d.id) })),
     ...(actionWork ? [
       { label: actionWork.kept ? 'Unkeep artwork' : 'Keep artwork', action: () => { void run({ op: 'keep', work: actionWork.id, value: !actionWork.kept }); setOverlay(null) } },
       ...(['external', 'copy', 'save'] as const).map((op, i) => ({
@@ -777,11 +657,11 @@ function App() {
         <div className="window-controls">{(['minimize', 'maximize', 'close'] as const).map(action => <button key={action} className="icon" aria-label={action + ' window'} onClick={() => void run({ op: 'window', action })}><Icon name={action} /></button>)}</div>
       </EdgeGroup>
       {!selected && <EdgeGroup edge={deck ? 'back' : 'browse'} visible={deck ? edges.back || peek : edges.browse} reduced={reduced}>
-        {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { setDeckId(null); setPeek(false) }}><Icon name="back" /></button>
+        {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { session.home(); setPeek(false) }}><Icon name="back" /></button>
           : <button className="icon edge-button" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>}
       </EdgeGroup>}
       {deck ? <>
-        <Grid key={deck.id} onFocused={setFocusedWork} deck={deck} revision={state.revision} run={run} ambient={setAmbient} open={(work, index, rect) => setSelected({ work, index, rect, instance: Date.now() })} />
+        <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} ambient={setAmbient} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
       </> : signedIn ? <div className="home">
         <div className="deck-row" onKeyDown={e => {
@@ -792,10 +672,10 @@ function App() {
             const next = e.key === 'g' ? 0 : e.key === 'G' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + (['ArrowLeft', 'h'].includes(e.key) ? -1 : 1)))
             buttons[next]?.focus()
           }
-        }}>{state.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
+        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
           {d.cover && <Image id={d.cover} title="" />}<span className="tile-name">{d.name}</span>
         </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => setOverlay('search')} aria-label="Build a new Deck" whileHover={{ y: -3 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
-        {state.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
+        {browse.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
       </div> : <div className="home">
         <div className="signed-out">
           <h1>Sign in to Pixiv</h1>
@@ -805,11 +685,11 @@ function App() {
         </div>
       </div>}
       {!deck && signedIn && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}><button className="edge-button" aria-label="Activity" onClick={() => setOverlay('activity')}><Icon name="activity" /><span>Activity</span></button></EdgeGroup>}
-      <AnimatePresence>{selected && <Viewer key={selected.instance} deck={deck!} selected={selected} run={run} close={closeViewer} reduced={reduced} low={low} ambient={setAmbient} updated={updateViewer} revision={state.revision} />}</AnimatePresence>
+      <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} ambient={setAmbient} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : ''}>
         {overlay === 'login-error' && <div className="login-error"><p>{loginError}</p><div className="button-row"><button className="primary" onClick={() => { setOverlay(null); void run({ op: 'login', browser: false }) }}>Try again</button><button onClick={closeOverlay}>Close</button></div></div>}
-        {overlay === 'search' && (signedIn ? <Search state={state} run={run} open={open} /> : <div className="fallback"><p>Sign in to Pixiv to search for tags.</p><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in to Pixiv</button></div>)}
-        {overlay === 'activity' && <Activity state={state} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
+        {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} run={run} open={open} /> : <div className="fallback"><p>Sign in to Pixiv to search for tags.</p><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in to Pixiv</button></div>)}
+        {overlay === 'activity' && <Activity state={state} decks={browse.decks} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <div className="shortcuts">{[
           ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
