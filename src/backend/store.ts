@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { defaults, type Deck, type Preferences, type Sort, type WorkPage } from '../shared/contract'
+import { defaults, type Completeness, type Deck, type DeckState, type Freshness, type Preferences, type Sort, type WorkPage } from '../shared/contract'
 
 const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
 
@@ -103,10 +103,11 @@ export class Store {
       (SELECT count(*) FROM manifest f JOIN cache c ON c.work=f.work AND c.page=f.page AND c.kind=f.kind WHERE f.deck=d.id) AS downloaded,
       (SELECT count(*) FROM manifest WHERE deck=d.id) AS downloadTotal
       FROM decks d ORDER BY d.last_viewed DESC,d.id
-    `).all() as any[]).map(d => ({
+    `).all() as any[]).map((d): Deck => ({
       palette: d.cover ? (this.db.prepare('SELECT palette FROM works WHERE id=?').get(d.cover) as any)?.palette || null : null,
       id: d.id, name: d.name, tags: JSON.parse(d.tags), count: d.count, cover: d.cover,
-      completeness: d.completeness, freshness: d.freshness, lastChecked: d.last_checked, state: d.state, reason: d.reason, sort: d.sort,
+      completeness: d.completeness as Completeness, freshness: d.freshness as Freshness, lastChecked: d.last_checked,
+      state: d.state as DeckState, reason: d.reason, sort: d.sort as Sort,
       adult: !!d.adult, kept: !!d.kept, lastViewed: d.last_viewed, newCount: d.newCount,
       downloadState: d.download_state, downloadError: d.download_error, downloaded: d.downloaded, downloadTotal: d.downloadTotal
     }))
