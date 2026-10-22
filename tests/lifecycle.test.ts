@@ -56,6 +56,20 @@ test('equivalent tag combinations reopen exactly one Deck and one recents entry'
   } finally { app.close() }
 })
 
+test('concurrent equivalent searches converge on one Deck', async () => {
+  const app = await library(() => page([1]))
+  try {
+    const [first, second] = await Promise.all([
+      app.run({ op: 'search', tags: ['beta', 'alpha'] }) as Promise<{ deck: string }>,
+      app.run({ op: 'search', tags: ['alpha', 'beta'] }) as Promise<{ deck: string }>,
+    ])
+    assert.equal(first.deck, second.deck)
+    const snapshot = await app.snapshot()
+    assert.equal(snapshot.decks.length, 1)
+    assert.equal(snapshot.decks[0]!.count, 1)
+  } finally { app.close() }
+})
+
 test('a genuinely new tag combination creates one Deck and records its normalized recents entry', async () => {
   const app = await library(() => page([1]))
   try {

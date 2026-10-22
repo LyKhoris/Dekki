@@ -55,8 +55,11 @@ export class DeckLifecycle {
   // First page and Deck creation are one atomic commit: an invalid first page
   // never leaves an empty Deck behind.
   start(tags: string[], works: any[], next: number | null): string {
+    const normalized = this.normalize(tags)
     const id = this.store.db.transaction(() => {
-      const deck = this.create(tags)
+      const existing = this.store.db.prepare('SELECT id FROM decks WHERE identity=?').get(JSON.stringify(normalized)) as { id: string } | undefined
+      const deck = existing?.id ?? this.create(normalized)
+      if (existing) this.store.recent(normalized)
       const window = this.store.db.prepare('SELECT id FROM windows WHERE deck=? ORDER BY rowid LIMIT 1').get(deck) as { id: string }
       this.commit(deck, window.id, works, next)
       if (next === null) {
