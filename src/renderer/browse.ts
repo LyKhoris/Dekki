@@ -77,12 +77,17 @@ export interface BrowseState {
 
 const keyOf = (deck: Deck) => [deck.id, deck.sort, Number(deck.adult), Number(deck.kept)].join(':')
 
+// Every site that abandons the Detail selection clears the same five fields.
+const detailReset = (): Pick<BrowseState, 'selection' | 'detailTotal' | 'detailDirection' | 'navigationError' | 'image'> => ({
+  selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
+})
+
 function emptyState(): BrowseState {
   return {
     deck: null, decks: [], revision: 0, block: 0, pages: {}, total: 0,
     focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
     pendingFocus: null, scrollAnchor: null, reload: null, queryError: null,
-    selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
+    ...detailReset()
   }
 }
 
@@ -152,7 +157,7 @@ export class BrowseSession {
         deck: null, decks, revision, block: 0, pages: {}, total: 0,
         focused: { index: 0, id: null }, pendingFocus: null,
         scrollAnchor: null, reload: null, queryError: null,
-        selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
+        ...detailReset()
       })
       return
     }
@@ -192,7 +197,7 @@ export class BrowseSession {
       deck, block: 0, pages: {}, total: deck?.count ?? 0,
       focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
       pendingFocus: { index: 0 }, scrollAnchor: null, reload: null, queryError: null,
-      selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
+      ...detailReset()
     })
     if (deck) this.loadWindow(null)
   }
@@ -207,7 +212,7 @@ export class BrowseSession {
       deck: null, block: 0, pages: {}, total: 0,
       focused: { index: 0, id: null }, focusOwner: false,
       pendingFocus: null, scrollAnchor: null, reload: null, queryError: null,
-      selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
+      ...detailReset()
     })
   }
 
@@ -319,7 +324,7 @@ export class BrowseSession {
       }, undefined)
     }
     this.update({
-      selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null,
+      ...detailReset(),
       pendingFocus: target ? { index: target.index, id: target.work.id } : { index: selection.index },
       focusOwner: true
     })
