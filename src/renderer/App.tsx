@@ -25,7 +25,7 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
   const prior = useRef(document.activeElement as HTMLElement | null)
   useLayoutEffect(() => {
     const node = ref.current!
-    const focusables = () => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,[tabindex="0"]')).filter(e => !e.hasAttribute('disabled'))
+    const focusables = () => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],summary,[tabindex="0"]')).filter(e => !e.matches(':disabled') && e.getClientRects().length > 0)
     const initialField = node.querySelector<HTMLElement>('[data-initial-focus]')
     if (initialField) initialField.focus({ preventScroll: true })
     else if (variant === 'settings-panel') node.focus({ preventScroll: true })
@@ -649,6 +649,7 @@ function App() {
   const [focusedWork, setFocusedWork] = useState<Work | null>(null)
   const [loginError, setLoginError] = useState('')
   const [error, setError] = useState('')
+  const [dismissedDeckFailure, setDismissedDeckFailure] = useState('')
   const [toast, setToast] = useState('')
   const [ambient, setAmbient] = useState('transparent')
   const [edges, setEdges] = useState({ back: false, window: false, browse: false, activity: false })
@@ -665,6 +666,10 @@ function App() {
   const reduced = !!systemReduced || state.preferences.reducedMotion
   const low = state.preferences.effects === 'low' || (state.preferences.effects === 'auto' && navigator.hardwareConcurrency <= 4)
   const deck = state.decks.find(d => d.id === deckId)
+  const deckFailure = deck?.reason && ['error', 'needs-login'].includes(deck.state) ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
+  const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
+  const visibleError = error || deckError
+  const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }
   const refresh = useCallback(async () => {
     try { setState(await window.dekki.command({ op: 'snapshot' }) as Snapshot) }
     catch (e) { setError(String(e instanceof Error ? e.message : e)) }
@@ -703,9 +708,9 @@ function App() {
     })
     return () => { unsubscribe(); clearTimeout(timer); clearTimeout(peekTimer); document.removeEventListener('dekki-reveal', reveal); document.removeEventListener('dekki-hide', hide) }
   }, [refresh])
-  useEffect(() => {
-    if (deck?.reason && ['error', 'needs-login'].includes(deck.state)) setError(deck.reason)
-  }, [deck?.id, deck?.state, deck?.reason])
+  // Deck failures belong to the affected view and disappear on recovery. Keep
+  // operation failures separate so a snapshot cannot erase a failed native save.
+  useEffect(() => { setDismissedDeckFailure('') }, [deckFailure])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t) }, [toast])
   useEffect(() => {
     if (deck || selected) return
@@ -751,7 +756,7 @@ function App() {
     ] : [])
   ]
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'} transition={{ type: 'spring', stiffness: 350, damping: 28 }}>
-    <main className={low ? 'low-effects' : ''} style={{ '--ambient': ambient } as React.CSSProperties} onPointerMove={e => {
+    <main className={[low ? 'low-effects' : '', reduced ? 'reduced-motion' : ''].filter(Boolean).join(' ')} style={{ '--ambient': ambient } as React.CSSProperties} onPointerMove={e => {
       const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300, activity: e.clientY > window.innerHeight - 100 && Math.abs(e.clientX - window.innerWidth / 2) < 110 }
       setEdges(old => Object.keys(next).every(k => next[k as keyof typeof next] === old[k as keyof typeof old]) ? old : next)
     }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false, activity: false })}>
@@ -796,7 +801,7 @@ function App() {
           if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.closest('.panel')?.querySelector<HTMLButtonElement>('.suggestions button')?.focus() }
         }} placeholder="Search commands and Decks…" /><div className="suggestions">{commands.filter(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase())).map(c => <button key={c.label} onClick={c.action}>{c.label}</button>)}</div></>}
       </Overlay>}</AnimatePresence>
-      {error && <div className="error-banner" role="alert"><span>{error.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{deck && ['error', 'needs-login'].includes(deck.state) && <button onClick={() => { setError(''); setOverlay('activity') }}>Activity</button>}<button onClick={() => setError('')} aria-label="Dismiss error"><Icon name="close" /></button></div>}
+      {visibleError && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   </MotionConfig>
