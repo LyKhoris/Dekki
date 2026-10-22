@@ -116,3 +116,30 @@ test('a pending session restoration cannot replace a newer successful authorizat
     assert.equal((await app.snapshot()).session, 'Signed in')
   } finally { complete(Response.json({})); app.close() }
 })
+
+test('a failed offline startup restoration retries saved credentials automatically instead of requiring login', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'dekki-offline-session-'))
+  const store = new Store(directory)
+  let offline = true, refreshes = 0, deleted = false
+  const api = new Pixiv(async op => { if (op === 'delete') deleted = true; return op === 'read' ? 'saved-refresh' : null }, () => {}, {
+    fetch: async input => {
+      if (String(input).includes('/auth/token')) {
+        refreshes++
+        if (offline) throw new TypeError('offline')
+        return Response.json({ access_token: 'restored-access', refresh_token: 'rotated-refresh', expires_in: 3600 })
+      }
+      return Response.json({ illusts: [{ id: 91, type: 'illust', title: 'Example', user: { name: 'Artist' }, tags: [], image_urls: { medium: 'https://i.pximg.net/example.jpg' }, create_date: '2026-10-21T00:00:00Z', width: 100, height: 100, total_bookmarks: 2, total_view: 3, x_restrict: 0 }], next_url: null })
+    }, sleep: async () => {},
+  })
+  const crawler = new Crawler(store, api, () => {}, () => {})
+  const services = { store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} }
+  try {
+    await assert.rejects(api.restore(), error => (error as any).kind === 'offline')
+    await assert.rejects(command({ op: 'search', tags: ['example'] }, services), error => (error as any).kind === 'offline')
+    offline = false
+    await command({ op: 'search', tags: ['example'] }, services)
+    const snapshot = await command({ op: 'snapshot' }, services) as Snapshot
+    assert.equal(snapshot.session, 'Signed in'); assert.equal(snapshot.decks.length, 1)
+    assert.equal(refreshes, 3); assert.equal(deleted, false)
+  } finally { crawler.stop(); store.close(); rmSync(directory, { recursive: true, force: true }) }
+})

@@ -87,8 +87,8 @@ export class Pixiv {
     if (!valid()) return { tags: [] }
     this.blockedUntil = Math.max(this.blockedUntil, this.backoff?.read() || 0)
     if (Date.now() < this.blockedUntil) throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
+    if (!web && (!this.access || Date.now() > this.expires - 120_000)) await this.restore()
     if (!web && !this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
-    if (!web && Date.now() > this.expires - 120_000) await this.restore()
     const wait = Math.max(0, this.last + 1000 - Date.now())
     if (wait) await this.io.sleep(wait)
     if (!valid()) return { tags: [] }
