@@ -18,7 +18,16 @@ export interface CrawlWork {
 // Search, visits, jobs, sessions and the crawler all express intent here; no
 // other module writes Deck or window transition state.
 export class DeckLifecycle {
-  constructor(private store: Store, private changed: () => void = () => {}) {}
+  constructor(private store: Store, private changed: () => void = () => {}) {
+    this.reconcileStartup()
+  }
+
+  // A Deck that was running at shutdown is queued on next launch. Freshness
+  // that was being checked cannot be trusted, so it becomes stale.
+  private reconcileStartup() {
+    this.store.db.prepare("UPDATE decks SET freshness='stale' WHERE freshness='checking'").run()
+    this.store.db.prepare("UPDATE decks SET state='queued' WHERE state='running'").run()
+  }
 
   normalize(tags: string[]): string[] {
     return [...new Set(tags.map(tag => tag.trim()).filter(Boolean))].sort()

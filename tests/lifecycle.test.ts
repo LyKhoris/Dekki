@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { command } from '../src/backend/commands'
-import { restoreSession } from '../src/backend/session'
+import { authorizeSession, restoreSession } from '../src/backend/session'
 import { Store } from '../src/backend/store'
 import { Pixiv } from '../src/backend/pixiv'
 import { Crawler } from '../src/backend/crawler'
@@ -28,6 +28,7 @@ async function library(response: (url: URL) => Promise<Response> | Response, sav
   return {
     directory,
     startup: () => restoreSession(services),
+    authorize: () => authorizeSession('fake', 'fake', services),
     run: (c: Command) => command(c, services),
     snapshot: () => command({ op: 'snapshot' }, services) as Promise<Snapshot>,
     close: (retain = false) => { crawler.stop(); store.close(); if (!retain) rmSync(directory, { recursive: true, force: true }) },
@@ -142,4 +143,62 @@ test('a temporary failure backoff survives restart without repeating the request
     assert.deepEqual(offsets, ['0', '30', '0', '30'], 'history resumes from the committed checkpoint')
     assert.equal((await app.snapshot()).decks[0]!.count, 2)
   } finally { app.close() }
+})
+
+test('authorization resumes login-blocked Decks without losing their checkpoint', async () => {
+  let calls = 0
+  const app = await library(() => {
+    calls++
+    if (calls === 1) return page([1], 30)
+    if (calls === 2) return new Response('', { status: 401 })
+    return page([2])
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'needs-login')
+    const blocked = (await app.snapshot()).decks[0]!
+    assert.equal(blocked.count, 1)
+    assert.equal(blocked.completeness, 'Indexing')
+    assert.match(blocked.reason || '', /sign in/i)
+    await app.authorize()
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
+    const recovered = (await app.snapshot()).decks[0]!
+    assert.equal(recovered.id, deck)
+    assert.equal(recovered.count, 2)
+    assert.equal(recovered.completeness, 'Complete')
+    assert.equal(recovered.reason, null)
+  } finally { app.close() }
+})
+
+test('startup queues a Deck left running and turns its checking freshness stale', async () => {
+  let started!: () => void
+  const requested = new Promise<void>(resolve => { started = resolve })
+  let release: ((response: Response) => void) | undefined
+  let calls = 0
+  let app = await library(() => {
+    calls++
+    if (calls === 1) return page([1], 30)
+    started()
+    return new Promise<Response>(resolve => { release = resolve })
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'view', deck })
+    await requested
+    await until(async () => {
+      const d = (await app.snapshot()).decks[0]!
+      return d.state === 'running' && d.freshness === 'checking'
+    })
+    const directory = app.directory
+    app.close(true)
+    app = await library(() => page([2]), directory)
+    const restarted = (await app.snapshot()).decks[0]!
+    assert.equal(restarted.state, 'queued')
+    assert.equal(restarted.freshness, 'stale')
+    assert.equal(restarted.count, 1)
+    assert.equal(restarted.completeness, 'Indexing')
+  } finally {
+    release?.(page([2]))
+    app.close()
+  }
 })

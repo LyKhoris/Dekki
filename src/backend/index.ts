@@ -62,7 +62,7 @@ port.on('message', async ({ data: m }: { data: any }) => {
       await authorizeSession(m.code, m.verifier, { store, api, crawler, changed })
     } else if (m.logout) {
       await api.logout()
-      store.db.prepare("UPDATE decks SET state='needs-login' WHERE state IN ('running','queued','backoff')").run()
+      crawler.lifecycle.logout()
       changed()
     } else if (m.image) result = await imageRequest({ work: m.work, page: m.page, kind: m.kind }, { images })
     else { validate(m.command); result = await command(m.command as Command, { store, api, crawler, images, changed }) }
