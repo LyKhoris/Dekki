@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, WorkPage, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
+import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
 import { defaults, sorts } from '../shared/contract'
 import { createBrowseSession, PAGE, type BrowseState, type BrowseSession } from './browse'
 

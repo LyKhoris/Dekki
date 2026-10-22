@@ -148,7 +148,7 @@ export class BrowseSession {
       this.navGeneration++
       this.update({
         deck: null, revision, block: 0, pages: {}, total: 0,
-        focused: { index: 0, id: null }, focusedWork: null, pendingFocus: null,
+        focused: { index: 0, id: null }, pendingFocus: null,
         scrollAnchor: null, reload: null, queryError: null,
         selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
       })
@@ -160,7 +160,7 @@ export class BrowseSession {
       this.lastLoadedRevision = revision
       this.update({
         deck, revision, block: 0, pages: {}, total: deck.count,
-        focused: { index: 0, id: null }, focusedWork: null,
+        focused: { index: 0, id: null },
         pendingFocus: { index: 0 }, scrollAnchor: null, reload: null, queryError: null
       })
       this.loadWindow(null)
@@ -203,7 +203,7 @@ export class BrowseSession {
     this.navGeneration++
     this.update({
       deck: null, block: 0, pages: {}, total: 0,
-      focused: { index: 0, id: null }, focusedWork: null, focusOwner: false,
+      focused: { index: 0, id: null }, focusOwner: false,
       pendingFocus: null, scrollAnchor: null, reload: null, queryError: null,
       selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null
     })
@@ -231,7 +231,10 @@ export class BrowseSession {
   }
 
   setFocusOwner(owner: boolean) {
-    if (owner === this.state.focusOwner) return
+    if (owner === this.state.focusOwner) {
+      if (!owner && this.state.pendingFocus) this.update({ pendingFocus: null })
+      return
+    }
     this.update({ focusOwner: owner, ...(owner ? {} : { pendingFocus: null }) })
   }
 
@@ -312,7 +315,6 @@ export class BrowseSession {
         if (!nearest) return item
         return Math.abs(item.index - index) < Math.abs(nearest.index - index) ? item : nearest
       }, undefined)
-      if (target) target = { ...target, index }
     }
     this.update({
       selection: null, detailTotal: null, detailDirection: 0, navigationError: null, image: null,
