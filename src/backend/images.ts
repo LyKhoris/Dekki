@@ -44,7 +44,7 @@ export class Images {
   private async removeCached(row: any) {
     if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
     try { await this.io.unlink(join(this.directory, row.file)) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw Error('Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.') }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
     this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
   }
   private async initialize() {

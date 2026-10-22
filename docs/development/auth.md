@@ -113,11 +113,11 @@ no private token/cache/schema assertion is introduced. The indexing command chec
 requests, saturated Partial coverage, catch-up failure, account backoff, explicit
 pause, offline recovery and NEW/Custom persistence. They use the same seam and
 disposable SQLite; the offline case substitutes Date as the external clock.
-To run the four focused files:
+To run the six focused files:
 
 ```sh
-./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts tests/indexing.test.ts tests/curation.test.ts
-ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js /tmp/dekki-command-checks/tests/indexing.test.js /tmp/dekki-command-checks/tests/curation.test.js
+./node_modules/.bin/tsc --ignoreConfig --outDir /tmp/dekki-command-checks --noEmit false --module nodenext --moduleResolution nodenext --target ES2023 --esModuleInterop --skipLibCheck tests/first-deck.test.ts tests/suggestions.test.ts tests/indexing.test.ts tests/curation.test.ts tests/detail.test.ts tests/cache.test.ts
+ELECTRON_RUN_AS_NODE=1 NODE_PATH="$PWD/node_modules" ./node_modules/.bin/electron --test /tmp/dekki-command-checks/tests/first-deck.test.js /tmp/dekki-command-checks/tests/suggestions.test.js /tmp/dekki-command-checks/tests/indexing.test.js /tmp/dekki-command-checks/tests/curation.test.js /tmp/dekki-command-checks/tests/detail.test.js /tmp/dekki-command-checks/tests/cache.test.js
 ```
 
 Use Electron’s Node runtime because better-sqlite3 is rebuilt for Electron’s ABI.
@@ -129,3 +129,12 @@ responses to cover ranked-to-Custom transition, append-on-arrival after reopen,
 durable per-Deck sorts/filters, global Keep, reorder membership validation and
 revision/identity-anchored query continuation. They make no owner-library writes
 and do not establish renderer focus, masonry geometry or native UI behavior.
+
+The detail/cache checks enter through the existing privileged utility image-request
+boundary (`imageRequest`) plus library commands/queries. They use real disposable
+SQLite/cache files and fake external HTTP, deletion faults and palette-decoder
+failures. Small generated images and temporary byte streams are not a restored
+corpus. They cover superseded detail demand, shared caching/global Keep, failed
+unlink accounting, missing-thumbnail offline/reopen recovery, interrupted palette
+completion, bounded palette work, actionable folder failures and shutdown during
+eviction. Native storage/vault/install journeys remain separate evidence.
