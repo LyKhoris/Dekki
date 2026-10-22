@@ -66,7 +66,7 @@ export class Store {
     })()
     if (version < 2) this.db.transaction(() => {
       this.db.exec(`CREATE TABLE image_jobs (work TEXT PRIMARY KEY REFERENCES works(id), retry_at INTEGER NOT NULL DEFAULT 0);
-        INSERT INTO image_jobs(work) SELECT id FROM works WHERE NOT EXISTS(SELECT 1 FROM cache WHERE cache.work=works.id AND kind='thumb' AND page=0);
+        INSERT INTO preferences(key,value) SELECT 'image-jobs-backfill','1' WHERE EXISTS(SELECT 1 FROM works);
         PRAGMA user_version = 2;`)
     })()
     if (version < 3) this.db.transaction(() => {
@@ -83,7 +83,6 @@ export class Store {
         INSERT INTO account_backoff VALUES (1,0);
         PRAGMA user_version = 5;`)
     })()
-    this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
   backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }
   setBackoff(until: number) { this.db.prepare('UPDATE account_backoff SET until=max(until,?) WHERE id=1').run(until) }
