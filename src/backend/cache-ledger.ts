@@ -55,6 +55,9 @@ export class CacheLedger {
   constructor(private store: Store, private directory: string, io: LedgerIO = {}) {
     this.unlink = io.unlink ?? unlink
     this.report = io.report ?? (() => {})
+    // Match store-open behavior: a download reported complete by a previous
+    // process is not trusted until its manifest is reconciled after images.
+    this.store.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
 
   budget(): number {
@@ -82,6 +85,14 @@ export class CacheLedger {
 
   get(work: string, page: number, kind: ImageKind): CacheRow | undefined {
     return this.store.db.prepare('SELECT * FROM cache WHERE work=? AND page=? AND kind=?').get(work, page, kind) as CacheRow | undefined
+  }
+
+  // A row is only usable when it still points at the current source and the
+  // bytes on disk match the accounting. Both demand reads and startup
+  // reconciliation use this one rule.
+  async valid(row: CacheRow, source: string | null = row.source): Promise<boolean> {
+    return row.source === source &&
+      await stat(join(this.directory, row.file)).then(s => s.isFile() && s.size === row.size).catch(() => false)
   }
 
   touch(work: string, page: number, kind: ImageKind, now = Date.now()) {
@@ -123,9 +134,7 @@ export class CacheLedger {
       if (!rows.length || this.stopped) break
       for (const row of rows) {
         cursor = row.cursor
-        const ok = row.source === row[row.kind] &&
-          await stat(join(this.directory, row.file)).then(s => s.isFile() && s.size === row.size).catch(() => false)
-        if (!ok) await this.remove(row)
+        if (!await this.valid(row, row[row.kind])) await this.remove(row)
       }
     }
   }
@@ -181,6 +190,19 @@ export class CacheLedger {
   queueMissingThumbnail(work: string) {
     this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT ? WHERE NOT EXISTS(
       SELECT 1 FROM cache WHERE work=? AND kind='thumb' AND page=0)`).run(work, work)
+  }
+
+  // A v1 library that upgrades gains the image_jobs table; the migration marks
+  // the backfill as pending and the ledger performs it here, once, so no schema
+  // code owns runtime job writes.
+  completeLegacyJobBackfill() {
+    const pending = this.store.db.prepare("SELECT value FROM preferences WHERE key='image-jobs-backfill'").get()
+    if (!pending) return
+    this.store.db.transaction(() => {
+      this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT id FROM works WHERE NOT EXISTS(
+        SELECT 1 FROM cache WHERE cache.work=works.id AND kind='thumb' AND page=0)`).run()
+      this.store.db.prepare("DELETE FROM preferences WHERE key='image-jobs-backfill'").run()
+    })()
   }
 
   // Thumbnails cached before a restart may still need their palette extracted.

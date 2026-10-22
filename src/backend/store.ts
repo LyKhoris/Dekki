@@ -66,7 +66,7 @@ export class Store {
     })()
     if (version < 2) this.db.transaction(() => {
       this.db.exec(`CREATE TABLE image_jobs (work TEXT PRIMARY KEY REFERENCES works(id), retry_at INTEGER NOT NULL DEFAULT 0);
-        INSERT INTO image_jobs(work) SELECT id FROM works WHERE NOT EXISTS(SELECT 1 FROM cache WHERE cache.work=works.id AND kind='thumb' AND page=0);
+        INSERT INTO preferences(key,value) SELECT 'image-jobs-backfill','1' WHERE EXISTS(SELECT 1 FROM works);
         PRAGMA user_version = 2;`)
     })()
     if (version < 3) this.db.transaction(() => {

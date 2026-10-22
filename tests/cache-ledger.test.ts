@@ -223,3 +223,37 @@ test('a failed write reports storage, preserves metadata and leaves accounting r
     assert.ok(app.ledger.storage().used > 0)
   } finally { await app.close() }
 })
+
+test('a completed download is re-derived from its manifest after restart', async () => {
+  let app = await library({
+    fetch: async () => bytes(await thumbnail()),
+    response: () => Response.json({ illusts: [work(1)], next_url: null }),
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'download', deck, action: 'start' })
+    await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'complete')
+    const directory = app.directory
+    await app.close(true)
+    app = await library({ directory, fetch: async () => bytes(await thumbnail()), response: () => Response.json({ illusts: [work(1)], next_url: null }) })
+    assert.equal((await app.snapshot()).decks[0]!.downloadState, 'verifying', 'startup distrusts the previous process before image reconciliation')
+    await app.init()
+    assert.equal((await app.snapshot()).decks[0]!.downloadState, 'complete')
+  } finally { await app.close() }
+})
+
+test('a legacy library hands its thumbnail backfill to the ledger queue exactly once', async () => {
+  let fetched = 0
+  const app = await library({ fetch: async () => { fetched++; return bytes(await thumbnail()) } })
+  try {
+    await app.run({ op: 'search', tags: ['example'] })
+    // Simulate a v1 library upgrading: metadata exists, but the old migration
+    // has not yet backfilled durable thumbnail jobs. Only the ledger may do so.
+    app.store.db.prepare('DELETE FROM image_jobs').run()
+    app.store.db.prepare("INSERT OR REPLACE INTO preferences(key,value) VALUES ('image-jobs-backfill','1')").run()
+    await app.init()
+    await until(() => readdirSync(app.cache).filter(file => !file.endsWith('.part')).length === 3)
+    assert.equal(fetched, 3)
+    assert.equal((app.store.db.prepare("SELECT count(*) AS n FROM preferences WHERE key='image-jobs-backfill'").get() as { n: number }).n, 0)
+  } finally { await app.close() }
+})

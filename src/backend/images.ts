@@ -50,6 +50,7 @@ export class Images {
     await mkdir(this.directory, { recursive: true })
     await this.ledger.reconcile()
     if (this.stopping) return
+    this.ledger.completeLegacyJobBackfill()
     this.ledger.queueInterruptedPalettes()
     this.ledger.verifyDownloads()
     this.changed()
@@ -94,7 +95,7 @@ export class Images {
     const cached = this.ledger.get(work, page, kind)
     if (cached) {
       const path = join(this.directory, cached.file)
-      if (cached.source === sourceURL && await stat(path).then(s => s.isFile() && s.size === cached.size).catch(() => false)) {
+      if (await this.ledger.valid(cached, sourceURL)) {
         this.ledger.touch(work, page, kind)
         if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, path)
         return path
