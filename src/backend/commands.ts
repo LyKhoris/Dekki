@@ -22,7 +22,7 @@ export async function command(c: Command, services: CommandServices | Pick<Comma
       return store.works(c.deck, c.offset, c.limit, c.anchor)
     case 'view': store.view(c.deck); crawler.refresh(c.deck, true); break
     case 'filters': store.filters(c.deck, c.sort, c.adult, c.kept); break
-    case 'keep': store.keep(c.work, c.value); break
+    case 'keep': store.keep(c.work, c.value); if (!c.value) await images.evict(); break
     case 'reorder': store.reorder(c.deck, c.work, c.before); break
     case 'job': crawler.action(c.deck, c.action); break
     case 'download': await images.download(c.deck, c.action === 'start'); break

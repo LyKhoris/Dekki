@@ -70,3 +70,20 @@ test('interrupted palette work completes from the cached thumbnail without refet
   assert.equal(downloads,1);assert.equal(extractions,2,'a completed palette is reused on later accesses')
  }finally{await app.close()}
 })
+test('shared cached art and global Keep survive budget pressure, and unkeep promptly reapplies the evictable budget',async()=>{
+ let downloads=0
+ const app=await library({fetch:async(...args)=>{downloads++;return originals(...args)}})
+ try{
+  const first=await app.run({op:'search',tags:['first']}) as {deck:string}
+  await app.run({op:'keep',work:'1',value:true});await app.run({op:'keep',work:'2',value:true})
+  const one=await app.image('1','original');await app.image('2','original')
+  const second=await app.run({op:'search',tags:['second']}) as {deck:string}
+  assert.equal(await app.image('1','original'),one);assert.equal(downloads,2,'Deck membership shares the same artwork bytes')
+  await app.run({op:'preferences',value:{...defaults,cacheGiB:0.1}})
+  assert.equal(readdirSync(app.cache).length,2,'protected bytes can exceed the evictable budget')
+  for(const deck of [first.deck,second.deck])assert.equal(((await app.run({op:'works',deck,offset:0,limit:20})) as WorkPage).works.find(w=>w.id==='1')!.kept,true)
+  await app.run({op:'keep',work:'1',value:false});await app.run({op:'keep',work:'2',value:false})
+  assert.equal(readdirSync(app.cache).length,1,'newly evictable artwork immediately returns to the budget')
+  assert.equal((await app.snapshot()).decks.every(d=>d.count===3),true)
+ }finally{await app.close()}
+})
