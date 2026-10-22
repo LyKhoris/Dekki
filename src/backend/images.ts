@@ -46,22 +46,9 @@ export class Images {
     }
     return this.initialization
   }
-  private async removeCached(row: any) {
-    if (row.kind === 'thumb' && row.page === 0) this.ledger.queueThumbnail(row.work)
-    await this.ledger.remove(row)
-  }
   private async initialize() {
     await mkdir(this.directory, { recursive: true })
-    let cursor = 0
-    for (;;) {
-      const rows = this.ledger.page(cursor)
-      if (!rows.length || this.stopping) break
-      for (const row of rows) {
-        cursor = row.cursor
-        const ok = row.source === row[row.kind] && await stat(join(this.directory, row.file)).then(s => s.isFile() && s.size === row.size).catch(() => false)
-        if (!ok) await this.removeCached(row)
-      }
-    }
+    await this.ledger.reconcile()
     if (this.stopping) return
     this.ledger.queueInterruptedPalettes()
     this.ledger.verifyDownloads()
@@ -112,7 +99,7 @@ export class Images {
         if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, path)
         return path
       }
-      await this.removeCached(cached)
+      await this.ledger.remove(cached)
       if (kind === 'thumb' && page === 0 && cached.source !== sourceURL) this.store.db.prepare('UPDATE works SET palette=NULL WHERE id=?').run(work)
       this.ledger.pauseDownloads(work)
       this.changed()

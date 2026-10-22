@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
-import { mkdir, unlink } from 'node:fs/promises'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -146,5 +146,80 @@ test('a changed original pauses an affected completed download', async () => {
     await app.run({ op: 'view', deck })
     await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'paused')
     assert.match((await app.snapshot()).decks[0]!.downloadError || '', /original changed/i)
+  } finally { await app.close() }
+})
+
+test('kept artwork survives eviction pressure, protected bytes are reported beyond the budget, and unkeep evicts promptly', async () => {
+  const app = await library({ ids: [1, 2, 3, 4], fetch: originals })
+  try {
+    await app.run({ op: 'search', tags: ['example'] })
+    await app.run({ op: 'keep', work: '1', value: true })
+    await app.run({ op: 'keep', work: '2', value: true })
+    await app.image('1', 'original'); await app.image('2', 'original'); await app.image('3', 'original'); await app.image('4', 'original')
+    await app.run({ op: 'preferences', value: { ...defaults, cacheGiB: 0.1 } })
+    const protectedStorage = app.ledger.storage()
+    assert.equal(protectedStorage.protectedBytes, 2 * 60 * 1024 * 1024)
+    assert.ok(protectedStorage.protectedOverBudget, 'the ledger reports protected bytes beyond the budget')
+    assert.ok(protectedStorage.used > protectedStorage.budget)
+    assert.deepEqual(readdirSync(app.cache).filter(file => !file.endsWith('.part')).sort(), ['1-0-original.jpg', '2-0-original.jpg', '4-0-original.jpg'])
+    await app.run({ op: 'keep', work: '1', value: false })
+    const afterUnkeep = app.ledger.storage()
+    assert.equal(afterUnkeep.protectedBytes, 60 * 1024 * 1024)
+    assert.deepEqual(readdirSync(app.cache).filter(file => !file.endsWith('.part')).sort(), ['2-0-original.jpg', '4-0-original.jpg'], 'unkeeping promptly returns art to the evictable budget')
+    assert.equal(((await app.run({ op: 'works', deck: (await app.snapshot()).decks[0]!.id, offset: 0, limit: 20 })) as WorkPage).total, 4)
+  } finally { await app.close() }
+})
+
+test('downloaded manifest artwork is protected from eviction pressure and reported', async () => {
+  const app = await library({
+    fetch: async input => String(input).includes('_thumb.') ? bytes(await thumbnail()) : originals(input),
+    response: () => Response.json({ illusts: [work(1), work(2)], next_url: null }),
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'download', deck, action: 'start' })
+    await until(async () => (await app.snapshot()).decks[0]!.downloadState === 'complete')
+    await app.run({ op: 'preferences', value: { ...defaults, cacheGiB: 0.1 } })
+    const storage = app.ledger.storage()
+    assert.ok(storage.protectedOverBudget)
+    assert.equal(storage.protectedBytes, storage.used)
+    assert.equal(readdirSync(app.cache).filter(file => !file.endsWith('.part')).length, 4, 'manifest-protected art is never evicted')
+  } finally { await app.close() }
+})
+
+test('a missing or changed cache file leaves accounting and is re-queued for recovery', async () => {
+  let fetched = 0
+  const app = await library({ fetch: async () => { fetched++; return bytes(await thumbnail()) } })
+  try {
+    await app.run({ op: 'search', tags: ['example'] })
+    const file = await app.image('1')
+    assert.ok(app.ledger.storage().used > 0)
+    await unlink(file)
+    await app.ledger.reconcile()
+    assert.equal(app.ledger.storage().used, 0, 'a missing file is removed from accounting')
+    assert.ok(app.ledger.jobs().some(job => job.work === '1'), 'the missing thumbnail is re-queued')
+    await app.image('1')
+    assert.equal(fetched, 2)
+    assert.ok(app.ledger.storage().used > 0)
+    await writeFile(file, Buffer.from('changed'))
+    await app.ledger.reconcile()
+    assert.equal(app.ledger.storage().used, 0, 'a changed file is removed from accounting')
+    await app.image('1')
+    assert.equal(fetched, 3)
+    assert.ok(app.ledger.storage().used > 0)
+  } finally { await app.close() }
+})
+
+test('a failed write reports storage, preserves metadata and leaves accounting ready for retry', async () => {
+  const app = await library({ fetch: async () => bytes(await thumbnail()) })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    rmSync(app.cache, { recursive: true })
+    await assert.rejects(app.image('1'), /free space.*permissions/i)
+    assert.equal(app.ledger.storage().used, 0)
+    assert.equal(((await app.run({ op: 'works', deck, offset: 0, limit: 20 })) as WorkPage).total, 3)
+    await mkdir(app.cache)
+    assert.ok((await app.image('1')).startsWith(app.cache))
+    assert.ok(app.ledger.storage().used > 0)
   } finally { await app.close() }
 })

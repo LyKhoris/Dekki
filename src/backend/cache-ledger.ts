@@ -1,4 +1,4 @@
-import { unlink } from 'node:fs/promises'
+import { stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Store } from './store'
 
@@ -102,6 +102,7 @@ export class CacheLedger {
   // failed unlink leaves the row and its bytes in place so a retry knows what
   // to remove and cannot claim storage that is still occupied.
   async remove(row: CacheRow) {
+    if (row.kind === 'thumb' && row.page === 0) this.queueThumbnail(row.work)
     try { await this.unlink(join(this.directory, row.file)) }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -110,6 +111,23 @@ export class CacheLedger {
       }
     }
     this.forget(row)
+  }
+
+  // Cache rows are promises, not facts. A row whose file disappeared, whose
+  // source changed or whose bytes no longer match is removed from accounting
+  // and its thumbnail is queued for recovery. Metadata is never touched.
+  async reconcile() {
+    let cursor = 0
+    for (;;) {
+      const rows = this.page(cursor)
+      if (!rows.length || this.stopped) break
+      for (const row of rows) {
+        cursor = row.cursor
+        const ok = row.source === row[row.kind] &&
+          await stat(join(this.directory, row.file)).then(s => s.isFile() && s.size === row.size).catch(() => false)
+        if (!ok) await this.remove(row)
+      }
+    }
   }
 
   page(cursor: number) {
