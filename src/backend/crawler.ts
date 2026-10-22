@@ -10,7 +10,7 @@ export class Crawler {
   private stopped = false
   private timer: ReturnType<typeof setTimeout> | undefined
   readonly lifecycle: DeckLifecycle
-  constructor(store: Store, private api: Pixiv, changed: () => void, private thumbs: (ids: string[]) => void, lifecycle?: DeckLifecycle) {
+  constructor(store: Store, private api: Pixiv, changed: () => void, _thumbnails?: (ids: string[]) => void, lifecycle?: DeckLifecycle) {
     this.lifecycle = lifecycle ?? new DeckLifecycle(store, changed)
   }
   wake() {
@@ -29,7 +29,6 @@ export class Crawler {
       throw Error('No supported illustrations or manga were returned on the first page. No Deck was saved.')
     }
     const id = this.lifecycle.start(tags, page.works, page.next)
-    this.thumbs(page.works.filter((w: any) => w.x_restrict === 0).map((w: any) => String(w.id)))
     this.wake()
     return id
   }
@@ -44,7 +43,6 @@ export class Crawler {
       const page = await this.api.search(work.tags, work.start, work.end, work.offset)
       if (this.stopped) return
       this.lifecycle.complete(work, page.works, page.next)
-      this.thumbs(page.works.filter((a: any) => !a.x_restrict).map((a: any) => String(a.id)))
     } catch (error) {
       if (work && !this.stopped) {
         const e = error instanceof RemoteError ? error : new RemoteError('protocol', 'Indexing stopped after an unexpected response. Progress is preserved.')

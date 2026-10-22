@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import sharp from 'sharp'
 import { Store } from './store'
+import { CacheLedger, cacheKey, storageMessages } from './cache-ledger'
 
 type Kind = 'thumb' | 'full' | 'original'
 interface ImageIO {
@@ -27,7 +28,10 @@ export class Images {
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined
   private downloading = new Set<string>()
   private stopping = false
-  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}) {}
+  readonly ledger: CacheLedger
+  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}, ledger?: CacheLedger) {
+    this.ledger = ledger ?? new CacheLedger(store, directory, { unlink: io.unlink, report })
+  }
   private initialization: Promise<void> | undefined
   private initializationFailed = false
   private initializing = false
@@ -42,33 +46,13 @@ export class Images {
     }
     return this.initialization
   }
-  private async removeCached(row: any) {
-    if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
-    try { await this.io.unlink(join(this.directory, row.file)) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
-    this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
-  }
   private async initialize() {
     await mkdir(this.directory, { recursive: true })
-    let cursor = 0
-    for (;;) {
-      const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.*,p.thumb,p.full,p.original FROM cache c
-        LEFT JOIN pages p ON p.work=c.work AND p.page=c.page WHERE c.rowid>? ORDER BY c.rowid LIMIT 100`).all(cursor) as any[]
-      if (!rows.length || this.stopping) break
-      for (const row of rows) {
-        cursor = row.cursor
-        const ok = row.source === row[row.kind] && await stat(join(this.directory, row.file)).then(s => s.isFile() && s.size === row.size).catch(() => false)
-        if (!ok) await this.removeCached(row)
-      }
-    }
+    await this.ledger.reconcile()
     if (this.stopping) return
-    this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT w.id FROM works w
-      WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)`).run()
-    this.store.db.prepare(`UPDATE decks SET download_state=CASE WHEN
-      EXISTS(SELECT 1 FROM manifest WHERE deck=decks.id)
-      AND NOT EXISTS(SELECT 1 FROM manifest m LEFT JOIN cache c ON c.work=m.work AND c.page=m.page AND c.kind=m.kind WHERE m.deck=decks.id AND c.file IS NULL)
-      AND NOT EXISTS(SELECT 1 FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=decks.id AND NOT EXISTS(SELECT 1 FROM manifest f WHERE f.deck=m.deck AND f.work=p.work AND f.page=p.page AND f.kind='original'))
-      THEN 'complete' ELSE 'paused' END WHERE download_state='verifying'`).run()
+    this.ledger.completeLegacyJobBackfill()
+    this.ledger.queueInterruptedPalettes()
+    this.ledger.verifyDownloads()
     this.changed()
     await this.evict()
     void this.drain()
@@ -87,7 +71,7 @@ export class Images {
   }
   async get(work: string, page: number, kind: Kind): Promise<string> {
     if (this.stopping) throw Error('Application is closing')
-    const key = [work, page, kind].join(':')
+    const key = cacheKey(work, page, kind)
     const existing = this.pending.get(key)
     if (existing && !this.controllers.get(key)?.signal.aborted) return existing
     if (kind === 'full') for (const [other, controller] of this.controllers) if (other !== key && other.endsWith(':full')) controller.abort()
@@ -108,20 +92,20 @@ export class Images {
     const metadata = this.store.db.prepare('SELECT * FROM pages WHERE work=? AND page=?').get(work, page) as any
     if (!metadata) throw Error('Artwork page unavailable')
     const sourceURL = metadata[kind]
-    const cached = this.store.db.prepare('SELECT * FROM cache WHERE work=? AND page=? AND kind=?').get(work, page, kind) as any
+    const cached = this.ledger.get(work, page, kind)
     if (cached) {
       const path = join(this.directory, cached.file)
-      if (cached.source === sourceURL && await stat(path).then(s => s.isFile() && s.size === cached.size).catch(() => false)) {
-        this.store.db.prepare('UPDATE cache SET used=? WHERE work=? AND page=? AND kind=?').run(Date.now(), work, page, kind)
+      if (await this.ledger.valid(cached, sourceURL)) {
+        this.ledger.touch(work, page, kind)
         if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, path)
         return path
       }
-      await this.removeCached(cached)
+      await this.ledger.remove(cached)
       if (kind === 'thumb' && page === 0 && cached.source !== sourceURL) this.store.db.prepare('UPDATE works SET palette=NULL WHERE id=?').run(work)
-      this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(work)
+      this.ledger.pauseDownloads(work)
       this.changed()
     }
-    if (kind === 'thumb' && page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
+    if (kind === 'thumb' && page === 0) this.ledger.queueThumbnail(work)
     const url = new URL(metadata[kind === 'thumb' ? 'thumb' : kind === 'full' ? 'full' : 'original'])
     if (url.protocol !== 'https:' || !(url.hostname === 'i.pximg.net' || url.hostname.endsWith('.pximg.net')) || url.username || url.password || url.port) throw Error('Unsupported artwork host')
     const extension = kind === 'original' ? extname(url.pathname).toLowerCase() : '.webp'
@@ -144,11 +128,10 @@ export class Images {
       }).webp({ quality: kind === 'thumb' ? 80 : 90 }), createWriteStream(temporary, { mode: 0o600 }))
       await rename(temporary, target)
       const size = (await stat(target)).size
-      this.store.db.prepare('INSERT INTO cache(work,page,kind,file,size,used,source) VALUES (?,?,?,?,?,?,?) ON CONFLICT(work,page,kind) DO UPDATE SET file=excluded.file,size=excluded.size,used=excluded.used,source=excluded.source')
-        .run(work, page, kind, file, size, Date.now(), sourceURL)
+      this.ledger.record({ work, page, kind, file, size, used: Date.now(), source: sourceURL })
       if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target, true)
       await this.evict(file)
-      if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+      if (kind === 'thumb' && page === 0) this.ledger.completeJob(work)
       this.lastStorageError = ''
       this.changed()
       return target
@@ -159,9 +142,8 @@ export class Images {
       // when it was removed. Only destination-file failures are storage errors.
       const missingDestination = failure.code === 'ENOENT' && (failure.path === temporary || failure.path === target)
       if (missingDestination || ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes(failure.code || '')) {
-        const message = 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.'
-        this.reportStorage(message)
-        throw Error(message)
+        this.reportStorage(storageMessages.write)
+        throw Error(storageMessages.write)
       }
       throw error
     } finally { this.release() }
@@ -181,51 +163,25 @@ export class Images {
         this.changed()
       } finally { if (!ownsSlot) this.release() }
     }
-    this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
+    this.ledger.completeJob(work)
   }
-  private eviction: Promise<void> = Promise.resolve()
-  private evicting = 0
   evict(exclude = ''): Promise<void> {
-    this.evicting++
-    const result = this.eviction.then(() => this.evictFiles(exclude)).finally(() => { this.evicting-- })
-    this.eviction = result.catch(() => {})
-    return result
+    return this.ledger.evict(exclude, row => this.pending.has(cacheKey(row.work, row.page, row.kind)))
   }
-  private async evictFiles(exclude: string) {
-    const budget = this.store.preferences().cacheGiB * 1024 ** 3
-    let used = 0, previousUsed = Number.MAX_SAFE_INTEGER, previousRow = Number.MAX_SAFE_INTEGER
-    for (;;) {
-      const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.* FROM cache c
-        WHERE NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
-        AND NOT EXISTS(SELECT 1 FROM manifest m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)
-        AND (used<? OR (used=? AND c.rowid<?)) ORDER BY used DESC,c.rowid DESC LIMIT 100`)
-        .all(previousUsed, previousUsed, previousRow) as any[]
-      if (!rows.length || this.stopping) break
-      for (const row of rows) {
-        previousUsed = row.used; previousRow = row.cursor
-        used += row.size
-        if (used <= budget || row.file === exclude || this.pending.has([row.work, row.page, row.kind].join(':'))) continue
-        try { await this.io.unlink(join(this.directory, row.file)) }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
-        this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
-      }
-    }
-  }
-  thumbnails(_ids: string[]) { clearTimeout(this.backgroundTimer); void this.drain() }
   private draining = false
   private async drain() {
     if (this.draining || this.stopping) return
     this.draining = true
     try {
       // Only a small batch is resident; pending jobs survive restart.
-      const jobs = this.store.db.prepare('SELECT work FROM image_jobs WHERE retry_at<=? ORDER BY rowid DESC LIMIT 20').all(Date.now()) as { work: string }[]
+      const jobs = this.ledger.jobs()
       for (const job of jobs) {
         if (this.stopping) break
         try {
           await this.get(job.work, 0, 'thumb')
-          this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(job.work)
+          this.ledger.completeJob(job.work)
         } catch {
-          this.store.db.prepare('UPDATE image_jobs SET retry_at=? WHERE work=?').run(Date.now() + 60_000, job.work)
+          this.ledger.retryJob(job.work, Date.now() + 60_000)
         }
       }
     } finally {
@@ -237,17 +193,11 @@ export class Images {
     this.store.deck(deck)
     if (!start) {
       this.downloading.delete(deck)
-      this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id=?").run(deck)
+      this.ledger.pauseDownload(deck)
       this.changed(); return
     }
     if (this.downloading.has(deck)) return
-    this.store.db.transaction(() => {
-      this.store.db.prepare(`INSERT OR IGNORE INTO manifest
-        SELECT ?,p.work,p.page,'original' FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=?`).run(deck, deck)
-      this.store.db.prepare(`INSERT OR IGNORE INTO manifest
-        SELECT ?,p.work,p.page,'thumb' FROM pages p JOIN membership m ON m.work=p.work WHERE m.deck=? AND p.page=0`).run(deck, deck)
-      this.store.db.prepare("UPDATE decks SET download_state='running',download_error=NULL WHERE id=?").run(deck)
-    })()
+    this.ledger.beginDownload(deck)
     this.downloading.add(deck); this.changed()
     void this.runDownload(deck)
   }
@@ -255,7 +205,7 @@ export class Images {
     try {
       let cursor = 0
       for (;;) {
-        const row = this.store.db.prepare('SELECT rowid AS cursor,work,page,kind FROM manifest WHERE deck=? AND rowid>? ORDER BY rowid LIMIT 1').get(deck, cursor) as any
+        const row = this.ledger.nextManifest(deck, cursor)
         if (!row) break
         cursor = row.cursor
         if (!this.downloading.has(deck) || this.stopping) return
@@ -264,14 +214,11 @@ export class Images {
       }
       if (!this.downloading.has(deck) || this.stopping) return
       // New memberships arriving during download require another explicit pass.
-      const missing = this.store.db.prepare(`SELECT count(*) AS n FROM pages p JOIN membership m ON m.work=p.work
-        WHERE m.deck=? AND NOT EXISTS(SELECT 1 FROM manifest f WHERE f.deck=m.deck AND f.work=p.work AND f.page=p.page AND f.kind='original')`).get(deck) as any
-      this.store.db.prepare('UPDATE decks SET download_state=?,download_error=? WHERE id=?')
-        .run(missing.n ? 'paused' : 'complete', missing.n ? 'New artwork arrived. Resume to include it.' : null, deck)
+      this.ledger.finishDownload(deck)
     } catch {
-      this.store.db.prepare("UPDATE decks SET download_state='error',download_error='Download interrupted. Check connection, free space and folder permissions; then retry.' WHERE id=?").run(deck)
+      this.ledger.failDownload(deck)
     } finally { this.downloading.delete(deck); this.changed() }
   }
-  stop() { this.stopping = true; for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }
-  get idle() { return this.pending.size === 0 && !this.initializing && !this.draining && !this.evicting }
+  stop() { this.stopping = true; this.ledger.stop(); for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }
+  get idle() { return this.pending.size === 0 && !this.initializing && !this.draining && this.ledger.idle }
 }
