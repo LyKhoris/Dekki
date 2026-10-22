@@ -47,6 +47,7 @@
   "author": "Dekki contributors",
   "build": {
     "appId": "io.github.LyKhoris.Dekki.Rebuild",
+    "afterPack": "scripts/package-linux.cjs",
     "productName": "Dekki",
     "directories": {
       "output": "release"
