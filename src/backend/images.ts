@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import sharp from 'sharp'
 import { Store } from './store'
+import { CacheLedger, cacheKey, storageMessages } from './cache-ledger'
 
 type Kind = 'thumb' | 'full' | 'original'
 interface ImageIO {
@@ -27,7 +28,10 @@ export class Images {
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined
   private downloading = new Set<string>()
   private stopping = false
-  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}) {}
+  readonly ledger: CacheLedger
+  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}, ledger?: CacheLedger) {
+    this.ledger = ledger ?? new CacheLedger(store, directory, { unlink: io.unlink, report })
+  }
   private initialization: Promise<void> | undefined
   private initializationFailed = false
   private initializing = false
@@ -44,16 +48,13 @@ export class Images {
   }
   private async removeCached(row: any) {
     if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
-    try { await this.io.unlink(join(this.directory, row.file)) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
-    this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
+    await this.ledger.remove(row)
   }
   private async initialize() {
     await mkdir(this.directory, { recursive: true })
     let cursor = 0
     for (;;) {
-      const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.*,p.thumb,p.full,p.original FROM cache c
-        LEFT JOIN pages p ON p.work=c.work AND p.page=c.page WHERE c.rowid>? ORDER BY c.rowid LIMIT 100`).all(cursor) as any[]
+      const rows = this.ledger.page(cursor)
       if (!rows.length || this.stopping) break
       for (const row of rows) {
         cursor = row.cursor
@@ -87,7 +88,7 @@ export class Images {
   }
   async get(work: string, page: number, kind: Kind): Promise<string> {
     if (this.stopping) throw Error('Application is closing')
-    const key = [work, page, kind].join(':')
+    const key = cacheKey(work, page, kind)
     const existing = this.pending.get(key)
     if (existing && !this.controllers.get(key)?.signal.aborted) return existing
     if (kind === 'full') for (const [other, controller] of this.controllers) if (other !== key && other.endsWith(':full')) controller.abort()
@@ -108,11 +109,11 @@ export class Images {
     const metadata = this.store.db.prepare('SELECT * FROM pages WHERE work=? AND page=?').get(work, page) as any
     if (!metadata) throw Error('Artwork page unavailable')
     const sourceURL = metadata[kind]
-    const cached = this.store.db.prepare('SELECT * FROM cache WHERE work=? AND page=? AND kind=?').get(work, page, kind) as any
+    const cached = this.ledger.get(work, page, kind)
     if (cached) {
       const path = join(this.directory, cached.file)
       if (cached.source === sourceURL && await stat(path).then(s => s.isFile() && s.size === cached.size).catch(() => false)) {
-        this.store.db.prepare('UPDATE cache SET used=? WHERE work=? AND page=? AND kind=?').run(Date.now(), work, page, kind)
+        this.ledger.touch(work, page, kind)
         if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, path)
         return path
       }
@@ -144,8 +145,7 @@ export class Images {
       }).webp({ quality: kind === 'thumb' ? 80 : 90 }), createWriteStream(temporary, { mode: 0o600 }))
       await rename(temporary, target)
       const size = (await stat(target)).size
-      this.store.db.prepare('INSERT INTO cache(work,page,kind,file,size,used,source) VALUES (?,?,?,?,?,?,?) ON CONFLICT(work,page,kind) DO UPDATE SET file=excluded.file,size=excluded.size,used=excluded.used,source=excluded.source')
-        .run(work, page, kind, file, size, Date.now(), sourceURL)
+      this.ledger.record({ work, page, kind, file, size, used: Date.now(), source: sourceURL })
       if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target, true)
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
@@ -159,9 +159,8 @@ export class Images {
       // when it was removed. Only destination-file failures are storage errors.
       const missingDestination = failure.code === 'ENOENT' && (failure.path === temporary || failure.path === target)
       if (missingDestination || ['ENOSPC', 'EDQUOT', 'EACCES', 'EPERM', 'EROFS', 'ENOTDIR'].includes(failure.code || '')) {
-        const message = 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.'
-        this.reportStorage(message)
-        throw Error(message)
+        this.reportStorage(storageMessages.write)
+        throw Error(storageMessages.write)
       }
       throw error
     } finally { this.release() }
@@ -183,33 +182,8 @@ export class Images {
     }
     this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
   }
-  private eviction: Promise<void> = Promise.resolve()
-  private evicting = 0
   evict(exclude = ''): Promise<void> {
-    this.evicting++
-    const result = this.eviction.then(() => this.evictFiles(exclude)).finally(() => { this.evicting-- })
-    this.eviction = result.catch(() => {})
-    return result
-  }
-  private async evictFiles(exclude: string) {
-    const budget = this.store.preferences().cacheGiB * 1024 ** 3
-    let used = 0, previousUsed = Number.MAX_SAFE_INTEGER, previousRow = Number.MAX_SAFE_INTEGER
-    for (;;) {
-      const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.* FROM cache c
-        WHERE NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
-        AND NOT EXISTS(SELECT 1 FROM manifest m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)
-        AND (used<? OR (used=? AND c.rowid<?)) ORDER BY used DESC,c.rowid DESC LIMIT 100`)
-        .all(previousUsed, previousUsed, previousRow) as any[]
-      if (!rows.length || this.stopping) break
-      for (const row of rows) {
-        previousUsed = row.used; previousRow = row.cursor
-        used += row.size
-        if (used <= budget || row.file === exclude || this.pending.has([row.work, row.page, row.kind].join(':'))) continue
-        try { await this.io.unlink(join(this.directory, row.file)) }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { const message = 'Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.'; this.reportStorage(message); throw Error(message) } }
-        this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
-      }
-    }
+    return this.ledger.evict(exclude, row => this.pending.has(cacheKey(row.work, row.page, row.kind)))
   }
   thumbnails(_ids: string[]) { clearTimeout(this.backgroundTimer); void this.drain() }
   private draining = false
@@ -272,6 +246,6 @@ export class Images {
       this.store.db.prepare("UPDATE decks SET download_state='error',download_error='Download interrupted. Check connection, free space and folder permissions; then retry.' WHERE id=?").run(deck)
     } finally { this.downloading.delete(deck); this.changed() }
   }
-  stop() { this.stopping = true; for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }
-  get idle() { return this.pending.size === 0 && !this.initializing && !this.draining && !this.evicting }
+  stop() { this.stopping = true; this.ledger.stop(); for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }
+  get idle() { return this.pending.size === 0 && !this.initializing && !this.draining && this.ledger.idle }
 }
