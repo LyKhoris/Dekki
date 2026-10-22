@@ -17,7 +17,7 @@ async function library(fetch: (url:URL)=>Promise<Response>|Response, savedDirect
  const store=new Store(directory)
  const api=new Pixiv(async op=>restoring&&op==='read'?'saved-refresh':null,()=>{}, {fetch:async input=>String(input).includes('/auth/token')?typeof restoring==='function'&&restoring()?Promise.reject(new TypeError('offline')):Response.json({access_token:'fake',refresh_token:'fake',expires_in:3600}):fetch(new URL(String(input))),sleep:async()=>{}}, {read:()=>store.backoff(),write:until=>store.setBackoff(until)})
  if(!restoring)await api.authorize('fake','fake')
- const crawler=new Crawler(store,api,()=>{},()=>{})
+ const crawler=new Crawler(store,api,()=>{})
  const services={store,api,crawler,images:new Images(store,join(directory,'cache'),()=>{}),changed:()=>{}}
  return {directory,startup:()=>restoreSession(services),run:(c:Command)=>command(c,services),snapshot:()=>command({op:'snapshot'},services) as Promise<Snapshot>,close:(retain=false)=>{crawler.stop();store.close();if(!retain)rmSync(directory,{recursive:true,force:true})}}
 }

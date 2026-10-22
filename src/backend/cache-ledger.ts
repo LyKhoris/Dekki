@@ -1,8 +1,8 @@
 import { stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ImageKind } from '../shared/contract'
 import type { Store } from './store'
 
-export type ImageKind = 'thumb' | 'full' | 'original'
 export interface CacheRow {
   work: string
   page: number
@@ -57,7 +57,7 @@ export class CacheLedger {
     this.report = io.report ?? (() => {})
     // Match store-open behavior: a download reported complete by a previous
     // process is not trusted until its manifest is reconciled after images.
-    this.store.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
+    this.markUnverifiedDownloads()
   }
 
   budget(): number {
@@ -259,7 +259,7 @@ export class CacheLedger {
   // instead of trusting the last process's state. An interrupted run pauses.
   verifyDownloads() {
     this.store.db.transaction(() => {
-      this.store.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
+      this.markUnverifiedDownloads()
       const rows = this.store.db.prepare("SELECT id FROM decks WHERE download_state='verifying'").all() as { id: string }[]
       const update = this.store.db.prepare('UPDATE decks SET download_state=? WHERE id=?')
       for (const row of rows) update.run(this.downloadComplete(row.id) ? 'complete' : 'paused', row.id)
@@ -279,6 +279,13 @@ export class CacheLedger {
 
   pauseDownloads(work: string) {
     this.store.db.prepare("UPDATE decks SET download_state='paused' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(work)
+  }
+
+  // A download reported complete by a previous process is not trusted until its
+  // manifest is reconciled; an interrupted run pauses. The constructor and
+  // startup verification apply this one rule.
+  private markUnverifiedDownloads() {
+    this.store.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'verifying' ELSE 'paused' END WHERE download_state IN ('running','complete')").run()
   }
 
   private missingManifestEntries(deck: string): number {

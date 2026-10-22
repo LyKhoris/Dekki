@@ -73,6 +73,9 @@ export interface OperationDefinition {
   // Window controls are usable before the library finishes starting; every
   // other operation observes the existing ready gate.
   requiresReady: boolean
+  // Whether a successful command can change library state, so the renderer
+  // re-reads the snapshot. Declared here instead of a second operation list.
+  refresh: boolean
   validate: (request: Record<string, unknown>) => void
 }
 
@@ -81,9 +84,9 @@ const valid = (check: boolean, message: string) => { if (!check) throw Error(mes
 const none = () => {}
 
 export const operations: { [K in Operation]: OperationDefinition } = {
-  snapshot: { owner: 'library', requiresReady: true, validate: none },
+  snapshot: { owner: 'library', requiresReady: true, refresh: true, validate: none },
   preferences: {
-    owner: 'library', requiresReady: true,
+    owner: 'library', requiresReady: true, refresh: true,
     validate: c => {
       const p = c.value as Preferences
       if (!p || !Number.isFinite(p.cacheGiB) || p.cacheGiB < 0.1 || p.cacheGiB > 1024 ||
@@ -91,40 +94,40 @@ export const operations: { [K in Operation]: OperationDefinition } = {
     }
   },
   search: {
-    owner: 'library', requiresReady: true,
+    owner: 'library', requiresReady: true, refresh: true,
     validate: c => valid(Array.isArray(c.tags) && c.tags.length >= 1 && c.tags.every(t => typeof t === 'string' && !!t.trim() && t.length <= 200 && !/\s/.test(t.trim())), 'Enter individual tags without spaces')
   },
   suggest: {
-    owner: 'library', requiresReady: true,
+    owner: 'library', requiresReady: true, refresh: false,
     validate: c => valid(typeof c.text === 'string' && c.text.length <= 200 && (c.counts === undefined || typeof c.counts === 'boolean'), 'Invalid search')
   },
   works: {
-    owner: 'library', requiresReady: true,
+    owner: 'library', requiresReady: true, refresh: false,
     validate: c => {
       if (c.anchor !== undefined && !id(c.anchor)) throw Error('Invalid anchor')
       valid(id(c.deck) && Number.isInteger(c.offset) && Number(c.offset) >= 0 && Number.isInteger(c.limit) && Number(c.limit) >= 1 && Number(c.limit) <= 200 &&
         (c.revision === undefined || Number.isInteger(c.revision)), 'Invalid page')
     }
   },
-  view: { owner: 'library', requiresReady: true, validate: c => valid(id(c.deck), 'Invalid Deck') },
+  view: { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck), 'Invalid Deck') },
   filters: {
-    owner: 'library', requiresReady: true,
+    owner: 'library', requiresReady: true, refresh: true,
     validate: c => valid(id(c.deck) && sorts.includes(c.sort as Sort) && typeof c.adult === 'boolean' && typeof c.kept === 'boolean', 'Invalid filters')
   },
-  keep: { owner: 'library', requiresReady: true, validate: c => valid(id(c.work) && typeof c.value === 'boolean', 'Invalid Keep') },
+  keep: { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.work) && typeof c.value === 'boolean', 'Invalid Keep') },
   reorder: {
-    owner: 'library', requiresReady: true,
+    owner: 'library', requiresReady: true, refresh: true,
     validate: c => valid(id(c.deck) && id(c.work) && (c.before === null || id(c.before)), 'Invalid order')
   },
-  job: { owner: 'library', requiresReady: true, validate: c => valid(id(c.deck) && ['pause', 'resume', 'refresh'].includes(String(c.action)), 'Invalid job') },
-  download: { owner: 'library', requiresReady: true, validate: c => valid(id(c.deck) && ['start', 'cancel'].includes(String(c.action)), 'Invalid download') },
-  login: { owner: 'host', requiresReady: true, validate: c => valid(typeof c.browser === 'boolean', 'Invalid login') },
-  'login-code': { owner: 'host', requiresReady: true, validate: c => valid(typeof c.code === 'string' && c.code.length <= 4096, 'Invalid callback') },
-  logout: { owner: 'host', requiresReady: true, validate: none },
-  external: { owner: 'host', requiresReady: true, validate: c => valid(id(c.work) && /^\d+$/.test(c.work as string), 'Invalid artwork') },
-  copy: { owner: 'host', requiresReady: true, validate: c => valid(id(c.work) && /^\d+$/.test(c.work as string), 'Invalid artwork') },
-  save: { owner: 'host', requiresReady: true, validate: c => valid(id(c.work) && Number.isInteger(c.page) && Number(c.page) >= 0 && Number(c.page) <= 10000, 'Invalid page') },
-  window: { owner: 'host', requiresReady: false, validate: c => valid(['minimize', 'maximize', 'close'].includes(String(c.action)), 'Invalid window action') }
+  job: { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck) && ['pause', 'resume', 'refresh'].includes(String(c.action)), 'Invalid job') },
+  download: { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck) && ['start', 'cancel'].includes(String(c.action)), 'Invalid download') },
+  login: { owner: 'host', requiresReady: true, refresh: true, validate: c => valid(typeof c.browser === 'boolean', 'Invalid login') },
+  'login-code': { owner: 'host', requiresReady: true, refresh: true, validate: c => valid(typeof c.code === 'string' && c.code.length <= 4096, 'Invalid callback') },
+  logout: { owner: 'host', requiresReady: true, refresh: true, validate: none },
+  external: { owner: 'host', requiresReady: true, refresh: true, validate: c => valid(id(c.work) && /^\d+$/.test(c.work as string), 'Invalid artwork') },
+  copy: { owner: 'host', requiresReady: true, refresh: true, validate: c => valid(id(c.work) && /^\d+$/.test(c.work as string), 'Invalid artwork') },
+  save: { owner: 'host', requiresReady: true, refresh: true, validate: c => valid(id(c.work) && Number.isInteger(c.page) && Number(c.page) >= 0 && Number(c.page) <= 10000, 'Invalid page') },
+  window: { owner: 'host', requiresReady: false, refresh: false, validate: c => valid(['minimize', 'maximize', 'close'].includes(String(c.action)), 'Invalid window action') }
 }
 
 export const sorts: Sort[] = ['popular', 'newest', 'oldest', 'views', 'custom']

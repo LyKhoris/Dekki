@@ -19,7 +19,7 @@ async function library(options:{directory?:string;ids?:number[];fetch?:typeof fe
  const api=new Pixiv(async()=>null,()=>{}, {fetch:async input=>String(input).includes('/auth/token')?Response.json({access_token:'fake',refresh_token:'fake',expires_in:3600}):Response.json({illusts:(options.ids||[1,2,3]).map(work),next_url:null}),sleep:async()=>{}})
  await api.authorize('fake','fake')
  const images=new Images(store,cache,()=>{}, {fetch:options.fetch||(()=>{throw Error('offline')}),unlink:options.unlink||unlink,palette:options.palette|| (async file=>{const {dominant}=await sharp(file).stats();return `rgb(${dominant.r} ${dominant.g} ${dominant.b})`})})
- const crawler=new Crawler(store,api,()=>{},()=>{})
+ const crawler=new Crawler(store,api,()=>{})
  const services={store,api,crawler,images,changed:()=>{}}
  return {directory,cache,init:()=>images.init(),run:(c:Command)=>{validate(c);return command(c,services)},image:(work:string,kind:'thumb'|'full'|'original'='thumb')=>imageRequest({work,page:0,kind},{images}),snapshot:()=>command({op:'snapshot'},services) as Promise<Snapshot>,close:async(retain=false)=>{crawler.stop();images.stop();while(!images.idle||!crawler.idle)await new Promise(r=>setTimeout(r,5));store.close();if(!retain)rmSync(directory,{recursive:true,force:true})}}
 }

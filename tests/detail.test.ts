@@ -19,7 +19,7 @@ test('returning to an aborted detail demand obtains a fresh image instead of reu
   const artwork = (id: number) => ({ id, type: 'illust', title: 'Example', user: { name: 'Artist' }, tags: [], image_urls: { medium: `https://i.pximg.net/${id}.jpg`, large: `https://i.pximg.net/${id}.jpg` }, create_date: '2024-01-01T00:00:00Z', width: 1, height: 1, total_bookmarks: 1, total_view: 1, x_restrict: 0 })
   const api = new Pixiv(async () => null, () => {}, { fetch: async input => String(input).includes('/auth/token') ? Response.json({ access_token: 'fake', refresh_token: 'fake', expires_in: 3600 }) : Response.json({ illusts: [artwork(1), artwork(2)], next_url: null }), sleep: async () => {} })
   await api.authorize('fake', 'fake')
-  const crawler = new Crawler(store, api, () => {}, () => {})
+  const crawler = new Crawler(store, api, () => {})
   const bytes = await sharp({ create: { width: 1, height: 1, channels: 3, background: '#123456' } }).png().toBuffer()
   let releaseOld!: () => void, firstStarted!: () => void, secondStarted!: () => void
   const first = new Promise<void>(r => { firstStarted = r })

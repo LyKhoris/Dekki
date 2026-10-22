@@ -23,7 +23,7 @@ async function library(response: (url: URL) => Promise<Response> | Response, sav
     sleep: async () => {},
   })
   await api.authorize('fake', 'fake')
-  const crawler = new Crawler(store, api, () => {}, () => {})
+  const crawler = new Crawler(store, api, () => {})
   const services = { store, api, crawler, images: new Images(store, join(directory, 'cache'), () => {}), changed: () => {} }
   return {
     directory,

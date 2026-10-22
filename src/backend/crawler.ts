@@ -10,7 +10,7 @@ export class Crawler {
   private stopped = false
   private timer: ReturnType<typeof setTimeout> | undefined
   readonly lifecycle: DeckLifecycle
-  constructor(store: Store, private api: Pixiv, changed: () => void, _thumbnails?: (ids: string[]) => void, lifecycle?: DeckLifecycle) {
+  constructor(store: Store, private api: Pixiv, changed: () => void, lifecycle?: DeckLifecycle) {
     this.lifecycle = lifecycle ?? new DeckLifecycle(store, changed)
   }
   wake() {

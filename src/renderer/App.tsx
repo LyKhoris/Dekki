@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
-import { defaults, sorts } from '../shared/contract'
+import { defaults, operations, sorts } from '../shared/contract'
 import { createBrowseSession, PAGE, type BrowseState, type BrowseSession } from './browse'
 
 const art = (id: string, kind = 'thumb', page = 0) => `artwork://image/${id}/${kind}/${page}`
@@ -568,7 +568,7 @@ function App() {
     try {
       const result = await window.dekki.command(command)
       if (isKeep(command)) session.confirmKeep(command.work, command.value)
-      if (!['suggest', 'works', 'window'].includes(command.op)) await refresh()
+      if (operations[command.op].refresh) await refresh()
       if (command.op === 'copy') setToast('Link copied')
       return result
     } catch (e) { setError(String(e instanceof Error ? e.message : e)); return null }

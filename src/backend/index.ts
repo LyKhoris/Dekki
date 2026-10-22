@@ -30,7 +30,7 @@ async function initialize(data: string, cache: string) {
   const ledger = new CacheLedger(store, cache, { report })
   images = new Images(store, cache, changed, undefined, report, ledger)
   api = new Pixiv((op, value) => vault.request(op, value), changed, undefined, { read: () => store.backoff(), write: until => store.setBackoff(until) })
-  crawler = new Crawler(store, api, changed, undefined, new DeckLifecycle(store, changed, ledger))
+  crawler = new Crawler(store, api, changed, new DeckLifecycle(store, changed, ledger))
   void images.init().catch(() => port.postMessage({ type: 'event', event: { error: 'Image storage unavailable. Check free space and cache-folder permissions. Metadata is preserved.' } }))
   void restoreSession({ store, api, crawler, changed }, () => closing)
 }
