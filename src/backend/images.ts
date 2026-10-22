@@ -29,13 +29,15 @@ export class Images {
   constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO, private report: (message: string) => void = () => {}) {}
   private initialization: Promise<void> | undefined
   private initializationFailed = false
+  private initializing = false
   init(): Promise<void> {
     if (!this.initialization) {
       this.initializationFailed = false
+      this.initializing = true
       this.initialization = this.initialize().catch(error => {
         this.initialization = undefined; this.initializationFailed = true
         throw error
-      })
+      }).finally(() => { this.initializing = false })
     }
     return this.initialization
   }
@@ -58,6 +60,7 @@ export class Images {
         if (!ok) await this.removeCached(row)
       }
     }
+    if (this.stopping) return
     this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT w.id FROM works w
       WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)`).run()
     this.store.db.prepare(`UPDATE decks SET download_state=CASE WHEN
@@ -74,7 +77,13 @@ export class Images {
     if (this.active >= 3) await new Promise<void>(resolve => priority ? this.waiting.unshift(resolve) : this.waiting.push(resolve))
     this.active++
   }
-  private release() { this.active--; this.waiting.shift()?.() }
+  private evictionTimer: ReturnType<typeof setTimeout> | undefined
+  private release() {
+    this.active--; this.waiting.shift()?.()
+    // Reapply the budget after request-finally handlers release protected paths.
+    clearTimeout(this.evictionTimer)
+    if (!this.stopping) this.evictionTimer = setTimeout(() => { void this.evict().catch(() => {}) }, 0)
+  }
   async get(work: string, page: number, kind: Kind): Promise<string> {
     if (this.stopping) throw Error('Application is closing')
     const key = [work, page, kind].join(':')
@@ -161,8 +170,10 @@ export class Images {
     this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
   }
   private eviction: Promise<void> = Promise.resolve()
+  private evicting = 0
   evict(exclude = ''): Promise<void> {
-    const result = this.eviction.then(() => this.evictFiles(exclude))
+    this.evicting++
+    const result = this.eviction.then(() => this.evictFiles(exclude)).finally(() => { this.evicting-- })
     this.eviction = result.catch(() => {})
     return result
   }
@@ -247,6 +258,6 @@ export class Images {
       this.store.db.prepare("UPDATE decks SET download_state='error',download_error='Download interrupted. Check connection, free space and folder permissions; then retry.' WHERE id=?").run(deck)
     } finally { this.downloading.delete(deck); this.changed() }
   }
-  stop() { this.stopping = true; for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer) }
-  get idle() { return this.pending.size === 0 }
+  stop() { this.stopping = true; for (const controller of this.controllers.values()) controller.abort(); this.downloading.clear(); clearTimeout(this.backgroundTimer); clearTimeout(this.evictionTimer) }
+  get idle() { return this.pending.size === 0 && !this.initializing && !this.draining && !this.evicting }
 }

@@ -100,3 +100,20 @@ test('an unusable cache folder reports storage recovery while metadata survives 
   assert.ok(existsSync(await app.image('1')))
  }finally{await app.close()}
 })
+test('shutdown waits for in-flight eviction accounting before closing the durable library',async()=>{
+ let release!:()=>void,started!:()=>void
+ const gated=new Promise<void>(r=>{release=r}),removing=new Promise<void>(r=>{started=r})
+ let block=false
+ const app=await library({fetch:originals,unlink:async path=>{if(block){started();await gated}return unlink(path)}})
+ let closing:Promise<void>|undefined
+ try{
+  await app.run({op:'search',tags:['example']})
+  await app.image('1','original');await app.image('2','original');block=true
+  const changing=app.run({op:'preferences',value:{...defaults,cacheGiB:0.1}})
+  await removing
+  closing=app.close(true)
+  const settled=Promise.all([changing,closing])
+  await new Promise(r=>setImmediate(r));release()
+  await settled
+ }finally{release?.();if(closing)await closing;else await app.close(true);rmSync(app.directory,{recursive:true,force:true})}
+})
