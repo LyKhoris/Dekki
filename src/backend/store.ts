@@ -1,5 +1,4 @@
 import Database from 'better-sqlite3'
-import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaults, type Deck, type Preferences, type Sort, type WorkPage } from '../shared/contract'
@@ -119,19 +118,11 @@ export class Store {
     if (!row) throw Error('Deck no longer exists')
     return row
   }
-  addWindow(deck: string, start: string, end: string, kind = 'history') {
-    this.db.prepare('INSERT INTO windows(id,deck,start,end,kind) VALUES (?,?,?,?,?)').run(randomUUID(), deck, start, end, kind)
-  }
   recent(tags: string[]) {
     this.db.prepare('INSERT INTO recents VALUES (?,?) ON CONFLICT(query) DO UPDATE SET used=excluded.used').run(tags.join(' + '), Date.now())
     this.db.prepare('DELETE FROM recents WHERE query NOT IN (SELECT query FROM recents ORDER BY used DESC LIMIT 30)').run()
   }
   recents(): string[] { return (this.db.prepare('SELECT query FROM recents ORDER BY used DESC LIMIT 30').all() as any[]).map(r => r.query) }
-  view(id: string) {
-    const d = this.deck(id)
-    this.db.prepare('UPDATE decks SET visit_cutoff=?,last_viewed=? WHERE id=?').run(d.last_viewed, Date.now(), id)
-    this.revision++
-  }
   filters(id: string, sort: Sort, adult: boolean, kept: boolean) {
     this.db.transaction(() => {
       const previous = this.deck(id).sort as Sort
@@ -177,33 +168,6 @@ export class Store {
       const update = this.db.prepare('UPDATE membership SET position=? WHERE deck=? AND work=?')
       ids.forEach((id, index) => update.run(index, deck, id))
       this.db.prepare("UPDATE decks SET sort='custom' WHERE id=?").run(deck)
-    })()
-    this.revision++
-  }
-  commitPage(deck: string, window: string, works: any[], next: number | null) {
-    this.db.transaction(() => {
-      let position = (this.db.prepare('SELECT coalesce(max(position),-1) AS n FROM membership WHERE deck=?').get(deck) as any).n + 1
-      for (const w of works) {
-        // Ugoira animation is outside the illustrations/manga release.
-        if (w.type !== 'illust' && w.type !== 'manga') continue
-        if (!Number.isSafeInteger(w.id) || !w.user || !Array.isArray(w.tags) || !w.image_urls || !w.create_date) throw Error('Pixiv returned an unsupported artwork')
-        const id = String(w.id)
-        const pages = w.meta_pages?.length ? w.meta_pages.map((p: any) => p.image_urls) : [{ ...w.image_urls, original: w.meta_single_page?.original_image_url || '' }]
-        this.db.prepare(`INSERT INTO works(id,title,artist,tags,width,height,bookmarks,views,date,pages,adult) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET title=excluded.title,artist=excluded.artist,tags=excluded.tags,bookmarks=excluded.bookmarks,views=excluded.views,width=excluded.width,height=excluded.height,date=excluded.date,pages=excluded.pages,adult=excluded.adult`)
-          .run(id, w.title, w.user.name, JSON.stringify(w.tags.map((t: any) => t.name)), w.width, w.height, w.total_bookmarks, w.total_view, w.create_date, pages.length, Number(w.x_restrict > 0))
-        pages.forEach((p: any, page: number) => {
-          const previous = this.db.prepare('SELECT original FROM pages WHERE work=? AND page=?').get(id, page) as any
-          if (previous && previous.original !== p.original) this.db.prepare("UPDATE decks SET download_state='paused',download_error='An original changed. Resume to update the download.' WHERE id IN (SELECT deck FROM manifest WHERE work=?) AND download_state='complete'").run(id)
-          this.db.prepare('INSERT INTO pages VALUES (?,?,?,?,?) ON CONFLICT(work,page) DO UPDATE SET thumb=excluded.thumb,full=excluded.full,original=excluded.original')
-          .run(id, page, p.medium || p.large, p.large || p.original, p.original || '')
-        })
-        this.db.prepare('DELETE FROM pages WHERE work=? AND page>=?').run(id, pages.length)
-        this.db.prepare("INSERT OR IGNORE INTO image_jobs(work) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM cache WHERE work=? AND kind='thumb' AND page=0)").run(id, id)
-        const added = this.db.prepare('INSERT OR IGNORE INTO membership VALUES (?,?,?,?)').run(deck, id, Date.now(), position++)
-        if (added.changes) this.db.prepare("UPDATE decks SET download_state=CASE WHEN download_state='complete' THEN 'paused' ELSE download_state END WHERE id=?").run(deck)
-      }
-      this.db.prepare('UPDATE windows SET offset=?, status=?, attempts=0, retry_at=0 WHERE id=?').run(next ?? 0, next === null ? 'done' : 'pending', window)
     })()
     this.revision++
   }

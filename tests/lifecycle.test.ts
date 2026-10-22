@@ -83,3 +83,32 @@ test('search remains network-free for an existing Deck and still surfaces its fi
     await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
   } finally { app.close() }
 })
+
+test('a new Deck shows its first page before history finishes and resumes from the committed page offset', async () => {
+  let release!: (response: Response) => void
+  let started!: () => void
+  const requested = new Promise<void>(resolve => { started = resolve })
+  const calls: URL[] = []
+  let first = true
+  const app = await library(url => {
+    calls.push(url)
+    if (first) { first = false; return page([1, 2], 30) }
+    started()
+    return new Promise<Response>(resolve => { release = resolve })
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    const immediate = await app.snapshot()
+    assert.equal(immediate.decks[0]!.count, 2, 'the first page is visible as soon as search returns')
+    assert.notEqual(immediate.decks[0]!.state, 'idle')
+    await requested
+    assert.equal(calls[1]!.searchParams.get('offset'), '30')
+    release(page([2, 3], null))
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
+    const d = (await app.snapshot()).decks[0]!
+    assert.equal(d.count, 3, 'overlapping Works keep one membership')
+    assert.equal(d.completeness, 'Complete')
+    const works = await app.run({ op: 'works', deck, offset: 0, limit: 20 }) as { works: { id: string }[] }
+    assert.deepEqual(works.works.map(w => w.id).sort(), ['1', '2', '3'])
+  } finally { app.close() }
+})

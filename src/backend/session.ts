@@ -13,7 +13,7 @@ export async function restoreSession({ store, api, crawler, changed }: SessionSe
     api.session = error.message; changed()
   }).finally(() => {
     if (closing()) return
-    for (const deck of store.decks()) crawler.refresh(deck.id, true)
+    for (const deck of store.decks()) crawler.lifecycle.refresh(deck.id)
     crawler.wake(); changed()
   })
 }
