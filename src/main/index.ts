@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, utilityProcess, safeStorage, shell, clipboard, dialog, protocol, net, Menu } from 'electron'
 import type { UtilityProcess } from 'electron'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { constants } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { mkdir, readFile, writeFile, rename, unlink, copyFile } from 'node:fs/promises'
 import { randomBytes, createHash } from 'node:crypto'
@@ -181,11 +182,22 @@ async function host(c: HostCommand) {
     case 'copy': clipboard.writeText('https://www.pixiv.net/artworks/' + c.work); break
     case 'external': await shell.openExternal('https://www.pixiv.net/artworks/' + c.work); break
     case 'save': {
-      // Resolve a known original; no renderer-controlled URL or filesystem path.
-      const source: string = await send({ image: true, work: c.work, page: c.page, kind: 'original' })
-      const extension = source.slice(source.lastIndexOf('.'))
-      const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
-      if (!result.canceled && result.filePath) await copyFile(source, result.filePath)
+      try {
+        // Resolve a known original; no renderer-controlled URL or filesystem path.
+        const source: string = await send({ image: true, work: c.work, page: c.page, kind: 'original' })
+        const extension = source.slice(source.lastIndexOf('.'))
+        const result = await dialog.showSaveDialog(window!, { defaultPath: c.work + '_p' + c.page + extension, properties: ['showOverwriteConfirmation', 'createDirectory'] })
+        if (!result.canceled && result.filePath) {
+          // Stage beside the destination: failed copies never truncate an accepted overwrite.
+          const temporary = join(dirname(result.filePath), '.dekki-save-' + randomBytes(16).toString('hex') + '.tmp')
+          try {
+            await copyFile(source, temporary, constants.COPYFILE_EXCL)
+            await rename(temporary, result.filePath)
+          } finally { await unlink(temporary).catch(() => {}) }
+        }
+      } catch {
+        throw Error('Could not save the original. Check your connection, free space and destination-folder permissions, then try again.')
+      }
       break
     }
   }

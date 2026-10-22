@@ -7,6 +7,15 @@ import sharp from 'sharp'
 import { Store } from './store'
 
 type Kind = 'thumb' | 'full' | 'original'
+interface ImageIO {
+  fetch: typeof fetch
+  unlink: typeof unlink
+  palette: (file: string) => Promise<string>
+}
+const imageIO: ImageIO = {
+  fetch: (...args) => fetch(...args), unlink,
+  palette: async file => { const { dominant } = await sharp(file).stats(); return `rgb(${dominant.r} ${dominant.g} ${dominant.b})` }
+}
 sharp.cache({ memory: 24, files: 8, items: 32 })
 sharp.concurrency(1)
 export class Images {
@@ -17,7 +26,7 @@ export class Images {
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined
   private downloading = new Set<string>()
   private stopping = false
-  constructor(private store: Store, private directory: string, private changed: () => void) {}
+  constructor(private store: Store, private directory: string, private changed: () => void, private io: ImageIO = imageIO) {}
   async init() {
     await mkdir(this.directory, { recursive: true })
     const rows = this.store.db.prepare('SELECT c.*,p.thumb,p.full,p.original FROM cache c LEFT JOIN pages p ON p.work=c.work AND p.page=c.page').all() as any[]
@@ -25,7 +34,7 @@ export class Images {
       const ok = row.source === row[row.kind] && await stat(join(this.directory, row.file)).then(s => s.size === row.size).catch(() => false)
       if (!ok) {
         this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
-        await unlink(join(this.directory, row.file)).catch(() => {})
+        await this.io.unlink(join(this.directory, row.file)).catch(() => {})
         if (row.kind === 'thumb' && row.page === 0) this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(row.work)
       }
     }
@@ -47,11 +56,16 @@ export class Images {
     if (this.stopping) throw Error('Application is closing')
     const key = [work, page, kind].join(':')
     const existing = this.pending.get(key)
-    if (existing) return existing
-    if (kind === 'full') for (const [other, controller] of this.controllers) if (other.endsWith(':full')) controller.abort()
+    if (existing && !this.controllers.get(key)?.signal.aborted) return existing
+    if (kind === 'full') for (const [other, controller] of this.controllers) if (other !== key && other.endsWith(':full')) controller.abort()
     const controller = new AbortController()
     this.controllers.set(key, controller)
-    const promise = this.load(work, page, kind, controller.signal).finally(() => { this.pending.delete(key); this.controllers.delete(key) })
+    // Let superseded work clean up its part file before this demand uses that path.
+    const load = () => { controller.signal.throwIfAborted(); return this.load(work, page, kind, controller.signal) }
+    const promise = (existing ? existing.catch(() => {}).then(load) : load()).finally(() => {
+      if (this.pending.get(key) === promise) this.pending.delete(key)
+      if (this.controllers.get(key) === controller) this.controllers.delete(key)
+    })
     this.pending.set(key, promise)
     return promise
   }
@@ -80,7 +94,7 @@ export class Images {
     try {
       signal.throwIfAborted()
       if (this.stopping) throw Error('Application is closing')
-      const response = await fetch(url, { headers: { Referer: 'https://www.pixiv.net/' }, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]), redirect: 'error' })
+      const response = await this.io.fetch(url, { headers: { Referer: 'https://www.pixiv.net/' }, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]), redirect: 'error' })
       if (!response.ok || !response.body) throw Error('Artwork unavailable offline or on Pixiv (' + response.status + ')')
       let bytes = 0
       const max = kind === 'original' ? 256 * 1024 * 1024 : 64 * 1024 * 1024
@@ -95,15 +109,15 @@ export class Images {
       this.store.db.prepare('INSERT INTO cache(work,page,kind,file,size,used,source) VALUES (?,?,?,?,?,?,?) ON CONFLICT(work,page,kind) DO UPDATE SET file=excluded.file,size=excluded.size,used=excluded.used,source=excluded.source')
         .run(work, page, kind, file, size, Date.now(), sourceURL)
       if (kind === 'thumb' && page === 0) {
-        const { dominant } = await sharp(target).stats()
-        this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(`rgb(${dominant.r} ${dominant.g} ${dominant.b})`, work)
+        const palette = await this.io.palette(target)
+        this.store.db.prepare('UPDATE works SET palette=? WHERE id=?').run(palette, work)
       }
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.store.db.prepare('DELETE FROM image_jobs WHERE work=?').run(work)
       this.changed()
       return target
     } catch (error) {
-      await unlink(temporary).catch(() => {})
+      await this.io.unlink(temporary).catch(() => {})
       throw error
     } finally { this.release() }
   }
@@ -116,7 +130,7 @@ export class Images {
     for (const row of rows) {
       used += row.size
       if (used <= budget || row.file === exclude) continue
-      await unlink(join(this.directory, row.file)).catch(() => {})
+      await this.io.unlink(join(this.directory, row.file)).catch(() => {})
       this.store.db.prepare('DELETE FROM cache WHERE work=? AND page=? AND kind=?').run(row.work, row.page, row.kind)
     }
   }

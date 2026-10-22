@@ -30,3 +30,9 @@ export async function command(c: Command, services: CommandServices | Pick<Comma
   changed()
   return null
 }
+
+// Existing privileged utility image request; not a renderer/user-facing command.
+export function imageRequest(c: { work: string; page: number; kind: 'thumb' | 'full' | 'original' }, services: Pick<CommandServices, 'images'>): Promise<string> {
+  if (!/^\d+$/.test(c.work) || !Number.isInteger(c.page) || c.page < 0 || c.page > 10000 || !['thumb', 'full', 'original'].includes(c.kind)) throw Error('Invalid artwork request')
+  return services.images.get(c.work, c.page, c.kind)
+}
