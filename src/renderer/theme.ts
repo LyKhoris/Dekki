@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Deck, Work } from '../shared/contract'
 
 type Color = [number, number, number]
@@ -31,6 +31,7 @@ function visiblePalettes(selector: string): Palette[] {
 export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Deck[], content: object, low: boolean) {
   const [style, setStyle] = useState<CSSProperties>({})
   const [scrolling, setScrolling] = useState(false)
+  const previousView = useRef<string | null>(null)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const scroll = () => { setScrolling(true); clearTimeout(timer); timer = setTimeout(() => setScrolling(false), 250) }
@@ -58,7 +59,13 @@ export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Dec
       clearTimeout(timer)
       timer = setTimeout(paint, 250)
     }
-    paint()
+    const view = work ? `work:${work.id}` : deck ? `deck:${deck.id}` : 'home'
+    const enteringView = previousView.current !== view
+    previousView.current = view
+    // Only a change of view needs an immediate anchor. Paging, palette arrivals
+    // and snapshot updates share the same settle debounce as scrolling.
+    if (enteringView) paint()
+    else settle()
     // Scroll capture includes the Home row and the virtualized Deck container.
     // Low effects deliberately keeps its cover tint static while scrolling.
     document.addEventListener('scroll', settle, true)

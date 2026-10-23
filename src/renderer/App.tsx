@@ -539,16 +539,17 @@ function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: bo
     </div>
   </EdgeGroup>
 }
-function StatusChip({ deck, reduced, hidden, showActivity }: { deck: Deck; reduced: boolean; hidden: boolean; showActivity: () => void }) {
-  const [newCount] = useState(deck.newCount)
-  const [announce, setAnnounce] = useState(newCount > 0)
+type VisitAnnouncement = { deck: string; count: number }
+function StatusChip({ deck, announcement, reduced, hidden, showActivity }: { deck: Deck; announcement: VisitAnnouncement | null; reduced: boolean; hidden: boolean; showActivity: () => void }) {
+  const [announce, setAnnounce] = useState(false)
   const status = statusOf(deck)
   useEffect(() => {
-    if (!newCount) return
+    setAnnounce(!!announcement?.count)
+    if (!announcement?.count) return
     const timer = setTimeout(() => setAnnounce(false), 2800)
     return () => clearTimeout(timer)
-  }, [newCount])
-  const label = announce ? `${newCount.toLocaleString()} new` : status
+  }, [announcement])
+  const label = announce && announcement ? `${announcement.count.toLocaleString()} new` : status
   return <motion.button hidden={hidden} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
     initial={{ opacity: 0, y: reduced ? 0 : -24, scale: reduced ? 1 : .9 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}>
     <span className="state-dot" aria-hidden="true" /><AnimatePresence mode="wait" initial={false}><motion.span key={label} initial={{ opacity: 0, y: reduced ? 0 : -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduced ? 0 : 5 }} transition={{ duration: .18 }}>{label}</motion.span></AnimatePresence>
@@ -585,6 +586,8 @@ function App() {
   const [dismissedDeckFailure, setDismissedDeckFailure] = useState('')
   const [toast, setToast] = useState('')
   const [entryRect, setEntryRect] = useState<DOMRect | null>(null)
+  const [visitAnnouncement, setVisitAnnouncement] = useState<VisitAnnouncement | null>(null)
+  const openSequence = useRef(0)
   const [completion, setCompletion] = useState(false)
   const previousStatus = useRef<{ id: string; status: string } | null>(null)
   const authEpisode = useRef(false)
@@ -615,6 +618,7 @@ function App() {
       const next = await window.dekki.command({ op: 'snapshot' })
       session.reconcile(next)
       setState(next)
+      return next
     } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
   }, [session])
   const run = useCallback<Run>(async command => {
@@ -635,9 +639,21 @@ function App() {
   const closeViewer = useCallback(() => { session.closeDetail(); setDetailRect(null) }, [session])
   const open = useCallback((id: string) => {
     setEntryRect(document.querySelector<HTMLElement>(`[data-deck="${id}"]`)?.getBoundingClientRect() || null)
+    const opening = ++openSequence.current
+    setVisitAnnouncement(null)
     setOverlay(null); session.open(id); setDetailRect(null); setPeek(false)
-    void run({ op: 'view', deck: id })
-  }, [run, session])
+    // The view command advances the visit cutoff. Its completed snapshot owns
+    // this opening's count; the tile snapshot still describes the previous visit.
+    void (async () => {
+      try {
+        await window.dekki.command({ op: 'view', deck: id })
+        const next = await refresh()
+        if (opening !== openSequence.current || session.getState().deck?.id !== id) return
+        const visited = next?.decks.find(item => item.id === id)
+        if (visited) setVisitAnnouncement({ deck: id, count: visited.newCount })
+      } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
+    })()
+  }, [refresh, session])
   useEffect(() => {
     void refresh()
     let peekTimer: ReturnType<typeof setTimeout> | undefined
@@ -741,7 +757,7 @@ function App() {
           <button className="text-button" onClick={() => setOverlay('settings')}>Trouble signing in?</button>
         </div>
       </div>}
-      {deck && <StatusChip key={deck.id} deck={deck} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} />}
+      {deck && <StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement?.deck === deck.id ? visitAnnouncement : null} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} />}
 
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
