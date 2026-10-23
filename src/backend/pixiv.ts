@@ -1,102 +1,154 @@
 import { createHash } from 'node:crypto'
+import { callback } from '../shared/contract'
 
 // Public mobile protocol identifiers, not user credentials.
 // Protocol references: docs/development/auth.md (gallery-dl, checked 2026-10-21).
 const client_id = 'MOBrBDS8blbauoSck0ZfDbtuzpyT'
 const client_secret = 'lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj'
 const hashSalt = '28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c'
-export const callback = 'https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback'
 const userAgent = 'PixivIOSApp/7.19.1 (iOS 16.7.2; iPhone12,8)'
 export class RemoteError extends Error {
   constructor(public kind: 'auth' | 'offline' | 'throttle' | 'protocol', message: string, public retry = 60_000) { super(message) }
 }
+interface ExternalIO { fetch: typeof fetch; sleep: (ms: number) => Promise<void> }
+const externalIO: ExternalIO = { fetch: (...args) => fetch(...args), sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) }
+
 export class Pixiv {
   private access = ''
   private expires = 0
   private tail: Promise<unknown> = Promise.resolve()
+  private vaultTail: Promise<unknown> = Promise.resolve()
   private last = 0
   private generation = 0
+  private restoring?: { generation: number; result: Promise<boolean> }
   private blockedUntil = 0
   private suggestionGeneration = 0
+  private suggestions = new Map<string, { names: string[]; expires: number }>()
+  private counts = new Map<string, { count: number | null; expires: number }>()
   session = 'Signed out'
-  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void) {}
+  constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO, private backoff?: { read: () => number; write: (until: number) => void }) {}
   private async token(params: Record<string, string>, generation = this.generation) {
+    if (params.grant_type === 'refresh_token') this.checkBackoff()
     const time = new Date().toISOString().replace(/\.\d{3}Z$/, '+00:00')
     let response: Response
     try {
-      response = await fetch('https://oauth.secure.pixiv.net/auth/token', {
+      response = await this.io.fetch('https://oauth.secure.pixiv.net/auth/token', {
         method: 'POST', signal: AbortSignal.timeout(25_000),
         headers: { 'User-Agent': userAgent, 'X-Client-Time': time, 'X-Client-Hash': createHash('md5').update(time + hashSalt).digest('hex') },
         body: new URLSearchParams({ client_id, client_secret, include_policy: 'true', ...params })
       })
     } catch { throw new RemoteError('offline', 'Cannot reach Pixiv. Your library is safe.') }
+    if (response.status === 429) this.throttled(response)
+    if (response.status >= 500 || response.status === 408) throw new RemoteError('offline', 'Pixiv sign-in is temporarily unavailable. Retrying automatically. Your library is safe.')
     if (!response.ok) throw new RemoteError('auth', 'Pixiv sign-in expired or was rejected. Please sign in again.')
-    const json = await response.json()
+    const json = await this.json(response)
     const t = json.response || json
     if (typeof t.access_token !== 'string' || typeof t.refresh_token !== 'string') throw new RemoteError('protocol', 'Unsupported Pixiv sign-in response')
-    if (generation !== this.generation) return
-    await this.vault('write', t.refresh_token)
-    if (generation !== this.generation) { await this.vault('delete'); return }
+    if (generation !== this.generation) return false
+    await this.vaultOperation('write', t.refresh_token, generation)
+    if (generation !== this.generation) return false
     this.access = t.access_token
     this.expires = Date.now() + Math.max(60, Number(t.expires_in) || 3600) * 1000
     this.session = 'Signed in'
     this.changed()
+    return true
   }
-  async restore() {
+  private vaultOperation(op: 'read' | 'write' | 'delete', value?: string, generation?: number) {
+    const result = this.vaultTail.then(() => {
+      if (generation !== undefined && generation !== this.generation) return null
+      return this.vault(op, value)
+    })
+    this.vaultTail = result.catch(() => {})
+    return result
+  }
+  private async json(response: Response): Promise<any> {
+    try {
+      const data = await response.json()
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error()
+      return data
+    } catch { throw new RemoteError('protocol', 'Unsupported Pixiv response. Please try again. Your library is safe.') }
+  }
+  restore(): Promise<boolean> {
     const generation = this.generation
-    const refresh = await this.vault('read')
-    if (refresh && generation === this.generation) await this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+    if (this.restoring?.generation === generation) return this.restoring.result
+    const result = (async () => {
+      const refresh = await this.vaultOperation('read')
+      if (refresh && generation === this.generation) return this.token({ grant_type: 'refresh_token', refresh_token: refresh }, generation)
+      return false
+    })().catch(error => {
+      if (generation !== this.generation) return false
+      throw error
+    }).finally(() => {
+      if (this.restoring?.result === result) this.restoring = undefined
+    })
+    this.restoring = { generation, result }
+    return result
   }
   async authorize(code: string, verifier: string) {
-    await this.token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback })
+    // A fresh sign-in owns the session; older restoration must not replace it.
+    this.generation++
+    if (!(await this.token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback }))) {
+      throw new RemoteError('auth', 'This sign-in attempt was canceled. Please try again.')
+    }
   }
   async logout() {
     this.generation++
+    this.suggestionGeneration++
     this.access = ''; this.expires = 0; this.session = 'Signed out'
-    await this.vault('delete')
+    await this.vaultOperation('delete')
     this.changed()
   }
-  private async request(path: string, params: Record<string, string>, valid: () => boolean): Promise<any> {
-    if (!valid()) return { tags: [] }
+  private checkBackoff() {
+    this.blockedUntil = Math.max(this.blockedUntil, this.backoff?.read() || 0)
     if (Date.now() < this.blockedUntil) throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
-    if (!this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
-    if (Date.now() > this.expires - 120_000) await this.restore()
+  }
+  private throttled(response: Response): never {
+    const hint = response.headers.get('retry-after')
+    const seconds = Number(hint)
+    const retry = hint ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now()) : 60_000
+    this.blockedUntil = Date.now() + Math.max(1000, retry || 60_000)
+    this.backoff?.write(this.blockedUntil)
+    throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
+  }
+  private async request(path: string, params: Record<string, string>, valid: () => boolean, web: boolean): Promise<any> {
+    if (!valid()) return { tags: [] }
+    this.checkBackoff()
+    if (!web && (!this.access || Date.now() > this.expires - 120_000)) await this.restore()
+    if (!web && !this.access) throw new RemoteError('auth', 'Sign in to Pixiv to continue')
     const wait = Math.max(0, this.last + 1000 - Date.now())
-    if (wait) await new Promise(r => setTimeout(r, wait))
+    if (wait) await this.io.sleep(wait)
     if (!valid()) return { tags: [] }
     this.last = Date.now()
     let response: Response
     try {
-      response = await fetch('https://app-api.pixiv.net' + path + '?' + new URLSearchParams(params), {
-        headers: { Authorization: 'Bearer ' + this.access, 'User-Agent': userAgent, 'App-OS': 'ios', 'App-OS-Version': '16.7.2', 'App-Version': '7.19.1' },
+      response = await this.io.fetch((web ? 'https://www.pixiv.net' : 'https://app-api.pixiv.net') + path + '?' + new URLSearchParams(params), {
+        headers: web ? { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.pixiv.net/' } : { Authorization: 'Bearer ' + this.access, 'User-Agent': userAgent, 'App-OS': 'ios', 'App-OS-Version': '16.7.2', 'App-Version': '7.19.1' },
         signal: AbortSignal.timeout(25_000)
       })
     } catch { throw new RemoteError('offline', 'Network unavailable. Indexing will retry automatically.') }
-    if (response.status === 401 || response.status === 403) {
+    if (!web && (response.status === 401 || response.status === 403)) {
       this.access = ''; this.session = 'Sign in again'; this.changed()
       throw new RemoteError('auth', 'Pixiv needs you to sign in again')
     }
-    if (response.status === 429) {
-      const hint = response.headers.get('retry-after')
-      const seconds = Number(hint)
-      const retry = hint ? (Number.isFinite(seconds) ? seconds * 1000 : Date.parse(hint) - Date.now()) : 60_000
-      this.blockedUntil = Date.now() + Math.max(1000, retry || 60_000)
-      throw new RemoteError('throttle', 'Pixiv rate limit. Waiting before retrying.', this.blockedUntil - Date.now())
-    }
+    if (response.status === 429) this.throttled(response)
+    if (response.status === 408 || response.status >= 500) throw new RemoteError('offline', 'Pixiv is temporarily unavailable. Indexing will retry automatically. Progress is preserved.')
     if (!response.ok) throw new RemoteError('protocol', 'Pixiv request failed (' + response.status + '). Progress is preserved.')
-    const data = await response.json()
+    const data = await this.json(response)
     if (data.error) throw new RemoteError('protocol', 'Pixiv rejected this request. Progress is preserved.')
     return data
   }
-  call(path: string, params: Record<string, string>, valid = () => true) {
-    const result = this.tail.then(() => this.request(path, params, valid))
+  call(path: string, params: Record<string, string>, valid = () => true, web = false) {
+    const result = this.tail.then(() => this.request(path, params, valid, web))
     this.tail = result.catch(() => {})
     return result
   }
   async search(tags: string[], start: string, end: string, offset = 0) {
     const data = await this.call('/v1/search/illust', {
       word: tags.join(' '), search_target: 'exact_match_for_tags', sort: 'date_desc',
-      start_date: start, end_date: end, offset: String(offset), filter: 'for_ios'
+      // Logical windows include their end day. Pad the remote bound so an
+      // exclusive end_date cannot silently turn a daily window into no coverage.
+      // Inclusive servers may return boundary duplicates; membership deduplicates.
+      start_date: start, end_date: new Date(Date.parse(end) + 86400000).toISOString().slice(0, 10), offset: String(offset), filter: 'for_ios'
     })
     if (!Array.isArray(data.illusts)) throw new RemoteError('protocol', 'Unsupported Pixiv search response')
     let next: number | null = null
@@ -106,15 +158,59 @@ export class Pixiv {
       next = Number(url.searchParams.get('offset'))
       if (!Number.isSafeInteger(next) || next <= offset) throw new RemoteError('protocol', 'Pixiv pagination did not advance')
     }
+    if (!data.illusts.length && next !== null) throw new RemoteError('protocol', 'Pixiv returned an empty page with more results. Please try again. Your library is safe.')
     return { works: data.illusts, next }
   }
-  async suggest(text: string) {
+  async suggest(text: string, counts = true) {
     const generation = ++this.suggestionGeneration
-    const data = await this.call('/v2/search/autocomplete', { word: text, merge_plain_keyword_results: 'true' }, () => generation === this.suggestionGeneration)
-    if (generation !== this.suggestionGeneration) return []
-    if (!Array.isArray(data.tags)) return []
-    return data.tags.filter((t: any) => typeof t.name === 'string').slice(0, 12).map((t: any) => ({
-      tag: t.name, count: Number.isFinite(t.illust_count) ? t.illust_count : null
-    })).sort((a: any, b: any) => (b.count ?? -1) - (a.count ?? -1))
+    const valid = () => generation === this.suggestionGeneration
+    // A settled query gets at most six aggregate summaries, never artwork pagination.
+    // Superseded work is checked both before and after the shared request queue.
+    if (!text.trim()) return []
+    await this.io.sleep(300)
+    if (!valid()) return []
+    const previous = this.suggestions.get(text)
+    let names = previous && previous.expires > Date.now() ? previous.names : undefined
+    if (!names) {
+      const data = await this.call('/v2/search/autocomplete', { word: text, merge_plain_keyword_results: 'true' }, valid)
+      if (!valid() || !Array.isArray(data.tags)) return []
+      const candidates = [...new Set<string>(data.tags.filter((t: any) => typeof t.name === 'string' && t.name.trim()).map((t: any) => t.name))]
+      // Preserve an exact/plain candidate if Pixiv supplies it, then retain mobile
+      // relevance for the remaining slots. Counts determine the final display order.
+      const exact = candidates.find(tag => tag === text)
+      names = exact ? [exact, ...candidates.filter(tag => tag !== exact)].slice(0, 6) : candidates.slice(0, 6)
+      this.suggestions.delete(text)
+      this.suggestions.set(text, { names, expires: Date.now() + 60_000 })
+      while (this.suggestions.size > 32) this.suggestions.delete(this.suggestions.keys().next().value!)
+    }
+    const results: { tag: string; count: number | null }[] = []
+    let sourceUnavailable = false
+    for (const tag of names) {
+      if (!valid()) return []
+      const cached = this.counts.get(tag)
+      let count = cached && cached.expires > Date.now() ? cached.count : null
+      if (counts && (!cached || cached.expires <= Date.now()) && !sourceUnavailable) {
+        try {
+          // Pixiv's own search overview exposes separate illustration and manga
+          // totals. Ignore novels/collections and never infer totals from samples.
+          const summary = await this.call('/ajax/search/top/' + encodeURIComponent(tag), {
+            word: tag, s_mode: 's_tag_full', mode: 'all', lang: 'en'
+          }, valid, true)
+          if (!valid()) return []
+          const illustration = summary.body?.illust?.total
+          const manga = summary.body?.manga?.total
+          if (Number.isSafeInteger(illustration) && illustration >= 0 && Number.isSafeInteger(manga) && manga >= 0 && Number.isSafeInteger(illustration + manga)) count = illustration + manga
+        } catch {
+          // Keep autocomplete useful offline or when the public count source fails.
+          // A source-wide error must not fan out into five further failed requests.
+          sourceUnavailable = true
+        }
+        this.counts.delete(tag)
+        this.counts.set(tag, { count, expires: Date.now() + (count === null ? 60_000 : 15 * 60_000) })
+        while (this.counts.size > 256) this.counts.delete(this.counts.keys().next().value!)
+      }
+      results.push({ tag, count })
+    }
+    return valid() ? results.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)) : []
   }
 }

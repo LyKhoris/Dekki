@@ -15,7 +15,7 @@ Old preview commands and Qt-specific techniques have been retired.
 | Surface | Variants | Current direction |
 |---|---|---|
 | Home | **Minimal** | Art only: a vertically centred row of rounded Deck tiles. No persistent chrome. |
-| Deck | Gallery · Immersive · Salon | **Gallery** shown; under critique. |
+| Deck | Minimal edge controls | **Accepted:** Back upper left, Sort/Filters lower left; art fills the window. |
 | Zoom | Framed print · Edge to edge | **Framed print** shown; under critique. |
 
 ### Home — accepted design
@@ -37,9 +37,9 @@ earlier "library-first grid with a slim persistent search field" reading of
 - No work count, no completeness/status dot, no pinned marker, no metadata.
 - The Deck name appears **centred on the cover only on hover**, over a soft
   dark veil. At rest, the tile is pure cover art.
-- Window controls are a global top-edge hover overlay: they fade in when the
-  pointer is near the top, and are absent otherwise. This applies to every
-  surface, including Deck.
+- Window controls live at the upper right and spring in near that edge or on
+  keyboard focus; they are absent at rest. This applies to every surface,
+  including Deck, and reduced motion removes the travel.
 - **Dark only.** The owner overrode the earlier light-mode requirement on
   2026-10-19. There is no theme toggle and no light scheme in the product.
 - The background is a low-saturation wash blended from the visible Deck cover
@@ -57,13 +57,34 @@ Rejected: the Shelf/Grid/Rows variants with a library header, tile metadata,
 and persistent search. They were the first preview; the critique was "too much
 UI all over the place". The empty space is now the point.
 
-### Deck / Zoom — pending critique
+### Deck — accepted minimal controls
 
-The Deck still uses the floating-capsule chrome and the Zoom still uses the
-framed card; neither has been cut back yet. The same minimal rule may apply.
-Open: whether Deck chrome is visible at rest or only on top-edge hover /
-scroll-up; whether the offline action leaves the header; how much metadata the
-Zoom scrim carries.
+Owner-directed refinement, 2026-10-21:
+
+- At rest, show artwork. Remove the floating header capsule, Deck title/count,
+  indexing text, NEW badges, and persistent filter choices from the grid.
+- Back lives at the upper left. Sort and one Filters trigger live at the lower
+  left, with small choice popovers opening upward. Window controls live at the
+  upper right. Settings lives at the bottom left of Home with a toothed gear icon, or is
+  reached via the palette.
+- Reveal each group near its edge, on keyboard focus, or (for Deck browsing
+  controls) scroll-up. Tuck controls away while browsing/scrolling down.
+- Groups spring in from their nearest edge with a small stagger and overshoot;
+  reverse from the current state on interruption. Hidden controls do not consume
+  pointer input. Reduced motion removes translation/scale.
+- Home remains art-only at rest. A bottom-center Activity entry reveals on
+  proximity/focus and opens per-Deck counts, new arrivals, indexing state,
+  Pause/Resume and Retry. Re-login is offered when needed.
+- Whole-Deck downloads and manual Refresh have no interface or palette entry.
+  Freshness and temporary-failure recovery are automatic, with no opt-in mode.
+  Individual artwork saving remains. Existing protected cache data is preserved.
+- Failed indexing still surfaces an actionable error in the current view;
+  routine background progress stays in Activity.
+
+### Zoom — pending critique
+
+The Zoom retains its framed card and minimal scrim; framed vs edge-to-edge,
+page affordances and exact motion tuning remain open to live critique.
 
 ### Shared
 
@@ -79,7 +100,7 @@ Zoom scrim carries.
 ### Open
 
 - Alt text for Home? No labels are visible; accessibility names still required.
-- Deck: density, card material, chrome visibility, offline action placement.
+- Deck: density and card material; exact spring feel remains under live critique.
 - Zoom: framed vs edge-to-edge, scrim metadata, page affordance.
 - What the empty library shows when there is no art to centre.
 - How search is invoked and how a first Deck is started without persistent
@@ -125,9 +146,9 @@ External testimony informs that choice; no old local test result is evidence.
 
 ## Implementation choices and retained optional ideas
 
-The initial rebuild uses Gallery-like gutters and a framed, uncropped detail
-surface. The release spec’s overlay-on-hover/scroll-up rule resolves the older chrome
-visibility question. Home names also reveal on keyboard focus. The empty library
+The rebuild uses Gallery-like gutters and a framed, uncropped detail
+surface. The minimal edge-control refinement above supersedes the earlier
+floating capsule and offline-action placement. Home names also reveal on keyboard focus. The empty library
 uses the add card and first-Deck prompt; normal Home retains no metadata rail.
 
 Useful ideas rescued from the retired polish/reference documents:
@@ -141,7 +162,7 @@ Useful ideas rescued from the retired polish/reference documents:
   use a small licensed icon family if the custom stroke set grows, and refine
   empty/loading distinctions without adding normal Home chrome.
 - Deferred by release scope: avatars/same-artist rail, queue reordering, expanded
-  sort/filter sets and Deck management. The queue is visible and pauseable.
+  sort/filter sets and Deck management. Activity is visible and pauseable.
 - Superseded: light theme, Qt material implementation recipes, dry/no-overshoot
   timing limits, library headers and alternative Home layouts.
 - Retired: generated comparison corpus, parity/stress replay, toolkit tournament,
@@ -170,3 +191,23 @@ Layout reference:
 [Linear preferences](https://linear.app/docs/account-preferences), consulted for
 paired label/description rows and control alignment, without adopting its theme
 controls or sidebar.
+
+## Tag suggestion counts
+
+Suggestions must retrieve actual per-tag illustration/manga artwork totals and
+show them beside each tag, ordered top-to-bottom from most artwork to least.
+Known zero is distinct from an unavailable count; genuinely unknown totals sort
+after known totals with deterministic ties. The mobile autocomplete supplies names; bounded overview queries obtain public
+illustration-plus-manga totals. Names appear first while totals load, then the
+counted list sorts by descending total; repeat queries use cached counts. Restricted
+artwork may differ from these public totals. Clearing/closing search invalidates
+queued lookups. Release evidence is tracked by #25. Count retrieval must be bounded, debounced,
+cached/canceled or stale-ignored and share the API pacing policy, without crawling
+suggested tags or substituting local indexed membership for Pixiv totals.
+
+Settings polish uses one grid for the account and preference rows. Buttons,
+selects and cache inputs share a 36 px height, border and control column; the
+small switch shares their right edge. Section headings are quieter than setting
+labels. The account uses plain Pixiv/Connected text without a decorative icon or
+repeated readiness copy. Initial dialog focus avoids an ornamental ring around
+Close; Tab still reaches the close control and the rest of the focus trap.

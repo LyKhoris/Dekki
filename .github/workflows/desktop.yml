@@ -2,7 +2,7 @@ name: Desktop packages
 on:
   workflow_dispatch:
   push:
-    paths: ['src/**', 'scripts/**', 'package*.json', 'electron.vite.config.ts', '.github/workflows/desktop.yml']
+    paths: ['src/**', 'scripts/**', 'tests/**', 'package*.json', 'electron.vite.config.ts', '.github/workflows/desktop.yml']
 jobs:
   build:
     strategy:
@@ -35,6 +35,7 @@ jobs:
       - name: Assert native build host
         run: node -e "const expected=process.argv.slice(1); const actual=[process.platform,process.arch]; console.log({expected,actual}); if(actual.some((value,index)=>value!==expected[index])) process.exit(1)" ${{ matrix.platform }} ${{ matrix.arch }}
       - run: npm ci
+      - run: npm run check:commands
       - run: npm run package -- ${{ matrix.args }} --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

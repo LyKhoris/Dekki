@@ -26,8 +26,11 @@ tooling only.
 | macOS arm64 | `npm run package -- --mac --arm64 --publish never` | App and DMG |
 | macOS x64 | `npm run package -- --mac --x64 --publish never` | App and DMG |
 
-The desktop workflow runs these on native OS runners. Building on another OS
-would not establish runtime compatibility. Pushes affecting the desktop
+The desktop workflow runs these on native OS/CPU runners and fails before
+installation if Node's platform/architecture differs from the target. The macOS
+arm64 job uses `macos-15`; x64 uses `macos-15-intel`, as listed in
+[GitHub's runner table](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).
+Building on another OS/CPU would not establish runtime compatibility. Pushes affecting the desktop
 implementation or workflow, and manual dispatch, run those native builds. Consult GitHub for the latest job/artifact results.
 
 Electron 45 supports Windows 10+, macOS 13 Ventura+, and supported modern Linux
@@ -37,6 +40,41 @@ baselines, not an observed Dekki runtime support matrix. On Linux retain Chromiu
 sandbox and provide a working desktop Secret Service/KWallet; unprivileged user
 namespaces or the distribution's supported sandbox installation are necessary.
 No `--no-sandbox` launch recipe is supplied.
+
+The existing approved backend command/query checks can be run with
+`npm run check:commands` after `npm ci`. The script compiles the existing checks
+into a temporary project-local directory, runs them using Electron in Node mode
+so SQLite uses the correct ABI, and removes emitted files afterward. Native CI
+runs these same checks before packaging. Fake external adapters exercise durable
+behavior; this does not perform login or install/uninstall journeys.
+
+### Installing, launching and replacing packages
+
+Artifacts are written into `release/`. On a Linux Wayland desktop, use
+`chmod +x release/Dekki-0.1.0.AppImage`, then
+`./release/Dekki-0.1.0.AppImage`. A system without FUSE can extract with
+`./release/Dekki-0.1.0.AppImage --appimage-extract`, then launch
+`./squashfs-root/AppRun`. For the distro-native package, install with
+`sudo apt install ./release/dekki_0.1.0_amd64.deb` on Debian/Ubuntu and launch
+Dekki from the desktop menu. For an unpacked build, run
+`./release/linux-unpacked/dekki`; direct launches also require native Wayland.
+Use a normal desktop session with its credential service and Chromium sandbox
+available. These commands do not certify a distro installation.
+
+On Windows, run `Dekki Setup 0.1.0.exe`, choose the installation location, and
+launch Dekki from the Start menu. On macOS, open the architecture-matching DMG,
+copy Dekki to Applications, and launch it there. Unsigned artifacts may encounter
+OS trust restrictions; signing/notarization requires the owner's release identity.
+No security-bypass recipe is part of delivery.
+
+Quit Dekki before replacing an installed package. Keep the same application ID
+`io.github.LyKhoris.Dekki.Rebuild` and data namespace `Dekki-Rebuild-v1` across
+manual updates. Ordinary Windows uninstallation, Debian package removal, removal
+of an AppImage, or dragging the macOS app to Trash leaves user-library/cache paths
+in place. Explicit user/OS data cleanup is separate; do not remove these paths as
+an update step. Consistent macOS signing identity is also necessary for reliable
+Keychain access after updates. Actual replacement, vault and uninstall retention
+still need native platform journeys; package configuration is source evidence.
 
 ## Dependencies and process boundaries
 
@@ -67,7 +105,7 @@ Vite/electron-vite and TypeScript implement the settled UI stack.
   Original files are obtained internally for explicit download/save actions.
 - OS credential protection uses asynchronous
   [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
-  Linux v10/unknown ciphertext formats fail closed; asynchronous protection is
+Linux v10/unknown ciphertext formats fail closed on both storage and restoration; asynchronous protection is
   probed independently of the legacy synchronous provider name. The host owns encrypted refresh
   token storage; the backend keeps access credentials in memory. No credentials
   reach the renderer or SQLite.
@@ -88,17 +126,31 @@ Keep is global. Custom positions are per Deck; new arrivals append. Entering a
 Deck advances the previous-visit cutoff once; NEW compares membership first-seen
 to that cutoff throughout the visit.
 
-One API request at a time, initially at least one second apart. Network and rate
-failures back off with persisted retry times; authentication failures need login.
-Pause, logout and failed refresh preserve committed data. On launch/open a
-completed Deck catches up from its latest known date with overlap. Manual Refresh
-controls are outside the current release contract; no user action is needed to
-request normal freshness.
+One API request at a time, initially at least one second apart (a policy, not a
+verified account quota). Network failures retain per-window retry times; 429
+backoff is also persisted at account scope and cannot be bypassed by a new Deck
+or restart. Full server Retry-After hints are honored, including hints over an
+hour. Authentication failures need login. Pause, logout and failed catch-up
+preserve committed data. Launch/open queue a deduplicated shallow catch-up from
+the latest known date with overlap, including while historical work remains.
+Catch-up runs before the same Deck's historical windows, then the exact saved
+historical offset resumes. Opening never clears an explicit pause, failure or
+login requirement. There is no manual Refresh UI or automatic-freshness toggle.
+
+Coverage (Indexing/Complete/Partial), job activity and freshness are independent.
+Failed catch-up preserves prior coverage and reports stale freshness. Successful
+catch-up records last-checked time without implying historical completion;
+unresolved coverage remains Partial, including saturated catch-up windows.
 
 Enumeration starts from 1970 and bisects saturated date ranges with overlap.
 The API's advertised offset continuation is validated; offsets at/above 5000
 trigger splitting rather than false exhaustion. Saturated single dates remain
-unresolved and Partial. Complete means required date windows were exhausted by
+unresolved and Partial. Logical windows include both dates; remote end_date is
+padded by one day so an exclusive API end cannot silently exhaust a zero-width
+daily request. An inclusive server may include extra boundary works; ID
+membership deduplication prevents duplicates. This conservative overlap may mark
+a busy daily window Partial earlier rather than claim unproven coverage.
+Complete means required date windows were exhausted by
 this strategy, not a transactionally consistent Pixiv snapshot. Account visibility,
 API filtering, date-boundary semantics and changes during enumeration constrain
 coverage. Current reference:
@@ -114,11 +166,31 @@ obtains the original. Palettes are computed from cached thumbnails once and
 stored with Works. Renderer artwork residency covers the visible grid and
 overscan, not the entire Deck.
 
-The evictable image budget defaults to 2 GiB. Keep and existing explicit download
-manifests protect images independently of that budget. Historical protection data
-is preserved; whole-Deck download controls are outside the release contract.
-Offline browsing promises metadata and available cached images, with missing-file
-and storage failures reported honestly. Individual originals remain exportable.
+The evictable image budget defaults to 2 GiB. Global Keep and existing explicit
+protection manifests exclude files from that budget; protected storage may exceed
+it. Removing Keep reapplies the ordinary LRU budget. Cache keys are shared by
+Work/page/variant across Decks. Metadata is never LRU-evicted. Whole-Deck download
+controls remain removed; retained historical protection data is not discarded.
+Offline browsing means metadata and available cached images, without promising
+an entire Deck is cached.
+
+Startup verifies cached source URLs, regular-file existence and size in batches
+of at most 100 rows. Foreground image work waits for in-flight startup validation.
+Eviction also uses 100-row keyset batches and serialized accounting, retaining a
+cache record when a file cannot be removed. Missing/changed first-page thumbnails
+regain durable retry jobs before fetching; failed network access cannot lose the
+recovery job. Palette extraction completes on a cached-file retry when interrupted
+after image persistence, and completed palettes avoid repeated decoding. Both
+network/transform work and cached palette recovery share three processing slots;
+at most 64 requests wait for a slot. Saturated demand reports a retryable busy
+state rather than growing the queue without bound.
+
+Cache-folder/disk permission failures preserve metadata and surface a plain
+free-space/permissions recovery message, including failures from background work.
+An image request retries after storage is corrected. Shutdown waits for pending
+image jobs, startup verification and eviction accounting before closing SQLite.
+Linux Wasm and existing native-platform limits described above still apply; these
+bounds are source/command-check evidence, not Intel UHD performance certification.
 
 Masonry keeps at most three metadata pages plus measured block heights. Queries
 have revisions and stable ID tie-breakers; ranking refresh locates the visible
@@ -132,7 +204,9 @@ Protocol identifiers and flow were rechecked against primary implementation
 sources on 2026-10-21:
 [gallery-dl authorization](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/oauth.py)
 and [mobile API client](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py).
-This is source verification, not successful live authorization.
+Those references establish the protocol. Separately, the owner completed live
+authorization on Linux, and development/unpacked-package reopen restored the
+session. Challenge-specific flows and other platforms remain unverified.
 
 The host creates a fresh PKCE attempt and ephemeral login window with no preload.
 It intercepts only the fixed HTTPS Pixiv callback, exchanges promptly, then
