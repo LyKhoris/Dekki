@@ -12,7 +12,7 @@ const labels: Record<Sort, string> = { popular: 'Popular', newest: 'Newest', old
 const deckActive: Record<DeckState, boolean> = { running: true, queued: true, backoff: true, paused: false, 'needs-login': false, error: false, idle: false }
 function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
-    check: <path d="m5 12 4 4 10-10" />, sort: <><path d="M4 6h16M4 12h11M4 18h6" /></>, filters: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="currentColor" /><circle cx="15" cy="17" r="2" fill="currentColor" /></>, activity: <path d="M3 12h4l3-7 4 14 3-7h4" />, forward: <path d="m10 6 6 6-6 6" />,
+    check: <path d="m5 12 4 4 10-10" />, sort: <><path d="M4 6h16M4 12h11M4 18h6" /></>, filters: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="currentColor" /><circle cx="15" cy="17" r="2" fill="currentColor" /></>, forward: <path d="m10 6 6 6-6 6" />,
     plus: <path d="M12 5v14M5 12h14" />, back: <path d="m14 5-7 7 7 7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />, minimize: <path d="M5 12h14" />,
     maximize: <rect x="5" y="5" width="14" height="14" rx="1" />,
@@ -386,7 +386,7 @@ function Grid({ deck, browse, session, run, open, reduced, completion, entryRect
       {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
       <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
         {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height }) => <motion.article
-          key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} whileTap={{ scale: .98 }} className="art-card" data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
+          key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} whileTap={{ scale: reduced ? 1 : .98 }} className="art-card" data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
           initial={dealing && entrance.current.has(work.id) ? { opacity: 0, y: reduced ? 0 : 50, scale: reduced ? 1 : .94 } : work.isNew ? { opacity: 0, scale: reduced ? 1 : .97 } : false} animate={completion ? { opacity: [1, .94, 1], y: reduced ? 0 : [0, -3, 0], scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
           transition={completion ? { duration: .7, delay: Math.min(index % PAGE * .025, .3) } : { type: 'spring', stiffness: 320, damping: 24, delay: dealing && entrance.current.has(work.id) ? Math.min(index * .035, .35) : 0, layout: { type: 'spring', stiffness: 180, damping: 28 } }}
           draggable onDragStartCapture={e => e.dataTransfer.setData('text/dekki-work', work.id)} onDragOver={e => e.preventDefault()}
@@ -539,7 +539,7 @@ function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: bo
     </div>
   </EdgeGroup>
 }
-function StatusChip({ deck, reduced, showActivity }: { deck: Deck; reduced: boolean; showActivity: () => void }) {
+function StatusChip({ deck, reduced, hidden, showActivity }: { deck: Deck; reduced: boolean; hidden: boolean; showActivity: () => void }) {
   const [newCount] = useState(deck.newCount)
   const [announce, setAnnounce] = useState(newCount > 0)
   const status = statusOf(deck)
@@ -549,7 +549,7 @@ function StatusChip({ deck, reduced, showActivity }: { deck: Deck; reduced: bool
     return () => clearTimeout(timer)
   }, [newCount])
   const label = announce ? `${newCount.toLocaleString()} new` : status
-  return <motion.button className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
+  return <motion.button hidden={hidden} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
     initial={{ opacity: 0, y: reduced ? 0 : -24, scale: reduced ? 1 : .9 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}>
     <span className="state-dot" aria-hidden="true" /><AnimatePresence mode="wait" initial={false}><motion.span key={label} initial={{ opacity: 0, y: reduced ? 0 : -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduced ? 0 : 5 }} transition={{ duration: .18 }}>{label}</motion.span></AnimatePresence>
   </motion.button>
@@ -604,9 +604,9 @@ function App() {
   const deck = browse.deck
   const signedIn = state.session === 'Signed in'
   const canBrowse = signedIn || browse.decks.length > 0
-  const theme = useArtworkTheme(deck, selected?.work || null, browse.decks, browse.revision, low)
-  const authRequired = browse.decks.some(d => d.state === 'needs-login' || d.failure === 'auth')
-  const deckFailure = deck?.reason && (deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
+  const theme = useArtworkTheme(deck, selected?.work || null, browse.decks, browse.pages, low)
+  const authRequired = browse.decks.some(d => d.failure === 'auth')
+  const deckFailure = deck?.reason && (deck.failure || deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
   const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
   const visibleError = error || deckError
   const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }
@@ -729,9 +729,9 @@ function App() {
             const next = e.key === 'g' ? 0 : e.key === 'G' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + (['ArrowLeft', 'h'].includes(e.key) ? -1 : 1)))
             buttons[next]?.focus()
           }
-        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} data-palette={d.palette || undefined} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: reduced ? 0 : 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
+        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} data-palette={d.palette || undefined} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: reduced ? 1 : .98 }} initial={{ opacity: 0, y: reduced ? 0 : 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
           {d.cover && <Image id={d.cover} title="" />}{statusOf(d) !== 'Finished' && <span className={'tile-status status-' + statusOf(d).toLowerCase().replace(' ', '-')} role="img" aria-label={statusOf(d)}><span className="state-dot" /></span>}<span className="tile-name">{d.name}</span>
-        </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => signedIn ? setOverlay('search') : void signIn()} aria-label={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
+        </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => signedIn ? setOverlay('search') : void signIn()} aria-label={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: reduced ? 1 : .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
         {browse.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
       </div> : <div className="home">
         <div className="signed-out">
@@ -741,7 +741,7 @@ function App() {
           <button className="text-button" onClick={() => setOverlay('settings')}>Trouble signing in?</button>
         </div>
       </div>}
-      {deck && !selected && <StatusChip key={deck.id} deck={deck} reduced={reduced} showActivity={() => setOverlay('activity')} />}
+      {deck && <StatusChip key={deck.id} deck={deck} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} />}
 
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>

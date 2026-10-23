@@ -28,14 +28,19 @@ function visiblePalettes(selector: string): Palette[] {
   return result
 }
 
-export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Deck[], revision: number, low: boolean) {
+export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Deck[], content: object, low: boolean) {
   const [style, setStyle] = useState<CSSProperties>({})
   const [scrolling, setScrolling] = useState(false)
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
+    const scroll = () => { setScrolling(true); clearTimeout(timer); timer = setTimeout(() => setScrolling(false), 250) }
+    document.addEventListener('scroll', scroll, true)
+    return () => { clearTimeout(timer); document.removeEventListener('scroll', scroll, true) }
+  }, [])
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
     const paint = () => {
-      setScrolling(false)
-      const anchor = palette(work?.palette || deck?.palette || null)
+      const anchor = palette(work?.palette || deck?.palette || (low ? decks.find(d => d.palette)?.palette : null) || null)
       const visible = work ? [] : visiblePalettes(deck ? '.art-card[data-palette]' : '.deck-tile[data-palette]')
       const samples = low ? (anchor ? [anchor] : visible.slice(0, 1)) : visible
       let blended: Palette | null = samples.length ? [0, 1, 2].map(i =>
@@ -50,7 +55,6 @@ export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Dec
       } as CSSProperties)
     }
     const settle = () => {
-      setScrolling(true)
       clearTimeout(timer)
       timer = setTimeout(paint, 250)
     }
@@ -60,6 +64,6 @@ export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Dec
     document.addEventListener('scroll', settle, true)
     window.addEventListener('resize', settle)
     return () => { clearTimeout(timer); document.removeEventListener('scroll', settle, true); window.removeEventListener('resize', settle) }
-  }, [deck?.id, deck?.palette, work?.id, work?.palette, decks, revision, low])
+  }, [deck?.id, deck?.palette, work?.id, work?.palette, decks, content, low])
   return { style, scrolling }
 }
