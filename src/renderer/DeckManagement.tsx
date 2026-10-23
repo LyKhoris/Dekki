@@ -23,6 +23,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
   const [retry, setRetry] = useState(0)
   const pageRevision = useRef<number | undefined>(undefined)
   const node = useRef<HTMLDivElement>(null)
+  const lastFocus = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState({ left: target.x, top: target.y })
   const focusReturn = useRef(() => {})
   useLayoutEffect(() => {
@@ -46,7 +47,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
   useEffect(() => {
     if (mode !== 'cover') return
     let current = true
-    setLoading(true); setError(''); setPage(null)
+    setLoading(true); setError('')
     void window.dekki.command({ op: 'cover-works', deck: deck.id, offset, limit: pageSize, revision: offset === 0 ? undefined : pageRevision.current }).then(value => {
       if (current) { pageRevision.current = value.revision; setPage(value) }
     }).catch(reason => {
@@ -57,6 +58,15 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [mode, deck.id, deck.adult, offset, retry])
+  // A page replacement or busy state can remove/disable the focused choice.
+  // Keep focus inside the dialog instead of letting the browser return to body.
+  useLayoutEffect(() => {
+    const prior = lastFocus.current, panel = node.current
+    if (!prior || !panel || (prior.isConnected && !prior.matches(':disabled') && prior.getClientRects().length)) return
+    const fallback = panel.querySelector<HTMLElement>('.automatic-cover:not(:disabled)') || focusable(panel)[0] || panel
+    fallback.focus({ preventScroll: true })
+  })
+  const changingPage = loading || !!page && page.offset !== offset
   const act = async (operation: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true); setError('')
@@ -91,7 +101,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
   }
   const choose = (work: string | null) => void act(() => window.dekki.command({ op: 'cover-deck', deck: deck.id, work }))
   const title = mode === 'rename' ? 'Rename Deck' : mode === 'delete' ? 'Delete Deck?' : 'Choose cover'
-  return <div className={mode === 'menu' ? 'deck-menu-layer' : 'overlay deck-management-overlay'} onPointerDown={event => { if (event.target === event.currentTarget) dismiss() }} onContextMenu={event => event.preventDefault()} onKeyDown={key}>
+  return <div className={mode === 'menu' ? 'deck-menu-layer' : 'overlay deck-management-overlay'} onPointerDown={event => { if (event.target === event.currentTarget) dismiss() }} onContextMenu={event => event.preventDefault()} onKeyDown={key} onFocusCapture={event => { lastFocus.current = event.target as HTMLElement }}>
     {mode === 'menu' ? <div ref={node} tabIndex={-1} role="menu" aria-label={'Manage ' + deck.name} className="deck-context-menu" style={position} aria-busy={busy}>
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => { setMode('rename'); setError('') }}>Rename…</button>
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => void act(() => window.dekki.command({ op: 'pin-deck', deck: deck.id, value: !deck.pinned }))}>{deck.pinned ? 'Unpin' : 'Pin'}</button>
@@ -119,12 +129,16 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
       {mode === 'cover' && <>
         <p className="management-note">Choose artwork from “{deck.name}”. R-18 follows this Deck’s filter.</p>
         <button className="automatic-cover" data-initial-focus disabled={busy} onClick={() => choose(null)}>{deck.coverOverride ? 'Use top-ranked artwork' : 'Using top-ranked artwork'}</button>
-        <div className="cover-choices" aria-busy={loading}>
+        <div className="cover-choices" aria-busy={changingPage}>
           {loading && <p role="status">Loading artwork…</p>}
-          {page?.works.map(work => <button key={work.id} className="cover-choice" disabled={busy} aria-label={'Use ' + work.title + ' by ' + work.artist + ' as cover'} aria-pressed={deck.cover === work.id} onClick={() => choose(work.id)}>{image(work.id)}<span>{work.title}</span></button>)}
+          {page?.works.map(work => <button key={work.id} className="cover-choice" disabled={busy || changingPage} aria-label={'Use ' + work.title + ' by ' + work.artist + ' as cover'} aria-pressed={deck.cover === work.id} onClick={() => choose(work.id)}>{image(work.id)}<span>{work.title}</span></button>)}
           {page?.total === 0 && <p>No eligible artwork yet.</p>}
         </div>
-        {page && page.total > pageSize && <div className="cover-pages"><button disabled={busy || loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</button><span>{offset + 1}–{Math.min(offset + pageSize, page.total)} of {page.total}</span><button disabled={busy || loading || offset + pageSize >= page.total} onClick={() => setOffset(offset + pageSize)}>Next</button></div>}
+        {page && page.total > pageSize && <div className="cover-pages">
+          <button aria-disabled={busy || changingPage || offset === 0} onClick={() => { if (!busy && !changingPage && offset > 0) setOffset(Math.max(0, offset - pageSize)) }}>Previous</button>
+          <span>{page.offset + 1}–{Math.min(page.offset + pageSize, page.total)} of {page.total}</span>
+          <button aria-disabled={busy || changingPage || offset + pageSize >= page.total} onClick={() => { if (!busy && !changingPage && offset + pageSize < page.total) setOffset(offset + pageSize) }}>Next</button>
+        </div>}
         {error && <button disabled={busy || loading} onClick={() => setRetry(value => value + 1)}>Retry artwork</button>}
       </>}
       {error && <p className="management-error" role="alert">{error}</p>}

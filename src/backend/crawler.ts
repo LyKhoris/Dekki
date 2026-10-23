@@ -28,7 +28,7 @@ export class Crawler {
     if (!page.works.some((work: any) => work && (work.type === 'illust' || work.type === 'manga'))) {
       throw Error('No supported illustrations or manga were returned on the first page. No Deck was saved.')
     }
-    const id = this.lifecycle.start(tags, page.works, page.next)
+    const id = await this.lifecycle.start(tags, page.works, page.next)
     this.wake()
     return id
   }
@@ -42,7 +42,7 @@ export class Crawler {
       if (!work) return
       const page = await this.api.search(work.tags, work.start, work.end, work.offset)
       if (this.stopped) return
-      this.lifecycle.complete(work, page.works, page.next)
+      await this.lifecycle.complete(work, page.works, page.next)
     } catch (error) {
       if (work && !this.stopped) {
         const e = error instanceof RemoteError ? error : new RemoteError('protocol', 'Indexing stopped after an unexpected response. Progress is preserved.')

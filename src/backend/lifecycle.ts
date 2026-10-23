@@ -55,9 +55,9 @@ export class DeckLifecycle {
 
   // First page and Deck creation are one atomic commit: an invalid first page
   // never leaves an empty Deck behind.
-  start(tags: string[], works: any[], next: number | null): string {
+  async start(tags: string[], works: any[], next: number | null): Promise<string> {
     const normalized = this.normalize(tags)
-    const id = this.store.db.transaction(() => {
+    const commit = this.store.db.transaction(() => {
       const existing = this.store.db.prepare('SELECT id FROM decks WHERE identity=?').get(JSON.stringify(normalized)) as { id: string } | undefined
       const deck = existing?.id ?? this.create(normalized)
       if (existing) this.store.recent(normalized)
@@ -67,7 +67,8 @@ export class DeckLifecycle {
         this.store.db.prepare("UPDATE decks SET state='idle',completeness='Complete',freshness='current',last_checked=? WHERE id=?").run(Date.now(), deck)
       }
       return deck
-    })()
+    })
+    const id = this.cache ? await this.cache.retain(commit) : commit()
     this.changed()
     return id
   }
@@ -150,11 +151,17 @@ export class DeckLifecycle {
     return work
   }
 
-  complete(work: CrawlWork, works: any[], next: number | null) {
-    if (!this.store.db.prepare('SELECT 1 FROM windows WHERE id=? AND deck=?').get(work.id, work.deck)) return
-    this.store.db.transaction(() => this.commit(work.deck, work.id, works, next))()
-    this.settle(work)
-    this.changed()
+  async complete(work: CrawlWork, works: any[], next: number | null) {
+    const commit = () => {
+      // Deletion may have removed this window while its page waited for cache
+      // removal. Recheck inside the serialized ownership commit.
+      if (!this.store.db.prepare('SELECT 1 FROM windows WHERE id=? AND deck=?').get(work.id, work.deck)) return
+      this.store.db.transaction(() => this.commit(work.deck, work.id, works, next))()
+      this.settle(work)
+      this.changed()
+    }
+    if (this.cache) await this.cache.retain(commit)
+    else commit()
   }
 
   fail(work: CrawlWork, error: RemoteError) {

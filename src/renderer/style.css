@@ -143,6 +143,7 @@ main{transition:--art-deep 1.8s ease,--art-mid 1.8s ease,--art-accent 1.8s ease,
 .cover-choice:hover>span,.cover-choice:focus-visible>span{opacity:1}
 .cover-pages{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px}
 .cover-pages>button{font-size:12px;padding:8px 12px}
+.cover-pages>button[aria-disabled=true]{opacity:.4;cursor:default}
 .cover-pages>span{font-size:11px;color:#999}
 @media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:20px}}
 /* Small smoked surfaces inherit the visible art; the dark floor protects text. */

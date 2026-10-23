@@ -279,7 +279,11 @@ Historical download manifests transfer to an independent exact-variant protectio
 manifest before their Deck is removed. Purge targets are committed atomically with
 Deck deletion, processed in the cache ledger's serialized eviction lane, and
 retried on startup after an interrupted or failed cleanup. Each target rechecks
-membership, Keep and protection before removal. Failed unlinks retain accounting
+membership, Keep and protection before removal. Keep and page-membership commits
+share that removal lane: ownership established before removal prevents it, while
+an ownership change arriving after an unlink starts waits for it to finish before
+committing or reporting success. Network and image jobs never run inside those
+synchronous ownership commits. Failed unlinks retain accounting
 and report that the Deck was deleted but cache cleanup needs a permissions fix and
 restart. Image requests are canceled for orphaned unprotected art, and unfinished
 jobs cannot republish purged cache files after deletion.

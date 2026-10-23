@@ -37,6 +37,7 @@ function memory() {
     },
   }
   const images = {
+    ledger: { retain: async (commit: () => unknown) => commit() },
     evict: async () => { calls.push('evict') },
     download: async () => { calls.push('download') },
     deletedDeck: async () => { calls.push('deletedDeck'); return null },
@@ -90,7 +91,7 @@ test('the in-memory adapter propagates each library operation failure', async ()
     store: { revision: 1, decks: fail, preferences: fail, recents: fail, setPreferences: fail, works: fail, view: fail, filters: fail, keep: fail, reorder: fail, rename: fail, pin: fail, cover: fail },
     api: { session: 'Signed out', suggest: async () => fail() },
     crawler: { first: async () => fail(), wake: fail, lifecycle: { open: fail, act: fail, remove: fail } },
-    images: { evict: async () => fail(), download: async () => fail() },
+    images: { ledger: { retain: async (commit: () => unknown) => commit() }, evict: async () => fail(), download: async () => fail() },
     changed: () => {},
   } as unknown as CommandServices
   const adapter = createLibraryAdapter(services)

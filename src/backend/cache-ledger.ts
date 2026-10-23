@@ -145,6 +145,16 @@ export class CacheLedger {
       LEFT JOIN pages p ON p.work=c.work AND p.page=c.page WHERE c.rowid>? ORDER BY c.rowid LIMIT 100`).all(cursor) as (CacheRow & { cursor: number; thumb: string | null; full: string | null; original: string | null })[]
   }
 
+  // Protection and membership commits share the removal lane. A synchronous
+  // commit either precedes the next unlink's eligibility check or follows its
+  // completion; it cannot announce protection while bytes are being removed.
+  retain<T>(commit: () => T): Promise<T> {
+    this.evicting++
+    const result = this.eviction.then(commit).finally(() => { this.evicting-- })
+    this.eviction = result.then(() => {}, () => {})
+    return result
+  }
+
   evict(exclude = '', pending: (row: CacheRow) => boolean = () => false): Promise<void> {
     this.evicting++
     const result = this.eviction.then(() => this.evictFiles(exclude, pending)).finally(() => { this.evicting-- })
