@@ -91,8 +91,9 @@ to that cutoff throughout the visit.
 One API request at a time, initially at least one second apart. Network and rate
 failures back off with persisted retry times; authentication failures need login.
 Pause, logout and failed refresh preserve committed data. On launch/open a
-completed Deck catches up from its latest known date with overlap. Manual refresh
-walks history again. Historical pending windows remain ahead of catch-up work.
+completed Deck catches up from its latest known date with overlap. Manual Refresh
+controls are outside the current release contract; no user action is needed to
+request normal freshness.
 
 Enumeration starts from 1970 and bisects saturated date ranges with overlap.
 The API's advertised offset continuation is validated; offsets at/above 5000
@@ -113,12 +114,11 @@ obtains the original. Palettes are computed from cached thumbnails once and
 stored with Works. Renderer artwork residency covers the visible grid and
 overscan, not the entire Deck.
 
-The evictable image budget defaults to 2 GiB. Keep and explicit download manifests
-protect images independently of that budget. Missing files invalidate download
-completion on reopen or access. New membership invalidates a previous complete
-download. Retry extends the manifest; cancel retains downloaded files and their
-protection. Metadata remains available after image eviction; unavailable images
-offer retry. Offline completeness requires an explicit finished Deck download.
+The evictable image budget defaults to 2 GiB. Keep and existing explicit download
+manifests protect images independently of that budget. Historical protection data
+is preserved; whole-Deck download controls are outside the release contract.
+Offline browsing promises metadata and available cached images, with missing-file
+and storage failures reported honestly. Individual originals remain exportable.
 
 Masonry keeps at most three metadata pages plus measured block heights. Queries
 have revisions and stable ID tie-breakers; ranking refresh locates the visible
@@ -154,13 +154,23 @@ also requires consistent signing. Do not describe unsigned builds as frictionles
 consumer releases. Project license selection remains with the owner; Inter's OFL
 is retained in the package.
 
-Build/typecheck/package commands are implementation evidence. No product test
-suite or comparison corpus has been introduced. The owner completed Pixiv login
-and a real first search on Linux; development and unpacked-package reopen retained
-the session/Deck and loaded thumbnails after the Linux Wasm fix. This is not a
-Windows/macOS installation journey or an Intel UHD performance check. Follow the release spec’s validation policy
-when requesting further verification. Release delivery remains open until those
-applicable external checks are actually accounted for.
+Build/typecheck/package commands are implementation evidence. Historical native CI
+run [39742087269](https://github.com/LyKhoris/Dekki/actions/runs/39742087269)
+passed on Linux x64, Windows x64 and macOS arm64/x64 at `ff33918`; that is
+package-production evidence for that commit, not for subsequent source changes.
+The corrected matrix uses `macos-15-intel` for x64 and asserts the actual host
+platform/CPU before dependency installation. Earlier `macos-15 --x64` jobs
+cross-built and do not establish native-CPU compliance.
+
+The #31 comments record an actual no-flag Linux AppImage launch at `47ccae3`,
+restoring a protected session and persisted Deck with mounted thumbnails, native
+Wayland and renderer DPR 1.5. These are historical observations, not a new journey
+on this checkout. Native Windows/macOS installation, fresh-library and
+launch/reopen/vault/update/uninstall journeys; Linux distro-package installation
+and uninstall; and owner signing/notarization credentials remain outstanding.
+No Intel UHD certification follows from these observations. Follow the release
+spec’s validation policy; release delivery remains open until the applicable
+external checks are accounted for.
 
 ## Live UI iteration
 
@@ -177,3 +187,9 @@ not mean the agent continuously watches between messages.
 
 Ambient color is absent until artwork supplies a palette. A small static tiled
 grain image dithers artwork-derived gradients without per-frame noise generation.
+
+Linux packages install a launcher beside the Electron binary. The launcher selects
+native Wayland before Electron initializes; AppImage AppRun, desktop entries and
+direct unpacked launches use it. The adjacent `.bin` remains the real executable
+for Electron utility processes. This avoids depending on a relaunch helper inside
+an AppImage mount that disappears when its original process exits.

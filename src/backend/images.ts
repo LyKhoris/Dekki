@@ -7,7 +7,8 @@ import sharp from 'sharp'
 import { Store } from './store'
 
 type Kind = 'thumb' | 'full' | 'original'
-sharp.cache({ memory: 24, files: 8, items: 32 })
+// Cached file handles prevent artwork replacement/removal on Windows.
+sharp.cache({ memory: 24, files: 0, items: 32 })
 sharp.concurrency(1)
 export class Images {
   private active = 0
