@@ -10,7 +10,7 @@ const work = (id: number, kept = false): Work => ({
 })
 
 const deck = (id = '1', overrides: Partial<Deck> = {}): Deck => ({
-  id, name: 'Example', tags: ['example'], count: 5, cover: null, palette: null,
+  id, name: 'Example', pinned: false, coverOverride: null, tags: ['example'], count: 5, cover: null, palette: null,
   freshness: 'current', lastChecked: null, failure: null, retryAt: null, completeness: 'Complete', state: 'idle', reason: null,
   sort: 'popular', adult: false, kept: false, lastViewed: 0, newCount: 0,
   downloadState: 'idle', downloadError: null, downloaded: 0, downloadTotal: 0, ...overrides

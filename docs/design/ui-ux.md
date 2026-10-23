@@ -211,3 +211,22 @@ small switch shares their right edge. Section headings are quieter than setting
 labels. The account uses plain Pixiv/Connected text without a decorative icon or
 repeated readiness copy. Initial dialog focus avoids an ornamental ring around
 Close; Tab still reaches the close control and the rest of the focus trap.
+
+## Home Deck management (#55)
+
+The owner approved this follow-up independently of #32's deferred release scope.
+A Home tile's right-click context menu contains Rename, Pin/Unpin, Choose cover
+and Delete. ContextMenu or Shift+F10 invokes the same menu on a focused tile;
+there are no added persistent or hover-revealed management controls. Names still
+reveal only on hover/focus. Dialogs and the paged artwork chooser stay on Home,
+then return focus to the tile (or a neighbor/add tile after deletion).
+
+Pinned Decks precede others, retaining last-visited order and ID ties within each
+group. Cover overrides choose a member Work, with an automatic top-ranked option.
+The Deck's R-18 filter still governs eligibility; a hidden override falls back
+to the top-ranked eligible work without losing the saved choice.
+
+Delete confirms removal of that Deck's index, jobs, order and visit history.
+“Also remove cached art” starts unchecked. Purging removes only exclusive,
+unprotected cache files; shared art, global Keeps, historical download protections
+and legacy storage survive. Without purging, cached files remain under normal LRU.

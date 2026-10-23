@@ -107,17 +107,48 @@ main{transition:--art-deep 1.8s ease,--art-mid 1.8s ease,--art-accent 1.8s ease,
 /* The explicit motion preference also applies to CSS-only decoration. */
 .reduced-motion,.reduced-motion *,.reduced-motion *::before,.reduced-motion *::after{animation:none!important;scroll-behavior:auto!important;transition-duration:.08s!important}
 
-/* Signed-out Home is only a sign-in prompt: no Decks, no add tile, no tag entry. */
+/* An empty signed-out Home uses the sign-in prompt; saved Decks remain accessible. */
 .signed-out{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding:36px;max-width:calc(100% - 40px);border-radius:22px;border:1px solid #ffffff16}
 .signed-out h1{font-size:19px;font-weight:550;letter-spacing:-.02em}
 .signed-out p{max-width:330px;color:#9a9a9a;font-size:13px;line-height:1.55}
 .signed-out .primary{min-width:190px;padding:13px 22px;margin-top:4px}
 .signed-out .text-button{color:#8a8a8a}
 
+/* Deck management is invoked on the artwork tile, never additional Home chrome. */
+.deck-menu-layer{position:fixed;inset:0;z-index:65}
+.deck-context-menu{position:absolute;min-width:198px;max-width:calc(100vw - 16px);padding:5px;background:#1b1b1b;border:1px solid #ffffff18;border-radius:12px;box-shadow:0 12px 40px #0007;outline:none}
+.deck-context-menu>button{display:block;width:100%;padding:10px 12px;text-align:left;font-size:12px;background:transparent;border:0;border-radius:7px}
+.deck-context-menu>button:hover,.deck-context-menu>button:focus-visible{background:#ffffff0d;outline:0}
+.deck-context-menu>[role=separator]{height:1px;background:#ffffff10;margin:4px 6px}
+.deck-management-panel{width:440px;padding:24px;outline:none}
+.deck-management-panel>header{margin-bottom:20px}
+.deck-management-panel>header h1{font-size:20px}
+.management-close{font-size:23px;line-height:24px;background:transparent;border:0;padding:0 5px;color:#999}
+.deck-management-panel p{font-size:13px;overflow-wrap:anywhere}
+.deck-management-panel .management-note{font-size:12px;color:#999;line-height:1.6;margin:10px 0}
+.deck-management-panel form>label{display:block;font-size:12px;color:#aaa;margin-bottom:8px}
+.deck-management-panel .button-row{justify-content:flex-end;margin-top:24px}
+.deck-management-panel .button-row button{font-size:12px}
+.purge-option{display:flex;align-items:center;gap:10px;font-size:13px;margin-top:22px;cursor:pointer}
+.purge-option>input{width:16px;height:16px;margin:0}
+.management-error{font-size:12px;line-height:1.5;color:#e3d0bf;margin:12px 6px 4px;max-width:330px}
+.cover-panel{width:600px}
+.automatic-cover{margin:4px 0 16px;padding:9px 12px;font-size:12px}
+.cover-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-height:100px}
+.cover-choices>p{grid-column:1/-1;align-self:center;text-align:center;color:#999;font-size:12px;padding:25px 0}
+.cover-choice{position:relative;aspect-ratio:3/4;overflow:hidden;padding:0;background:#151515;border-radius:8px}
+.cover-choice>img,.cover-choice>.unavailable{width:100%;height:100%;object-fit:contain;display:block}
+.cover-choice[aria-pressed=true]{outline:2px solid #ddd;outline-offset:2px}
+.cover-choice>span:not(.unavailable){position:absolute;bottom:0;left:0;right:0;padding:24px 7px 7px;background:linear-gradient(transparent,#000c);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;opacity:0}
+.cover-choice:hover>span,.cover-choice:focus-visible>span{opacity:1}
+.cover-pages{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px}
+.cover-pages>button{font-size:12px;padding:8px 12px}
+.cover-pages>span{font-size:11px;color:#999}
+@media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:20px}}
 /* Small smoked surfaces inherit the visible art; the dark floor protects text. */
-:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out){background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);backdrop-filter:blur(10px);color:#ededed}
-:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out){background-image:url('./assets/dither.png'),linear-gradient(#10101044,#10101088);background-blend-mode:soft-light,normal;background-color:color-mix(in srgb,var(--art-mid) 24%,#171717)}
-:is(.low-effects,.reduced-motion,.scrolling) :is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out){backdrop-filter:none}
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);backdrop-filter:blur(10px);color:#ededed}
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out,.deck-context-menu){background-image:url('./assets/dither.png'),linear-gradient(#10101044,#10101088);background-blend-mode:soft-light,normal;background-color:color-mix(in srgb,var(--art-mid) 24%,#171717)}
+:is(.low-effects,.reduced-motion,.scrolling) :is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}
 .panel{position:relative;outline:none}
 :is(.panel,.signed-out) :is(.muted,small,.setting-copy>p,.storage-note,.text-button,.suggestion-status,.search-submit p){color:#b5b5b5}
 .edge-button:hover,.edge-button[aria-expanded=true]{background:color-mix(in srgb,var(--art-mid) 22%,#292929)}
@@ -146,4 +177,4 @@ main{transition:--art-deep 1.8s ease,--art-mid 1.8s ease,--art-accent 1.8s ease,
 .completion-bloom .ambient{animation:completion-bloom 1.2s ease-in-out}
 @keyframes completion-bloom{0%,100%{opacity:1}40%{opacity:.6;filter:brightness(1.65)}}
 @media(max-width:650px){.status-chip{top:18px;max-width:calc(100% - 250px);padding:8px 10px;gap:6px}.auth-banner{flex-wrap:wrap;gap:8px}.zoom-tools{gap:6px}.labelled-actions .icon{font-size:10px;padding:7px 5px}.labelled-actions svg{width:15px;height:15px}}
-@media(prefers-reduced-motion:reduce){:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out){backdrop-filter:none}}
+@media(prefers-reduced-motion:reduce){:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}}

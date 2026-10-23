@@ -14,7 +14,7 @@ export class Store {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     const version = this.db.pragma('user_version', { simple: true }) as number
-    if (version > 6) throw Error('This library requires a newer Dekki')
+    if (version > 7) throw Error('This library requires a newer Dekki')
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -92,6 +92,14 @@ export class Store {
         ALTER TABLE decks ADD COLUMN retry_at INTEGER;
         PRAGMA user_version = 6;`)
     })()
+    if (version < 7) this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE decks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE decks ADD COLUMN cover_override TEXT REFERENCES works(id);
+        CREATE TABLE retained_manifest (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
+        CREATE TABLE cache_purges (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
+        CREATE VIEW cache_protection AS SELECT work,page,kind FROM manifest UNION ALL SELECT work,page,kind FROM retained_manifest;
+        PRAGMA user_version = 7;`)
+    })()
   }
   backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }
   setBackoff(until: number) { this.db.prepare('UPDATE account_backoff SET until=max(until,?) WHERE id=1').run(until) }
@@ -106,14 +114,15 @@ export class Store {
   decks(): Deck[] {
     return (this.db.prepare(`
       SELECT d.*, (SELECT count(*) FROM membership WHERE deck=d.id) AS count,
-      (SELECT m.work FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=d.id AND (d.adult=1 OR w.adult=0) ORDER BY w.bookmarks DESC,w.id LIMIT 1) AS cover,
+      coalesce((SELECT m.work FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=d.id AND m.work=d.cover_override AND (d.adult=1 OR w.adult=0)),
+        (SELECT m.work FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=d.id AND (d.adult=1 OR w.adult=0) ORDER BY w.bookmarks DESC,w.id LIMIT 1)) AS cover,
       (SELECT count(*) FROM membership WHERE deck=d.id AND first_seen>d.visit_cutoff AND d.visit_cutoff>0) AS newCount,
       (SELECT count(*) FROM manifest f JOIN cache c ON c.work=f.work AND c.page=f.page AND c.kind=f.kind WHERE f.deck=d.id) AS downloaded,
       (SELECT count(*) FROM manifest WHERE deck=d.id) AS downloadTotal
-      FROM decks d ORDER BY d.last_viewed DESC,d.id
+      FROM decks d ORDER BY d.pinned DESC,d.last_viewed DESC,d.id
     `).all() as any[]).map((d): Deck => ({
       palette: d.cover ? (this.db.prepare('SELECT palette FROM works WHERE id=?').get(d.cover) as any)?.palette || null : null,
-      id: d.id, name: d.name, tags: JSON.parse(d.tags), count: d.count, cover: d.cover,
+      id: d.id, name: d.name, pinned: !!d.pinned, coverOverride: d.cover_override, tags: JSON.parse(d.tags), count: d.count, cover: d.cover,
       completeness: d.completeness as Completeness, freshness: d.freshness as Freshness, lastChecked: d.last_checked,
       state: d.state as DeckState, reason: d.reason, failure: d.failure as DeckFailure | null, retryAt: d.retry_at, sort: d.sort as Sort,
       adult: !!d.adult, kept: !!d.kept, lastViewed: d.last_viewed, newCount: d.newCount,
@@ -124,6 +133,26 @@ export class Store {
     const row = this.db.prepare('SELECT * FROM decks WHERE id=?').get(id) as any
     if (!row) throw Error('Deck no longer exists')
     return row
+  }
+  cover(id: string, work: string | null) {
+    const deck = this.deck(id)
+    if (work !== null) {
+      const member = this.db.prepare('SELECT w.adult FROM membership m JOIN works w ON w.id=m.work WHERE m.deck=? AND m.work=?').get(id, work) as { adult: number } | undefined
+      if (!member) throw Error('Artwork is not in this Deck')
+      if (member.adult && !deck.adult) throw Error('Enable R-18 for this Deck before choosing that cover')
+    }
+    this.db.prepare('UPDATE decks SET cover_override=? WHERE id=?').run(work, id)
+    this.revision++
+  }
+  pin(id: string, value: boolean) {
+    this.deck(id)
+    this.db.prepare('UPDATE decks SET pinned=? WHERE id=?').run(Number(value), id)
+    this.revision++
+  }
+  rename(id: string, name: string) {
+    this.deck(id)
+    this.db.prepare('UPDATE decks SET name=? WHERE id=?').run(name.trim(), id)
+    this.revision++
   }
   recent(tags: string[]) {
     this.db.prepare('INSERT INTO recents VALUES (?,?) ON CONFLICT(query) DO UPDATE SET used=excluded.used').run(tags.join(' + '), Date.now())
@@ -143,8 +172,9 @@ export class Store {
     })()
     this.revision++
   }
-  works(deck: string, offset: number, limit: number, anchor?: string): WorkPage {
-    const d = this.deck(deck)
+  works(deck: string, offset: number, limit: number, anchor?: string, cover = false): WorkPage {
+    const saved = this.deck(deck)
+    const d = cover ? { ...saved, sort: 'popular', kept: 0 } : saved
     const where = 'm.deck=? AND (?=1 OR w.adult=0) AND (?=0 OR k.work IS NOT NULL)'
     const args = [deck, d.adult, d.kept]
     if (anchor) {

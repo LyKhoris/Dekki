@@ -267,3 +267,19 @@ native Wayland before Electron initializes; AppImage AppRun, desktop entries and
 direct unpacked launches use it. The adjacent `.bin` remains the real executable
 for Electron utility processes. This avoids depending on a relaunch helper inside
 an AppImage mount that disappears when its original process exits.
+
+## Deck management retention
+
+Home management (#55) uses validated backend commands. Rename preserves tag
+identity; pin and cover override persist through migration v7. Deleting a Deck
+removes its memberships/windows and unneeded thumbnail jobs while retaining global
+Work/page metadata and Keeps. Late crawl responses for removed windows are ignored.
+
+Historical download manifests transfer to an independent exact-variant protection
+manifest before their Deck is removed. Purge targets are committed atomically with
+Deck deletion, processed in the cache ledger's serialized eviction lane, and
+retried on startup after an interrupted or failed cleanup. Each target rechecks
+membership, Keep and protection before removal. Failed unlinks retain accounting
+and report that the Deck was deleted but cache cleanup needs a permissions fix and
+restart. Image requests are canceled for orphaned unprotected art, and unfinished
+jobs cannot republish purged cache files after deletion.

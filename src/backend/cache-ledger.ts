@@ -31,6 +31,7 @@ export const cacheKey = (work: string, page: number, kind: ImageKind) => [work, 
 
 export const storageMessages = {
   replace: 'Cannot replace cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.',
+  purge: 'Deck deleted, but some cached art could not be removed. Check cache-folder permissions and restart Dekki to retry. Shared, Kept and protected art is preserved.',
   evict: 'Cannot clear cached artwork. Check free space and cache-folder permissions; then retry. Metadata is preserved.',
   write: 'Artwork storage unavailable. Check free space and cache-folder permissions; then retry. Metadata is preserved.',
 } as const
@@ -76,7 +77,7 @@ export class CacheLedger {
     const budget = this.budget()
     const protectedBytes = (this.store.db.prepare(`SELECT coalesce(sum(c.size),0) AS n FROM cache c
       WHERE EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
-      OR EXISTS(SELECT 1 FROM manifest m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)`).get() as { n: number }).n
+      OR EXISTS(SELECT 1 FROM cache_protection m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)`).get() as { n: number }).n
     return {
       used, budget, protectedBytes, evictableBytes: Math.max(0, used - protectedBytes),
       overBudget: used > budget, protectedOverBudget: protectedBytes > budget,
@@ -157,7 +158,7 @@ export class CacheLedger {
     for (;;) {
       const rows = this.store.db.prepare(`SELECT c.rowid AS cursor,c.* FROM cache c
         WHERE NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
-        AND NOT EXISTS(SELECT 1 FROM manifest m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)
+        AND NOT EXISTS(SELECT 1 FROM cache_protection m WHERE m.work=c.work AND m.page=c.page AND m.kind=c.kind)
         AND (used<? OR (used=? AND c.rowid<?)) ORDER BY used DESC,c.rowid DESC LIMIT 100`)
         .all(previousUsed, previousUsed, previousRow) as (CacheRow & { cursor: number })[]
       if (!rows.length || this.stopped) break
@@ -184,6 +185,7 @@ export class CacheLedger {
   // Durable thumbnail jobs. Page commits and cache invalidation only enqueue;
   // the queue itself is the single trigger for background thumbnail work.
   queueThumbnail(work: string) {
+    if (!this.needed(work, 0, 'thumb')) return
     this.store.db.prepare('INSERT OR IGNORE INTO image_jobs(work) VALUES (?)').run(work)
   }
 
@@ -208,12 +210,18 @@ export class CacheLedger {
   // Thumbnails cached before a restart may still need their palette extracted.
   queueInterruptedPalettes() {
     this.store.db.prepare(`INSERT OR IGNORE INTO image_jobs(work) SELECT w.id FROM works w
-      WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)`).run()
+      WHERE w.palette IS NULL AND EXISTS(SELECT 1 FROM cache c WHERE c.work=w.id AND c.kind='thumb' AND c.page=0)
+      AND (EXISTS(SELECT 1 FROM membership m WHERE m.work=w.id) OR EXISTS(SELECT 1 FROM keeps k WHERE k.work=w.id)
+        OR EXISTS(SELECT 1 FROM cache_protection p WHERE p.work=w.id AND p.kind='thumb' AND p.page=0))`).run()
   }
 
   jobs(now = Date.now(), limit = 20): DurableJob[] {
     return this.store.db.prepare('SELECT work,retry_at AS retryAt FROM image_jobs WHERE retry_at<=? ORDER BY rowid DESC LIMIT ?')
       .all(now, limit) as DurableJob[]
+  }
+
+  hasJob(work: string): boolean {
+    return !!this.store.db.prepare('SELECT 1 FROM image_jobs WHERE work=?').get(work)
   }
 
   completeJob(work: string) {
@@ -224,8 +232,68 @@ export class CacheLedger {
     this.store.db.prepare('UPDATE image_jobs SET retry_at=? WHERE work=?').run(at, work)
   }
 
-  // Deck download manifests and status. A manifest row is also the durable
-  // protection that keeps downloaded artwork out of eviction.
+  // Transfer historical protection before its owning Deck is removed, then
+  // schedule only exclusive and unprotected cache entries for removal.
+  detachDeck(deck: string, purge: boolean) {
+    this.store.db.prepare('INSERT OR IGNORE INTO retained_manifest SELECT work,page,kind FROM manifest WHERE deck=?').run(deck)
+    this.store.db.prepare('DELETE FROM manifest WHERE deck=?').run(deck)
+    if (purge) this.store.db.prepare(`INSERT OR IGNORE INTO cache_purges SELECT c.work,c.page,c.kind FROM cache c
+      JOIN membership m ON m.work=c.work WHERE m.deck=?
+      AND NOT EXISTS(SELECT 1 FROM membership other WHERE other.work=c.work AND other.deck<>?)
+      AND NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=c.work)
+      AND NOT EXISTS(SELECT 1 FROM cache_protection p WHERE p.work=c.work AND p.page=c.page AND p.kind=c.kind)`).run(deck, deck)
+  }
+
+  needed(work: string, page: number, kind: ImageKind): boolean {
+    return !!this.store.db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM membership WHERE work=?)
+      OR EXISTS(SELECT 1 FROM keeps WHERE work=?)
+      OR EXISTS(SELECT 1 FROM cache_protection WHERE work=? AND page=? AND kind=?)`).get(work, work, work, page, kind)
+  }
+
+  queueCancelledImage(work: string, page: number, kind: ImageKind) {
+    if (!this.needed(work, page, kind)) this.store.db.prepare('INSERT OR IGNORE INTO cache_purges VALUES (?,?,?)').run(work, page, kind)
+  }
+
+  purging(work: string, page: number, kind: ImageKind): boolean {
+    return !!this.store.db.prepare('SELECT 1 FROM cache_purges WHERE work=? AND page=? AND kind=?').get(work, page, kind)
+  }
+
+  // Share the eviction lane: accounting is forgotten only after unlink succeeds.
+  // The durable queue resumes after interruption, and protection is rechecked so
+  // a new membership or Keep can rescue an image before its purge starts.
+  purge(): Promise<void> {
+    this.evicting++
+    const result = this.eviction.then(async () => {
+      for (;;) {
+        const rows = this.store.db.prepare(`SELECT p.rowid AS cursor,p.work,p.page,p.kind,c.file,c.size,c.used,c.source
+          FROM cache_purges p LEFT JOIN cache c ON c.work=p.work AND c.page=p.page AND c.kind=p.kind ORDER BY p.rowid LIMIT 100`).all() as (CacheRow & { cursor: number })[]
+        if (!rows.length || this.stopped) return
+        for (const row of rows) {
+          if (row.file && !this.needed(row.work, row.page, row.kind)) {
+            try { await this.unlink(join(this.directory, row.file)) }
+            catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                this.reportStorage(storageMessages.purge)
+                throw Error(storageMessages.purge)
+              }
+            }
+            this.forget(row)
+          }
+          this.store.db.prepare('DELETE FROM cache_purges WHERE rowid=?').run(row.cursor)
+        }
+      }
+    }).finally(() => { this.evicting-- })
+    this.eviction = result.catch(() => {})
+    return result
+  }
+
+  discardOrphanJobs() {
+    this.store.db.prepare(`DELETE FROM image_jobs WHERE NOT EXISTS(SELECT 1 FROM membership m WHERE m.work=image_jobs.work)
+      AND NOT EXISTS(SELECT 1 FROM keeps k WHERE k.work=image_jobs.work)
+      AND NOT EXISTS(SELECT 1 FROM cache_protection p WHERE p.work=image_jobs.work AND p.page=0 AND p.kind='thumb')`).run()
+  }
+
+  // A manifest row durably protects exactly its Work/page/variant.
   beginDownload(deck: string) {
     this.store.db.transaction(() => {
       this.store.db.prepare(`INSERT OR IGNORE INTO manifest
