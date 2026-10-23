@@ -72,6 +72,19 @@ export class DeckLifecycle {
     return id
   }
 
+  remove(deck: string, purge: boolean) {
+    this.store.db.transaction(() => {
+      this.store.deck(deck)
+      this.cache?.detachDeck(deck, purge)
+      this.store.db.prepare('DELETE FROM windows WHERE deck=?').run(deck)
+      this.store.db.prepare('DELETE FROM membership WHERE deck=?').run(deck)
+      this.store.db.prepare('DELETE FROM decks WHERE id=?').run(deck)
+      this.cache?.discardOrphanJobs()
+    })()
+    this.store.revision++
+    this.changed()
+  }
+
   open(deck: string) {
     const d = this.store.deck(deck)
     this.store.db.prepare('UPDATE decks SET visit_cutoff=?,last_viewed=? WHERE id=?').run(d.last_viewed, Date.now(), deck)
@@ -138,6 +151,7 @@ export class DeckLifecycle {
   }
 
   complete(work: CrawlWork, works: any[], next: number | null) {
+    if (!this.store.db.prepare('SELECT 1 FROM windows WHERE id=? AND deck=?').get(work.id, work.deck)) return
     this.store.db.transaction(() => this.commit(work.deck, work.id, works, next))()
     this.settle(work)
     this.changed()

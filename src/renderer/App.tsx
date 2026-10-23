@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
 import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
 import { defaults, operations, sorts } from '../shared/contract'
+import { DeckManagement, type DeckMenuTarget } from './DeckManagement'
 import { createBrowseSession, PAGE, type BrowseState, type BrowseSession } from './browse'
 
 const art = (id: string, kind = 'thumb', page = 0) => `artwork://image/${id}/${kind}/${page}`
@@ -59,13 +60,14 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     </motion.div>
   </motion.div>
 }
-type ImageProps = { id: string; kind?: string; page?: number; title?: string; className?: string }
+type ImageProps = { id: string; kind?: string; page?: number; title?: string; className?: string; retry?: boolean }
 function Image(props: ImageProps) {
   return <ArtworkImage key={props.id + ':' + (props.kind || 'thumb') + ':' + (props.page || 0)} {...props} />
 }
-function ArtworkImage({ id, kind = 'thumb', page = 0, title = '', className = '' }: ImageProps) {
+function ArtworkImage({ id, kind = 'thumb', page = 0, title = '', className = '', retry = true }: ImageProps) {
   // Resource identity owns its failure state; an effect must not erase a fast error.
   const [failed, setFailed] = useState(false)
+  if (failed && !retry) return <span className={'unavailable ' + className} role="img" aria-label="Image unavailable">Image unavailable</span>
   return failed ? <button className={'unavailable ' + className} onClick={() => setFailed(false)} aria-label={'Retry image: ' + title}>Image unavailable<span>Connect and retry</span></button>
     : <img className={className} src={art(id, kind, page)} alt={title} loading="lazy" decoding="async" onError={() => setFailed(true)} />
 }
@@ -563,6 +565,13 @@ function App() {
   const selected = browse.selection
   const [detailRect, setDetailRect] = useState<DOMRect | null>(null)
   const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | null>(null)
+  const [management, setManagement] = useState<DeckMenuTarget | null>(null)
+  const closeManagement = useCallback(() => setManagement(null), [])
+  const manage = (trigger: HTMLButtonElement, id: string, x?: number, y?: number) => {
+    trigger.focus({ preventScroll: true })
+    const rect = trigger.getBoundingClientRect()
+    setManagement({ id, trigger, x: x ?? rect.left + 16, y: y ?? rect.top + 16 })
+  }
   const [loginError, setLoginError] = useState('')
   const [error, setError] = useState('')
   const [dismissedDeckFailure, setDismissedDeckFailure] = useState('')
@@ -647,7 +656,7 @@ function App() {
   }, [deck, selected, browse.decks])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || management) return
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || (e.target as HTMLElement)?.isContentEditable
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay('palette'); return }
       if (typing || overlay) return
@@ -658,7 +667,7 @@ function App() {
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [overlay, selected, session, signedIn])
+  }, [overlay, selected, session, signedIn, management])
   const filter = (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => { if (deck) void run({ op: 'filters', deck: deck.id, sort: deck.sort, adult: deck.adult, kept: deck.kept, ...value }) }
   const actionWork = selected?.work || browse.focusedWork
   const commands = [
@@ -702,8 +711,10 @@ function App() {
             const next = e.key === 'g' ? 0 : e.key === 'G' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + (['ArrowLeft', 'h'].includes(e.key) ? -1 : 1)))
             buttons[next]?.focus()
           }
-        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
-          {d.cover && <Image id={d.cover} title="" />}<span className="tile-name">{d.name}</span>
+        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-expanded={management?.id === d.id} onContextMenu={e => { e.preventDefault(); manage(e.currentTarget, d.id, e.clientX, e.clientY) }} onKeyDown={e => {
+          if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); e.stopPropagation(); manage(e.currentTarget, d.id) }
+        }} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
+          {d.cover && <Image id={d.cover} title="" retry={false} />}<span className="tile-name">{d.name}</span>
         </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => setOverlay('search')} aria-label="Build a new Deck" whileHover={{ y: -3 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
         {browse.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
       </div> : <div className="home">
@@ -722,13 +733,14 @@ function App() {
         {overlay === 'activity' && <Activity state={state} decks={browse.decks} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <div className="shortcuts">{[
-          ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
+          ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['Shift F10 / Menu', 'Manage focused Home Deck'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
         ].map(([key, action]) => <div key={key}><kbd>{key}</kbd><span>{action}</span></div>)}</div>}
         {overlay === 'palette' && <><input autoFocus data-initial-focus aria-label="Search commands" value={paletteText} onChange={e => setPaletteText(e.target.value)} onKeyDown={e => {
           if (e.key === 'Enter') { e.preventDefault(); commands.find(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase()))?.action() }
           if (e.key === 'ArrowDown') { e.preventDefault(); e.currentTarget.closest('.panel')?.querySelector<HTMLButtonElement>('.suggestions button')?.focus() }
         }} placeholder="Search commands and Decks…" /><div className="suggestions">{commands.filter(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase())).map(c => <button key={c.label} onClick={c.action}>{c.label}</button>)}</div></>}
       </Overlay>}</AnimatePresence>
+      {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} changed={refresh} report={setError} image={id => <Image id={id} retry={false} />} />}
       {visibleError && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>

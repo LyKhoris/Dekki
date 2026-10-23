@@ -11,6 +11,7 @@ export interface Preferences {
 export const defaults: Preferences = { cacheGiB: 2, effects: 'auto', reducedMotion: false, defaultSort: 'popular' }
 export interface Deck {
   id: string; name: string; tags: string[]; count: number; cover: string | null; palette: string | null
+  pinned: boolean; coverOverride: string | null
   freshness: Freshness; lastChecked: number | null
   completeness: Completeness
   state: DeckState; reason: string | null; sort: Sort; adult: boolean; kept: boolean
@@ -40,6 +41,11 @@ export interface LibraryOperations {
   search: { request: { op: 'search'; tags: string[] }; result: { deck: string } }
   suggest: { request: { op: 'suggest'; text: string; counts?: boolean }; result: Suggestion[] }
   works: { request: { op: 'works'; deck: string; offset: number; limit: number; revision?: number; anchor?: string }; result: WorkPage }
+  'delete-deck': { request: { op: 'delete-deck'; deck: string; purge: boolean }; result: { deleted: true; cacheError: string | null } }
+  'cover-works': { request: { op: 'cover-works'; deck: string; offset: number; limit: number; revision?: number }; result: WorkPage }
+  'cover-deck': { request: { op: 'cover-deck'; deck: string; work: string | null }; result: null }
+  'pin-deck': { request: { op: 'pin-deck'; deck: string; value: boolean }; result: null }
+  'rename-deck': { request: { op: 'rename-deck'; deck: string; name: string }; result: null }
   view: { request: { op: 'view'; deck: string }; result: null }
   filters: { request: { op: 'filters'; deck: string; sort: Sort; adult: boolean; kept: boolean }; result: null }
   keep: { request: { op: 'keep'; work: string; value: boolean }; result: null }
@@ -109,6 +115,11 @@ export const operations: { [K in Operation]: OperationDefinition } = {
         (c.revision === undefined || Number.isInteger(c.revision)), 'Invalid page')
     }
   },
+  'delete-deck': { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck) && typeof c.purge === 'boolean', 'Invalid Deck deletion') },
+  'cover-works': { owner: 'library', requiresReady: true, refresh: false, validate: c => operations.works.validate(c) },
+  'cover-deck': { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck) && (c.work === null || id(c.work)), 'Invalid cover') },
+  'pin-deck': { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck) && typeof c.value === 'boolean', 'Invalid pin') },
+  'rename-deck': { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck) && typeof c.name === 'string' && !!c.name.trim() && c.name.trim().length <= 200 && !/[\u0000-\u001f\u007f]/.test(c.name), 'Enter a Deck name of 1–200 characters without control characters') },
   view: { owner: 'library', requiresReady: true, refresh: true, validate: c => valid(id(c.deck), 'Invalid Deck') },
   filters: {
     owner: 'library', requiresReady: true, refresh: true,
@@ -137,7 +148,7 @@ export function validate(value: unknown): asserts value is Request<Operation> {
   const c = value as Record<string, unknown>
   if (typeof c.op !== 'string') throw Error('Invalid operation')
   if ('deck' in c && !id(c.deck)) throw Error('Invalid Deck')
-  if ('work' in c && !id(c.work)) throw Error('Invalid artwork')
+  if ('work' in c && !(c.op === 'cover-deck' && c.work === null) && !id(c.work)) throw Error('Invalid artwork')
   const definition = (operations as Record<string, OperationDefinition | undefined>)[c.op]
   if (!definition) throw Error('Unknown operation')
   definition.validate(c)

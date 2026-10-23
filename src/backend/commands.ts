@@ -20,6 +20,18 @@ function handlers(services: CommandServices): OperationHandlers<CommandServices,
       if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
       return store.works(c.deck, c.offset, c.limit, c.anchor)
     },
+    'delete-deck': async c => {
+      crawler.lifecycle.remove(c.deck, c.purge)
+      const cacheError = await images.deletedDeck(c.deck)
+      changed(); return { deleted: true, cacheError }
+    },
+    'cover-works': async c => {
+      if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
+      return store.works(c.deck, c.offset, c.limit, undefined, true)
+    },
+    'cover-deck': async c => { store.cover(c.deck, c.work); changed(); return null },
+    'pin-deck': async c => { store.pin(c.deck, c.value); changed(); return null },
+    'rename-deck': async c => { store.rename(c.deck, c.name); changed(); return null },
     view: async c => { crawler.lifecycle.open(c.deck); crawler.wake(); changed(); return null },
     filters: async c => { store.filters(c.deck, c.sort, c.adult, c.kept); changed(); return null },
     keep: async c => {

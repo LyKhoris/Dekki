@@ -48,6 +48,7 @@ export class Images {
   }
   private async initialize() {
     await mkdir(this.directory, { recursive: true })
+    await this.ledger.purge()
     await this.ledger.reconcile()
     if (this.stopping) return
     this.ledger.completeLegacyJobBackfill()
@@ -71,6 +72,7 @@ export class Images {
   }
   async get(work: string, page: number, kind: ImageKind): Promise<string> {
     if (this.stopping) throw Error('Application is closing')
+    if (this.ledger.purging(work, page, kind)) throw Error('Artwork is no longer available from this Deck')
     const key = cacheKey(work, page, kind)
     const existing = this.pending.get(key)
     if (existing && !this.controllers.get(key)?.signal.aborted) return existing
@@ -105,6 +107,7 @@ export class Images {
       this.ledger.pauseDownloads(work)
       this.changed()
     }
+    if (!this.ledger.needed(work, page, kind)) throw Error('Artwork is no longer available from this Deck')
     if (kind === 'thumb' && page === 0) this.ledger.queueThumbnail(work)
     const url = new URL(metadata[kind === 'thumb' ? 'thumb' : kind === 'full' ? 'full' : 'original'])
     if (url.protocol !== 'https:' || !(url.hostname === 'i.pximg.net' || url.hostname.endsWith('.pximg.net')) || url.username || url.password || url.port) throw Error('Unsupported artwork host')
@@ -126,9 +129,12 @@ export class Images {
       else await pipeline(source, sharp({ limitInputPixels: 40_000_000, animated: false }).resize({
         width: kind === 'thumb' ? 480 : 2560, height: kind === 'thumb' ? 960 : 2560, fit: 'inside', withoutEnlargement: true
       }).webp({ quality: kind === 'thumb' ? 80 : 90 }), createWriteStream(temporary, { mode: 0o600 }))
+      signal.throwIfAborted()
       await rename(temporary, target)
       const size = (await stat(target)).size
       this.ledger.record({ work, page, kind, file, size, used: Date.now(), source: sourceURL })
+      if (signal.aborted) this.ledger.queueCancelledImage(work, page, kind)
+      signal.throwIfAborted()
       if (kind === 'thumb' && page === 0) await this.finishThumbnail(work, target, true)
       await this.evict(file)
       if (kind === 'thumb' && page === 0) this.ledger.completeJob(work)
@@ -177,6 +183,7 @@ export class Images {
       const jobs = this.ledger.jobs()
       for (const job of jobs) {
         if (this.stopping) break
+        if (!this.ledger.hasJob(job.work)) continue
         try {
           await this.get(job.work, 0, 'thumb')
           this.ledger.completeJob(job.work)
@@ -188,6 +195,21 @@ export class Images {
       this.draining = false
       if (!this.stopping) this.backgroundTimer = setTimeout(() => void this.drain(), 2000)
     }
+  }
+  async deletedDeck(deck: string): Promise<string | null> {
+    this.downloading.delete(deck)
+    const cancelled: Promise<unknown>[] = []
+    for (const [key, controller] of this.controllers) {
+      const [work, page, kind] = key.split(':')
+      if (!this.ledger.needed(work!, Number(page), kind as ImageKind)) {
+        controller.abort()
+        const pending = this.pending.get(key)
+        if (pending) cancelled.push(pending)
+      }
+    }
+    await Promise.allSettled(cancelled)
+    try { await this.ledger.purge(); return null }
+    catch { return storageMessages.purge }
   }
   async download(deck: string, start: boolean) {
     this.store.deck(deck)
