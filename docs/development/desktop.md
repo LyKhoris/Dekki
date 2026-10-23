@@ -7,8 +7,8 @@ Its execution sub-issues #24–#31 carry status, blocking relationships and buil
 
 Use Node 24 LTS or a newer compatible Node and npm. Run `npm ci`, then
 `npm run dev`. Linux requires native Wayland; the development/preview launcher
-and packaged desktop entry pass `--ozone-platform=wayland`, and direct binary
-launches relaunch with that flag. XWayland is not a supported fallback.
+and packaged launchers pass `--ozone-platform=wayland` before Electron starts.
+XWayland is not a supported fallback.
 `npm run build` runs strict TypeScript checking and builds all
 three entry points with electron-vite. Postinstall explicitly runs Electron's
 installer before native dependency preparation: Electron 45's lazy binary
