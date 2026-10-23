@@ -97,7 +97,7 @@ export class Store {
         ALTER TABLE decks ADD COLUMN cover_override TEXT REFERENCES works(id);
         CREATE TABLE retained_manifest (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
         CREATE TABLE cache_purges (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
-        CREATE VIEW cache_protection AS SELECT work,page,kind FROM manifest UNION SELECT work,page,kind FROM retained_manifest;
+        CREATE VIEW cache_protection AS SELECT work,page,kind FROM manifest UNION ALL SELECT work,page,kind FROM retained_manifest;
         PRAGMA user_version = 7;`)
     })()
   }
