@@ -15,7 +15,30 @@ interface ImageIO {
 }
 const imageIO: ImageIO = {
   fetch: (...args) => fetch(...args), unlink,
-  palette: async file => { const { dominant } = await sharp(file).stats(); return `rgb(${dominant.r} ${dominant.g} ${dominant.b})` }
+  palette: thumbnailPalette
+}
+// A tiny thumbnail sample bounds palette work in the utility process. Buckets
+// retain actual average image colours rather than inventing a fixed brand tint.
+async function thumbnailPalette(file: string): Promise<string> {
+  const { data, info } = await sharp(file).resize({ width: 32, height: 32, fit: 'inside' }).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true })
+  const buckets = new Map<number, { count: number; channels: number[] }>()
+  for (let offset = 0; offset < data.length; offset += info.channels) {
+    const rgb = [data[offset], data[offset + 1], data[offset + 2]]
+    const key = (rgb[0] >> 5) * 64 + (rgb[1] >> 5) * 8 + (rgb[2] >> 5)
+    const bucket = buckets.get(key) ?? { count: 0, channels: [0, 0, 0] }
+    bucket.count++
+    rgb.forEach((value, channel) => { bucket.channels[channel] += value })
+    buckets.set(key, bucket)
+  }
+  const samples = [...buckets.values()].sort((a, b) => b.count - a.count)
+    .filter(bucket => bucket.count >= Math.max(1, info.width * info.height * .02))
+    .map(bucket => bucket.channels.map(value => Math.round(value / bucket.count)))
+  const dominant = samples[0] ?? [0, 0, 0]
+  const luminance = (rgb: number[]) => rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722
+  const chroma = (rgb: number[]) => Math.max(...rgb) - Math.min(...rgb)
+  const deep = samples.reduce((best, color) => luminance(color) < luminance(best) ? color : best, dominant)
+  const accent = samples.reduce((best, color) => chroma(color) > chroma(best) ? color : best, dominant)
+  return [deep, dominant, accent].map(rgb => `rgb(${rgb.join(' ')})`).join(' ')
 }
 // Cached file handles prevent artwork replacement/removal on Windows.
 sharp.cache({ memory: 24, files: 0, items: 32 })

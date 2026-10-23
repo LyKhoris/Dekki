@@ -40,7 +40,7 @@ test('failed automatic catch-up retains Complete coverage and cards while report
   await app.run({op:'view',deck})
   await until(async()=>(await app.snapshot()).decks[0]!.state==='error')
   const d=(await app.snapshot()).decks[0]!
-  assert.equal(d.completeness,'Complete');assert.equal(d.freshness,'stale');assert.equal(d.count,1)
+  assert.equal(d.completeness,'Complete');assert.equal(d.freshness,'stale');assert.equal(d.count,1);assert.equal(d.failure,'protocol');assert.equal(d.retryAt,null)
  }finally{app.close()}
 })
 test('after restart catch-up runs before unfinished history, deduplicates arrivals and resumes the exact saved offset',async()=>{
@@ -138,7 +138,8 @@ test('offline paging preserves cards and resumes its committed offset automatica
  try{
   await app.run({op:'search',tags:['example']})
   await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
-  assert.equal((await app.snapshot()).decks[0]!.count,1)
+  const offline=(await app.snapshot()).decks[0]!
+  assert.equal(offline.count,1);assert.equal(offline.failure,'offline');assert.ok(offline.retryAt!>Date.now())
   t.mock.timers.tick(120000)
   await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
   assert.deepEqual(offsets,['0','30','30']);assert.equal((await app.snapshot()).decks[0]!.count,2)
@@ -152,7 +153,7 @@ test('opening a Deck cannot clear a login failure or destroy its saved page chec
   await until(async()=>(await app.snapshot()).decks[0]!.state==='needs-login')
   await app.run({op:'view',deck})
   const d=(await app.snapshot()).decks[0]!
-  assert.equal(d.state,'needs-login');assert.equal(d.completeness,'Indexing');assert.equal(d.count,1);assert.match(d.reason||'',/sign in/i)
+  assert.equal(d.state,'needs-login');assert.equal(d.failure,'auth');assert.equal(d.retryAt,null);assert.equal(d.completeness,'Indexing');assert.equal(d.count,1);assert.match(d.reason||'',/sign in/i)
  }finally{app.close()}
 })
 
@@ -250,3 +251,28 @@ for (const status of [408, 503]) for (const catchup of [false, true]) {
   } finally {app.close()}
  })
 }
+
+
+test('rate-limit metadata is machine-readable, durable and clears after healthy progress', async t => {
+ t.mock.timers.enable({apis:['Date'],now:Date.now()})
+ let calls=0
+ let app=await library(()=>++calls===1?page([1],30):new Response('',{status:429,headers:{'retry-after':'7200'}}))
+ try {
+  const {deck}=await app.run({op:'search',tags:['example']}) as {deck:string}
+  const healthy=(await app.snapshot()).decks[0]!
+  assert.equal(healthy.failure,null);assert.equal(healthy.retryAt,null)
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='backoff')
+  const limited=(await app.snapshot()).decks[0]!
+  assert.equal(limited.failure,'throttle')
+  assert.ok(limited.retryAt!>=Date.now()+7_199_000)
+  const directory=app.directory;app.close(true)
+  app=await library(()=>page([2]),directory)
+  const reopened=(await app.snapshot()).decks[0]!
+  assert.equal(reopened.failure,'throttle');assert.equal(reopened.retryAt,limited.retryAt)
+  t.mock.timers.tick(7_200_001)
+  await app.run({op:'job',deck,action:'resume'})
+  await until(async()=>(await app.snapshot()).decks[0]!.state==='idle')
+  const recovered=(await app.snapshot()).decks[0]!
+  assert.equal(recovered.failure,null);assert.equal(recovered.retryAt,null);assert.equal(recovered.count,2)
+ } finally {app.close()}
+})

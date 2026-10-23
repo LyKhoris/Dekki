@@ -110,13 +110,13 @@ export class DeckLifecycle {
   authRestored() {
     this.store.db.transaction(() => {
       this.store.db.prepare("UPDATE windows SET retry_at=0,attempts=0 WHERE status='pending' AND deck IN (SELECT id FROM decks WHERE state='needs-login')").run()
-      this.store.db.prepare("UPDATE decks SET state='queued',reason=NULL WHERE state='needs-login'").run()
+      this.store.db.prepare("UPDATE decks SET state='queued',reason=NULL,failure=NULL,retry_at=NULL WHERE state='needs-login'").run()
     })()
     this.changed()
   }
 
   logout() {
-    this.store.db.prepare("UPDATE decks SET state='needs-login' WHERE state IN ('running','queued','backoff')").run()
+    this.store.db.prepare("UPDATE decks SET state='needs-login',failure=NULL,retry_at=NULL WHERE state IN ('running','queued','backoff')").run()
     this.changed()
   }
 
@@ -146,12 +146,13 @@ export class DeckLifecycle {
   fail(work: CrawlWork, error: RemoteError) {
     const attempts = work.attempts + 1
     const retry = Math.max(error.retry, Math.min(3600_000, 2000 * 2 ** Math.min(attempts, 10)))
+    const retryAt = Date.now() + retry
     const state = error.kind === 'auth' ? 'needs-login' : error.kind === 'protocol' ? 'error' : 'backoff'
     this.store.db.transaction(() => {
-      this.store.db.prepare('UPDATE windows SET retry_at=?,attempts=? WHERE id=?').run(Date.now() + retry, attempts, work.id)
-      this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='paused' THEN state ELSE ? END,reason=?,freshness=CASE WHEN ?='catchup' THEN 'stale' ELSE freshness END WHERE id=?")
-        .run(state, error.message, work.kind, work.deck)
-      if (error.kind === 'throttle') this.store.db.prepare("UPDATE windows SET retry_at=max(retry_at,?) WHERE status='pending'").run(Date.now() + retry)
+      this.store.db.prepare('UPDATE windows SET retry_at=?,attempts=? WHERE id=?').run(retryAt, attempts, work.id)
+      this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='paused' THEN state ELSE ? END,reason=?,failure=?,retry_at=?,freshness=CASE WHEN ?='catchup' THEN 'stale' ELSE freshness END WHERE id=?")
+        .run(state, error.message, error.kind, state === 'backoff' ? retryAt : null, work.kind, work.deck)
+      if (error.kind === 'throttle') this.store.db.prepare("UPDATE windows SET retry_at=max(retry_at,?) WHERE status='pending'").run(retryAt)
     })()
     this.changed()
   }
@@ -228,6 +229,7 @@ export class DeckLifecycle {
       if (added.changes) this.cache?.newArrival(deck)
     }
     this.store.db.prepare('UPDATE windows SET offset=?, status=?, attempts=0, retry_at=0 WHERE id=?').run(next ?? 0, next === null ? 'done' : 'pending', window)
+    this.store.db.prepare('UPDATE decks SET failure=NULL,retry_at=NULL,reason=NULL WHERE id=?').run(deck)
     this.store.revision++
   }
 }
