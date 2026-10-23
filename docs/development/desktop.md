@@ -7,8 +7,8 @@ Its execution sub-issues #24–#31 carry status, blocking relationships and buil
 
 Use Node 24 LTS or a newer compatible Node and npm. Run `npm ci`, then
 `npm run dev`. Linux requires native Wayland; the development/preview launcher
-and packaged desktop entry pass `--ozone-platform=wayland`, and direct binary
-launches relaunch with that flag. XWayland is not a supported fallback.
+and packaged launchers pass `--ozone-platform=wayland` before Electron starts.
+XWayland is not a supported fallback.
 `npm run build` runs strict TypeScript checking and builds all
 three entry points with electron-vite. Postinstall explicitly runs Electron's
 installer before native dependency preparation: Electron 45's lazy binary
@@ -228,16 +228,23 @@ also requires consistent signing. Do not describe unsigned builds as frictionles
 consumer releases. Project license selection remains with the owner; Inter's OFL
 is retained in the package.
 
-Build/typecheck/package commands are implementation evidence. Older CI successes
-with `macos-15 --x64` were cross-builds and do not establish native-CPU compliance.
-The corrected matrix requires a fresh CI run. Focused tag-suggestion
-command checks use fake external adapters; the retired suites/comparison corpus
-have not been restored. The owner completed Pixiv login
-and a real first search on Linux; development and unpacked-package reopen retained
-the session/Deck and loaded thumbnails after the Linux Wasm fix. This is not a
-Windows/macOS installation journey or an Intel UHD performance check. Follow the release spec’s validation policy
-when requesting further verification. Release delivery remains open until those
-applicable external checks are actually accounted for.
+Build/typecheck/package commands are implementation evidence. Historical native CI
+run [39742087269](https://github.com/LyKhoris/Dekki/actions/runs/39742087269)
+passed on Linux x64, Windows x64 and macOS arm64/x64 at `ff33918`; that is
+package-production evidence for that commit, not for subsequent source changes.
+The corrected matrix uses `macos-15-intel` for x64 and asserts the actual host
+platform/CPU before dependency installation. Earlier `macos-15 --x64` jobs
+cross-built and do not establish native-CPU compliance.
+
+The #31 comments record an actual no-flag Linux AppImage launch at `47ccae3`,
+restoring a protected session and persisted Deck with mounted thumbnails, native
+Wayland and renderer DPR 1.5. These are historical observations, not a new journey
+on this checkout. Native Windows/macOS installation, fresh-library and
+launch/reopen/vault/update/uninstall journeys; Linux distro-package installation
+and uninstall; and owner signing/notarization credentials remain outstanding.
+No Intel UHD certification follows from these observations. Follow the release
+spec’s validation policy; release delivery remains open until the applicable
+external checks are accounted for.
 
 ## Live UI iteration
 
