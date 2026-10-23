@@ -15,12 +15,6 @@ if (process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platfo
   app.exit(0)
 }
 
-// Linux is native Wayland, including launches from shells without session hints.
-if (process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') !== 'wayland') {
-  app.relaunch({ args: [...process.argv.slice(1).filter(arg => !arg.startsWith('--ozone-platform=')), '--ozone-platform=wayland'] })
-  app.exit(0)
-}
-
 app.setName('Dekki')
 app.setPath('userData', join(app.getPath('appData'), 'Dekki-Rebuild-v1'))
 protocol.registerSchemesAsPrivileged([{ scheme: 'artwork', privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true } }])

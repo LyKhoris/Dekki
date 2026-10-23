@@ -99,8 +99,7 @@
       ],
       "category": "public.app-category.graphics-design",
       "hardenedRuntime": true
-    },
-    "afterPack": "scripts/package-linux.cjs"
+    }
   },
   "desktopName": "io.github.LyKhoris.Dekki.Rebuild.desktop"
 }
