@@ -214,3 +214,80 @@ test('deleting during an image request prevents late cached bytes and background
     assert.deepEqual((await app.snapshot()).decks, [])
   } finally { complete?.(new Response(new Uint8Array())); await app.close() }
 })
+
+test('Keep cannot report protection while a previously started purge is still removing that image', async () => {
+  let release: (() => void) | undefined
+  const app = await library({ fetch: async () => new Response(new Uint8Array([1, 2, 3])), unlink: async path => {
+    await new Promise<void>(resolve => { release = resolve })
+    return unlink(path)
+  } })
+  let deletion: Promise<unknown> | undefined
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['first'] }) as { deck: string }
+    await app.image('1')
+    deletion = app.run({ op: 'delete-deck', deck, purge: true })
+    await until(() => !!release)
+    let protectedNow = false
+    const keep = app.run({ op: 'keep', work: '1', value: true }).then(() => { protectedNow = true })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const reportedBeforeRemoval = protectedNow
+    release!(); await deletion; await keep
+    assert.equal(reportedBeforeRemoval, false, 'protection is acknowledged only after the already-started removal settles')
+    const replacement = await app.run({ op: 'search', tags: ['again'] }) as { deck: string }
+    const page = await app.run({ op: 'works', deck: replacement.deck, offset: 0, limit: 12 }) as import('../src/shared/contract').WorkPage
+    assert.equal(page.works.find(work => work.id === '1')!.kept, true)
+  } finally { release?.(); await deletion; await app.close() }
+})
+
+test('a new search commits shared membership only after an already-started purge finishes', async () => {
+  let release: (() => void) | undefined
+  const app = await library({ fetch: async () => new Response(new Uint8Array([1, 2, 3])), unlink: async path => {
+    await new Promise<void>(resolve => { release = resolve }); return unlink(path)
+  } })
+  let deletion: Promise<unknown> | undefined
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['first'] }) as { deck: string }
+    await app.image('1')
+    deletion = app.run({ op: 'delete-deck', deck, purge: true })
+    await until(() => !!release)
+    let completed = false
+    const search = app.run({ op: 'search', tags: ['new'] }).then(value => { completed = true; return value as { deck: string } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const decksBeforeRemoval = (await app.snapshot()).decks
+    const acknowledgedBeforeRemoval = completed
+    release!(); await deletion
+    const replacement = await search
+    assert.equal(acknowledgedBeforeRemoval, false)
+    assert.deepEqual(decksBeforeRemoval, [], 'new shared ownership must not appear during the earlier unlink')
+    const page = await app.run({ op: 'works', deck: replacement.deck, offset: 0, limit: 12 }) as import('../src/shared/contract').WorkPage
+    assert.deepEqual(page.works.map(work => work.id), ['2', '1'])
+  } finally { release?.(); await deletion; await app.close() }
+})
+
+test('an actual catch-up response waits for an active purge before publishing newly shared membership', async () => {
+  let release: (() => void) | undefined
+  let otherRequests = 0, catchupReturned = false
+  const app = await library({ fetch: async () => new Response(new Uint8Array([1, 2, 3])), unlink: async path => {
+    await new Promise<void>(resolve => { release = resolve }); return unlink(path)
+  }, response: url => {
+    if (url.searchParams.get('word') === 'first') return Response.json({ illusts: [work(1)], next_url: null })
+    const ids = ++otherRequests === 1 ? [work(2)] : [work(1), work(2)]
+    if (otherRequests > 1) catchupReturned = true
+    return Response.json({ illusts: ids, next_url: null })
+  } })
+  let deletion: Promise<unknown> | undefined
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['first'] }) as { deck: string }
+    const other = (await app.run({ op: 'search', tags: ['other'] }) as { deck: string }).deck
+    await app.image('1')
+    deletion = app.run({ op: 'delete-deck', deck, purge: true })
+    await until(() => !!release)
+    await app.run({ op: 'view', deck: other })
+    await until(() => catchupReturned)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const before = await app.run({ op: 'works', deck: other, offset: 0, limit: 12 }) as import('../src/shared/contract').WorkPage
+    release!(); await deletion
+    await until(async () => (await app.snapshot()).decks[0]!.count === 2)
+    assert.deepEqual(before.works.map(work => work.id), ['2'], 'the asynchronous crawler must use the same ownership ordering as foreground commands')
+  } finally { release?.(); await deletion; await app.close() }
+})

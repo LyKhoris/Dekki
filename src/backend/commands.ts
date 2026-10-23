@@ -35,7 +35,7 @@ function handlers(services: CommandServices): OperationHandlers<CommandServices,
     view: async c => { crawler.lifecycle.open(c.deck); crawler.wake(); changed(); return null },
     filters: async c => { store.filters(c.deck, c.sort, c.adult, c.kept); changed(); return null },
     keep: async c => {
-      store.keep(c.work, c.value)
+      await images.ledger.retain(() => store.keep(c.work, c.value))
       if (!c.value) { await images.evict().finally(changed); return null }
       changed(); return null
     },
