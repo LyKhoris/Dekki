@@ -1,20 +1,19 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, motion, MotionConfig } from 'motion/react'
-import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, Suggestion, Preferences, Sort, DeckState, Completeness, Freshness } from '../shared/contract'
+import type { Request, Result, Operation, CommandFor, Snapshot, Deck, Work, Suggestion, Preferences, Sort, DeckState } from '../shared/contract'
 import { defaults, operations, sorts } from '../shared/contract'
 import { DeckManagement, type DeckMenuTarget } from './DeckManagement'
 import { createBrowseSession, PAGE, type BrowseState, type BrowseSession } from './browse'
+import { useArtworkTheme } from './theme'
+import { statusOf } from './status'
 
 const art = (id: string, kind = 'thumb', page = 0) => `artwork://image/${id}/${kind}/${page}`
 const initial: Snapshot = { revision: 0, decks: [], preferences: defaults, recents: [], session: 'Starting library…' }
 const labels: Record<Sort, string> = { popular: 'Popular', newest: 'Newest', oldest: 'Oldest', views: 'Views', custom: 'Custom' }
-const deckStatus: Record<DeckState, string> = { running: 'Indexing', queued: 'Waiting to index', backoff: 'Waiting to retry automatically', paused: 'Paused', 'needs-login': 'Sign in to continue', error: 'Needs attention', idle: '' }
 const deckActive: Record<DeckState, boolean> = { running: true, queued: true, backoff: true, paused: false, 'needs-login': false, error: false, idle: false }
-const coverageLabel: Record<Completeness, string> = { Complete: 'Index complete', Partial: 'Partial index', Indexing: 'Index incomplete' }
-const freshnessLabel: Record<Exclude<Freshness, 'checking'>, string> = { current: 'Up to date', stale: 'Update pending', unchecked: 'Not checked yet' }
 function Icon({ name }: { name: string }) {
   const paths: Record<string, React.ReactNode> = {
-    check: <path d="m5 12 4 4 10-10" />, sort: <><path d="M4 6h16M4 12h11M4 18h6" /></>, filters: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="currentColor" /><circle cx="15" cy="17" r="2" fill="currentColor" /></>, activity: <path d="M3 12h4l3-7 4 14 3-7h4" />, forward: <path d="m10 6 6 6-6 6" />,
+    check: <path d="m5 12 4 4 10-10" />, sort: <><path d="M4 6h16M4 12h11M4 18h6" /></>, filters: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="currentColor" /><circle cx="15" cy="17" r="2" fill="currentColor" /></>, forward: <path d="m10 6 6 6-6 6" />,
     plus: <path d="M12 5v14M5 12h14" />, back: <path d="m14 5-7 7 7 7" />,
     close: <path d="m6 6 12 12M6 18 18 6" />, minimize: <path d="M5 12h14" />,
     maximize: <rect x="5" y="5" width="14" height="14" rx="1" />,
@@ -34,7 +33,7 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     const focusables = () => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],summary,[tabindex="0"]')).filter(e => !e.matches(':disabled') && e.getClientRects().length > 0)
     const initialField = node.querySelector<HTMLElement>('[data-initial-focus]')
     if (initialField) initialField.focus({ preventScroll: true })
-    else if (variant === 'settings-panel') node.focus({ preventScroll: true })
+    else if (variant === 'settings-panel' || variant === 'activity-panel' || variant === 'auth-panel') node.focus({ preventScroll: true })
     else if (!node.contains(document.activeElement)) (node.querySelector('[autofocus]') as HTMLElement || focusables()[0])?.focus()
     const trap = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); close() }
@@ -54,7 +53,7 @@ function Overlay({ title, close, children, wide = false, variant = '' }: { title
     return () => { node.removeEventListener('keydown', trap); if (prior.current?.isConnected) prior.current.focus({ preventScroll: true }) }
   }, [close, variant, title])
   return <motion.div className="overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-    <motion.div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={['panel', wide ? 'wide' : '', variant].filter(Boolean).join(' ')} initial={{ y: 18, scale: .97 }} animate={{ y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 32 }}>
+    <motion.div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={['panel', wide ? 'wide' : '', variant].filter(Boolean).join(' ')} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: .16 }}>
       <header><h1>{title}</h1><button className="icon" onClick={close} aria-label={'Close ' + title}><Icon name="close" /></button></header>
       {children}
     </motion.div>
@@ -73,10 +72,10 @@ function ArtworkImage({ id, kind = 'thumb', page = 0, title = '', className = ''
 }
 type Run = <K extends Operation>(command: CommandFor<K>) => Promise<Result<K> | null>
 function isKeep(request: { op: Operation }): request is Request<'keep'> { return request.op === 'keep' }
-function Actions({ work, page = 0, run }: { work: Work; page?: number; run: Run }) {
-  return <div className="actions">
-    <button className={'icon ' + (work.kept ? 'selected' : '')} onClick={e => { e.stopPropagation(); void run({ op: 'keep', work: work.id, value: !work.kept }) }} aria-label={work.kept ? 'Unkeep artwork' : 'Keep artwork'} title="Keep"><Icon name="star" /></button>
-    {(['external', 'copy', 'save'] as const).map((op, index) => <button className="icon" key={op} aria-label={['Open on Pixiv', 'Copy link', 'Save original'][index]} title={['Open on Pixiv', 'Copy link', 'Save original'][index]} onClick={e => { e.stopPropagation(); void (op === 'save' ? run({ op: 'save', work: work.id, page }) : run({ op, work: work.id })) }}><Icon name={['external', 'link', 'download'][index]} /></button>)}
+function Actions({ work, page = 0, run, labelled = false }: { work: Work; page?: number; run: Run; labelled?: boolean }) {
+  return <div className={labelled ? "actions labelled-actions" : "actions"}>
+    <button className={'icon ' + (work.kept ? 'selected' : '')} onClick={e => { e.stopPropagation(); void run({ op: 'keep', work: work.id, value: !work.kept }) }} aria-label={work.kept ? 'Unkeep artwork' : 'Keep artwork'} title="Keep"><Icon name="star" />{labelled && <span>{work.kept ? 'Kept' : 'Keep'}</span>}</button>
+    {(['external', 'copy', 'save'] as const).map((op, index) => <button className="icon" key={op} aria-label={['Open on Pixiv', 'Copy link', 'Save original'][index]} title={['Open on Pixiv', 'Copy link', 'Save original'][index]} onClick={e => { e.stopPropagation(); void (op === 'save' ? run({ op: 'save', work: work.id, page }) : run({ op, work: work.id })) }}><Icon name={['external', 'link', 'download'][index]} />{labelled && <span>{['Open on Pixiv', 'Copy link', 'Save original'][index]}</span>}</button>)}
   </div>
 }
 function Search({ state, decks, run, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
@@ -229,12 +228,19 @@ function Settings({ state, run }: { state: Snapshot; run: Run }) {
   </div>
 }
 interface Positioned { work: Work; index: number; x: number; y: number; width: number; height: number }
-function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; browse: BrowseState; session: BrowseSession; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; ambient: (color: string) => void }) {
+function Grid({ deck, browse, session, run, open, reduced, completion, entryRect }: { deck: Deck; browse: BrowseState; session: BrowseSession; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; reduced: boolean; completion: boolean; entryRect: DOMRect | null }) {
   const container = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState({ width: 1200, height: 800, scroll: 0 })
   const [context, setContext] = useState<{ work: Work; index: number } | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
   const [dealing, setDealing] = useState(true)
+  const entrance = useRef(new Set<string>())
+  const firstScreen = useRef(false)
+  useEffect(() => {
+    if (!Object.values(browse.pages).some(page => page.works.length)) return
+    const timer = setTimeout(() => setDealing(false), 1200)
+    return () => clearTimeout(timer)
+  }, [!!Object.values(browse.pages).some(page => page.works.length)])
   const pages = browse.pages
   const total = browse.total
   const focused = browse.focused.index
@@ -262,7 +268,6 @@ function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; brows
     resize.observe(el)
     let last = el.scrollTop
     const scroll = () => {
-      setDealing(false)
       el.dispatchEvent(new CustomEvent(el.scrollTop < last ? 'dekki-reveal' : 'dekki-hide', { bubbles: true }))
       last = el.scrollTop
       setViewport(v => ({ ...v, scroll: el.scrollTop }))
@@ -322,17 +327,14 @@ function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; brows
     if (node) container.current!.scrollTop += node.getBoundingClientRect().top - anchor.top
     session.anchorApplied()
   }, [browse.pages, browse.scrollAnchor, session])
-  useEffect(() => {
-    const color = positioned.find(p => p.y + p.height >= viewport.scroll && p.work.palette)?.work.palette
-    if (!color) return
-    const timer = setTimeout(() => ambient(color), 250)
-    return () => clearTimeout(timer)
-  }, [block, pages])
+  if (!firstScreen.current && positioned.length) {
+    for (const item of positioned) if (item.y < viewport.height) entrance.current.add(item.work.id)
+    firstScreen.current = true
+  }
   const moveFocus = (index: number) => {
     if (!total) return
     const next = Math.max(0, Math.min(total - 1, index))
     session.moveFocus(next)
-    setDealing(false)
     const item = positioned.find(p => p.index === next)
     if (item) {
       if (item.y < viewport.scroll || item.y + item.height > viewport.scroll + viewport.height) container.current?.scrollTo({ top: Math.max(0, item.y - 80) })
@@ -362,6 +364,7 @@ function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; brows
     await run({ op: 'reorder', deck: deck.id, work: work.id, before })
   }
   return <>
+    {dealing && entryRect && deck.cover && <motion.div className="deck-lift" style={{ left: entryRect.left, top: entryRect.top, width: entryRect.width, height: entryRect.height }} initial={{ opacity: .8 }} animate={{ opacity: 0, y: reduced ? 0 : -28, scale: reduced ? 1 : 1.08 }} transition={{ duration: .55 }} aria-hidden="true"><Image id={deck.cover} /></motion.div>}
     <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => session.setFocusOwner(true)} onKeyDown={e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
@@ -385,17 +388,18 @@ function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; brows
       {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
       <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
         {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height }) => <motion.article
-          key={work.id} layout="position" whileHover={{ y: -2, transition: { duration: .12 } }} whileTap={{ scale: .98 }} className="art-card" style={{ position: 'absolute', left: x, top: y, width, height }}
-          initial={dealing && y < viewport.height ? { opacity: 0, y: 50, scale: .94 } : false} animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={dealing ? { type: 'spring', stiffness: 320, damping: 26, delay: Math.min(index * .035, .35), layout: { duration: .25 } } : { duration: 0, layout: { type: 'spring', stiffness: 400, damping: 32 } }}
+          key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} whileTap={{ scale: reduced ? 1 : .98 }} className="art-card" data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
+          initial={dealing && entrance.current.has(work.id) ? { opacity: 0, y: reduced ? 0 : 50, scale: reduced ? 1 : .94 } : work.isNew ? { opacity: 0, scale: reduced ? 1 : .97 } : false} animate={completion ? { opacity: [1, .94, 1], y: reduced ? 0 : [0, -3, 0], scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
+          transition={completion ? { duration: .7, delay: Math.min(index % PAGE * .025, .3) } : { type: 'spring', stiffness: 320, damping: 24, delay: dealing && entrance.current.has(work.id) ? Math.min(index * .035, .35) : 0, layout: { type: 'spring', stiffness: 180, damping: 28 } }}
           draggable onDragStartCapture={e => e.dataTransfer.setData('text/dekki-work', work.id)} onDragOver={e => e.preventDefault()}
           onDrop={e => { e.preventDefault(); const source = e.dataTransfer.getData('text/dekki-work'); if (source && source !== work.id) void run({ op: 'reorder', deck: deck.id, work: source, before: work.id }) }}
           onContextMenu={e => { e.preventDefault(); setContext({ work, index }) }}>
           <button className="art-open" data-index={index} data-work={work.id} tabIndex={index === focused ? 0 : -1}
-            onFocus={() => session.focusWork(work, index)} onClick={e => { setDealing(false); open(work, index, e.currentTarget.getBoundingClientRect()) }}
+            onFocus={() => session.focusWork(work, index)} onClick={e => open(work, index, e.currentTarget.getBoundingClientRect())}
             aria-label={work.title + ' by ' + work.artist}>
             <Image id={work.id} title={work.title} />
           </button>
+          {work.isNew && <span className="new-marker">New</span>}
           {work.pages > 1 && <span className="page-badge">{work.pages} pages</span>}
           {work.height / work.width > 3 && <span className="tall-badge">Tall</span>}
           <div className="card-hover"><span>{work.bookmarks.toLocaleString()} bookmarks</span><Actions work={work} run={run} /></div>
@@ -405,7 +409,7 @@ function Grid({ deck, browse, session, run, open, ambient }: { deck: Deck; brows
     {context && <Overlay title="Artwork actions" close={closeContext}><p>{context.work.title}</p><Actions work={context.work} run={run} /><div className="button-row"><button onClick={() => { void reorder(context.work, context.index, -1); closeContext() }}>Move earlier</button><button onClick={() => { void reorder(context.work, context.index, 1); closeContext() }}>Move later</button></div></Overlay>}
   </>
 }
-function Viewer({ browse, session, rect, run, close, reduced, ambient, low }: { browse: BrowseState; session: BrowseSession; rect: DOMRect; run: Run; close: () => void; reduced: boolean; ambient: (color: string) => void; low: boolean }) {
+function Viewer({ browse, session, rect, run, close, reduced, low }: { browse: BrowseState; session: BrowseSession; rect: DOMRect; run: Run; close: () => void; reduced: boolean; low: boolean }) {
   const selection = browse.selection!
   const work = selection.work
   const page = selection.page
@@ -426,7 +430,7 @@ function Viewer({ browse, session, rect, run, close, reduced, ambient, low }: { 
   const closeMenu = useCallback(() => setMenu(false), [])
   const card = useRef<HTMLDivElement>(null)
   const ratio = work.width / work.height
-  const width = Math.min(window.innerWidth - 140, (window.innerHeight - 110) * ratio, 1800)
+  const width = Math.min(window.innerWidth - 96, window.innerHeight * .93 * ratio, 1800)
   const height = width / ratio
   const exit = useCallback(() => { if (!exiting) setExiting(true) }, [exiting])
   const navigate = useCallback((delta: number) => {
@@ -453,13 +457,12 @@ function Viewer({ browse, session, rect, run, close, reduced, ambient, low }: { 
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
   }, [navigate, session, exit])
-  useEffect(() => { if (work.palette) ambient(work.palette) }, [work.id])
   const original = rect
   const anchor = document.querySelector<HTMLElement>(`[data-work="${work.id}"]`)?.getBoundingClientRect()
   const destination = anchor && anchor.top > -anchor.height && anchor.top < window.innerHeight ? anchor : null
   const from = { x: original.x + original.width / 2 - window.innerWidth / 2, y: original.y + original.height / 2 - window.innerHeight / 2, scale: original.width / width }
   const to = destination ? { x: destination.x + destination.width / 2 - window.innerWidth / 2, y: destination.y + destination.height / 2 - window.innerHeight / 2, scale: destination.width / width, opacity: 1 } : { x: 0, y: 0, scale: .98, opacity: 0 }
-  return <motion.div className={'viewer' + (exiting ? ' exiting' : '')} role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.8)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
+  return <motion.div className={'viewer' + (exiting ? ' exiting' : '')} role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.83)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
     {!low && !reduced && <div className="zoom-ambient" style={{ backgroundImage: `url("${art(work.id)}")` }} />}
     <div ref={card} tabIndex={-1} className="viewer-controls">
       <button className="icon viewer-close" aria-label="Close artwork" onClick={exit}><Icon name="close" /></button>
@@ -477,18 +480,18 @@ function Viewer({ browse, session, rect, run, close, reduced, ambient, low }: { 
         </AnimatePresence>
         <div className="zoom-scrim"><h1>{work.title}</h1><p>{work.artist}</p><div className="zoom-tags">{work.tags.map(t => <span key={t}>{t}</span>)}</div></div>
       </motion.div>
-      <div className="zoom-tools">{fullError && <button onClick={() => session.retryImage()}>Retry detail image</button>}<Actions work={work} page={page} run={run} />
+      <div className="zoom-tools">{fullError && <button onClick={() => session.retryImage()}>Retry detail image</button>}<Actions work={work} page={page} run={run} labelled />
         {work.pages > 1 && <div className="page-controls"><button disabled={page === 0} onClick={() => session.detailPage(-1)}>Previous page</button><span>{page + 1} / {work.pages}</span><button disabled={page === work.pages - 1} onClick={() => session.detailPage(1)}>Next page</button></div>}
       </div>
     </div>
     {navigationError && <div className="error-banner" role="alert"><span>{navigationError}</span><button onClick={() => session.clearNavigationError()} aria-label="Dismiss navigation error">Dismiss</button></div>}
-    {menu && <Overlay title="Artwork actions" close={closeMenu}><Actions work={work} page={page} run={run} /></Overlay>}
+    {menu && <Overlay title="Artwork actions" close={closeMenu}><Actions work={work} page={page} run={run} labelled /></Overlay>}
   </motion.div>
 }
-function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse' | 'activity'; reduced: boolean; children: React.ReactNode }) {
+function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse'; reduced: boolean; children: React.ReactNode }) {
   const [focused, setFocused] = useState(false)
   const shown = visible || hold || focused
-  const offset = edge === 'browse' || edge === 'activity' ? 36 : -36
+  const offset = edge === 'browse' ? 36 : -36
   return <motion.div className={'edge-group edge-' + edge} initial={false} animate={shown ? 'shown' : 'hidden'}
     variants={{
       shown: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', stiffness: 420, damping: 24, staggerChildren: reduced ? 0 : .045 } },
@@ -538,20 +541,35 @@ function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visible: bo
     </div>
   </EdgeGroup>
 }
-function Activity({ state, decks, run, open, signIn }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void; signIn: () => void }) {
+type VisitAnnouncement = { deck: string; count: number }
+function StatusChip({ deck, announcement, reduced, hidden, showActivity }: { deck: Deck; announcement: VisitAnnouncement | null; reduced: boolean; hidden: boolean; showActivity: () => void }) {
+  const [announce, setAnnounce] = useState(false)
+  const status = statusOf(deck)
+  useEffect(() => {
+    setAnnounce(!!announcement?.count)
+    if (!announcement?.count) return
+    const timer = setTimeout(() => setAnnounce(false), 2800)
+    return () => clearTimeout(timer)
+  }, [announcement])
+  const label = announce && announcement ? `${announcement.count.toLocaleString()} new` : status
+  return <motion.button hidden={hidden} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
+    initial={{ opacity: 0, y: reduced ? 0 : -24, scale: reduced ? 1 : .9 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}>
+    <span className="state-dot" aria-hidden="true" /><AnimatePresence mode="wait" initial={false}><motion.span key={label} initial={{ opacity: 0, y: reduced ? 0 : -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduced ? 0 : 5 }} transition={{ duration: .18 }}>{label}</motion.span></AnimatePresence>
+  </motion.button>
+}
+function Activity({ decks, run, open, signIn }: { decks: Deck[]; run: Run; open: (id: string) => void; signIn: () => void }) {
   return <div className="activity-list">{!decks.length && <p className="muted">Your Decks will appear here as they build.</p>}{decks.map(d => {
     const active = deckActive[d.state]
-    const status = deckStatus[d.state]
-    const coverage = coverageLabel[d.completeness]
-    const freshness = d.freshness === 'checking' ? (d.state === 'running' || d.state === 'queued' ? 'Checking for new work' : 'Update pending') : freshnessLabel[d.freshness]
+    const status = statusOf(d)
     return <section key={d.id}>
-      <div className="activity-summary"><button className="activity-deck" onClick={() => open(d.id)}>{d.name}<Icon name="forward" /></button><p>{d.count.toLocaleString()} works{d.newCount > 0 && <span>{d.newCount.toLocaleString()} new</span>}</p><p className="activity-progress"><span>{coverage}</span><span title={d.lastChecked ? 'Last checked ' + new Date(d.lastChecked).toLocaleString() : undefined}>{freshness}</span></p></div>
-      <div className="activity-state">{status && <span className={'activity-status ' + (active ? 'working' : '')}>{status}</span>}
+      <div className="activity-summary"><button className="activity-deck" onClick={() => open(d.id)}>{d.name}<Icon name="forward" /></button><p>{d.count.toLocaleString()} works{d.newCount > 0 && <span>{d.newCount.toLocaleString()} new</span>}</p><p className="activity-checked">{d.lastChecked ? 'Last checked ' + new Date(d.lastChecked).toLocaleString() : 'Not checked yet'}</p></div>
+      <div className="activity-state"><span className={'activity-status ' + (active ? 'working' : '')}>{status}</span>
         {active && <button onClick={() => void run({ op: 'job', deck: d.id, action: 'pause' })}>Pause</button>}
-        {(d.state === 'paused' || d.state === 'error') && <button onClick={() => void run({ op: 'job', deck: d.id, action: 'resume' })}>{d.state === 'error' ? 'Retry' : 'Resume'}</button>}
+        {(d.state === 'paused' || d.state === 'error' || (d.state === 'idle' && status !== 'Finished')) && <button onClick={() => void run({ op: 'job', deck: d.id, action: 'resume' })}>Resume</button>}
         {d.state === 'needs-login' && <button onClick={signIn}>Sign in</button>}
       </div>
       {d.reason && <p className="activity-reason">{d.reason}</p>}
+      {d.retryAt && <p className="activity-reason">Retrying after {new Date(d.retryAt).toLocaleTimeString()}</p>}
     </section>
   })}</div>
 }
@@ -564,7 +582,7 @@ function App() {
   const browse = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const selected = browse.selection
   const [detailRect, setDetailRect] = useState<DOMRect | null>(null)
-  const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | null>(null)
+  const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | 'auth' | null>(null)
   const [management, setManagement] = useState<DeckMenuTarget | null>(null)
   const closeManagement = useCallback(() => setManagement(null), [])
   const manage = (trigger: HTMLButtonElement, id: string, x?: number, y?: number) => {
@@ -576,8 +594,13 @@ function App() {
   const [error, setError] = useState('')
   const [dismissedDeckFailure, setDismissedDeckFailure] = useState('')
   const [toast, setToast] = useState('')
-  const [ambient, setAmbient] = useState('transparent')
-  const [edges, setEdges] = useState({ back: false, window: false, browse: false, activity: false })
+  const [entryRect, setEntryRect] = useState<DOMRect | null>(null)
+  const [visitAnnouncement, setVisitAnnouncement] = useState<VisitAnnouncement | null>(null)
+  const openSequence = useRef(0)
+  const [completion, setCompletion] = useState(false)
+  const previousStatus = useRef<{ id: string; status: string } | null>(null)
+  const authEpisode = useRef(false)
+  const [edges, setEdges] = useState({ back: false, window: false, browse: false })
   const [peek, setPeek] = useState(false)
   const [paletteText, setPaletteText] = useState('')
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -592,7 +615,10 @@ function App() {
   const low = state.preferences.effects === 'low' || (state.preferences.effects === 'auto' && navigator.hardwareConcurrency <= 4)
   const deck = browse.deck
   const signedIn = state.session === 'Signed in'
-  const deckFailure = deck?.reason && (deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
+  const canBrowse = signedIn || browse.decks.length > 0
+  const theme = useArtworkTheme(deck, selected?.work || null, browse.decks, browse.pages, low)
+  const authRequired = browse.decks.some(d => d.failure === 'auth')
+  const deckFailure = deck?.reason && (deck.failure || deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
   const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
   const visibleError = error || deckError
   const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }
@@ -601,6 +627,7 @@ function App() {
       const next = await window.dekki.command({ op: 'snapshot' })
       session.reconcile(next)
       setState(next)
+      return next
     } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
   }, [session])
   const run = useCallback<Run>(async command => {
@@ -620,14 +647,27 @@ function App() {
   const closeOverlay = useCallback(() => setOverlay(null), [])
   const closeViewer = useCallback(() => { session.closeDetail(); setDetailRect(null) }, [session])
   const open = useCallback((id: string) => {
+    setEntryRect(document.querySelector<HTMLElement>(`[data-deck="${id}"]`)?.getBoundingClientRect() || null)
+    const opening = ++openSequence.current
+    setVisitAnnouncement(null)
     setOverlay(null); session.open(id); setDetailRect(null); setPeek(false)
-    void run({ op: 'view', deck: id })
-  }, [run, session])
+    // The view command advances the visit cutoff. Its completed snapshot owns
+    // this opening's count; the tile snapshot still describes the previous visit.
+    void (async () => {
+      try {
+        await window.dekki.command({ op: 'view', deck: id })
+        const next = await refresh()
+        if (opening !== openSequence.current || session.getState().deck?.id !== id) return
+        const visited = next?.decks.find(item => item.id === id)
+        if (visited) setVisitAnnouncement({ deck: id, count: visited.newCount })
+      } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
+    })()
+  }, [refresh, session])
   useEffect(() => {
     void refresh()
     let peekTimer: ReturnType<typeof setTimeout> | undefined
     const reveal = () => { clearTimeout(peekTimer); setPeek(true); peekTimer = setTimeout(() => setPeek(false), 2200) }
-    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false, activity: false }) }
+    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false }) }
     document.addEventListener('dekki-hide', hide)
     document.addEventListener('dekki-reveal', reveal)
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -642,18 +682,21 @@ function App() {
   // operation failures separate so a snapshot cannot erase a failed native save.
   useEffect(() => { setDismissedDeckFailure('') }, [deckFailure])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2400); return () => clearTimeout(t) }, [toast])
+  useEffect(() => { document.title = deck ? `${deck.name} — Dekki` : 'Dekki' }, [deck?.name])
   useEffect(() => {
-    if (deck || selected) return
-    const colors = browse.decks.filter(d => {
-      const tile = document.querySelector<HTMLElement>(`[data-deck="${d.id}"]`)
-      if (!tile) return false
-      const r = tile.getBoundingClientRect()
-      return r.right > 0 && r.left < window.innerWidth && d.palette
-    }).slice(0, 8).map(d => d.palette!.match(/\d+/g)!.map(Number))
-    if (!colors.length) { setAmbient('transparent'); return }
-    const average = [0, 1, 2].map(i => Math.round(colors.reduce((sum, c) => sum + c[i], 0) / colors.length))
-    setAmbient(`rgb(${average.join(' ')})`)
-  }, [deck, selected, browse.decks])
+    if (!authRequired) { authEpisode.current = false; return }
+    if (!authEpisode.current) { authEpisode.current = true; setOverlay('auth') }
+  }, [authRequired])
+  useEffect(() => {
+    const status = deck ? statusOf(deck) : ''
+    const previous = previousStatus.current
+    previousStatus.current = deck ? { id: deck.id, status } : null
+    setCompletion(false)
+    if (!deck || previous?.id !== deck.id || previous.status === 'Finished' || status !== 'Finished') return
+    setCompletion(true)
+    const timer = setTimeout(() => setCompletion(false), 1400)
+    return () => clearTimeout(timer)
+  }, [deck?.id, deck?.state, deck?.completeness, deck?.freshness])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || management) return
@@ -686,11 +729,11 @@ function App() {
     ] : [])
   ]
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'} transition={{ type: 'spring', stiffness: 350, damping: 28 }}>
-    <main className={[low ? 'low-effects' : '', reduced ? 'reduced-motion' : ''].filter(Boolean).join(' ')} style={{ '--ambient': ambient } as React.CSSProperties} onPointerMove={e => {
-      const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300, activity: e.clientY > window.innerHeight - 100 && Math.abs(e.clientX - window.innerWidth / 2) < 110 }
+    <main className={[low ? 'low-effects' : '', reduced ? 'reduced-motion' : '', theme.scrolling ? 'scrolling' : '', completion ? 'completion-bloom' : ''].filter(Boolean).join(' ')} style={theme.style} onPointerMove={e => {
+      const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300 }
       setEdges(old => Object.keys(next).every(k => next[k as keyof typeof next] === old[k as keyof typeof old]) ? old : next)
-    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false, activity: false })}>
-      <div className="ambient" aria-hidden="true" hidden={ambient === 'transparent'} />
+    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false })}>
+      <div className="ambient" aria-hidden="true" />
       <div className="window-drag" />
       <EdgeGroup edge="window" visible={edges.window} reduced={reduced}>
         <div className="window-controls">{(['minimize', 'maximize', 'close'] as const).map(action => <button key={action} className="icon" aria-label={action + ' window'} onClick={() => void run({ op: 'window', action })}><Icon name={action} /></button>)}</div>
@@ -700,9 +743,9 @@ function App() {
           : <button className="icon edge-button" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>}
       </EdgeGroup>}
       {deck ? <>
-        <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} ambient={setAmbient} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
+        <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} reduced={reduced} completion={completion} entryRect={entryRect} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
-      </> : signedIn ? <div className="home">
+      </> : canBrowse ? <div className="home">
         <div className="deck-row" onKeyDown={e => {
           const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(':scope > button'))
           const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -711,11 +754,11 @@ function App() {
             const next = e.key === 'g' ? 0 : e.key === 'G' ? buttons.length - 1 : Math.max(0, Math.min(buttons.length - 1, index + (['ArrowLeft', 'h'].includes(e.key) ? -1 : 1)))
             buttons[next]?.focus()
           }
-        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} className="deck-tile" aria-label={'Open ' + d.name} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-expanded={management?.id === d.id} onContextMenu={e => { e.preventDefault(); manage(e.currentTarget, d.id, e.clientX, e.clientY) }} onKeyDown={e => {
+        }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} data-palette={d.palette || undefined} className="deck-tile" aria-label={'Open ' + d.name} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-expanded={management?.id === d.id} onContextMenu={e => { e.preventDefault(); manage(e.currentTarget, d.id, e.clientX, e.clientY) }} onKeyDown={e => {
           if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); e.stopPropagation(); manage(e.currentTarget, d.id) }
-        }} onClick={() => open(d.id)} whileHover={{ y: -3 }} whileTap={{ scale: .98 }} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
-          {d.cover && <Image id={d.cover} title="" retry={false} />}<span className="tile-name">{d.name}</span>
-        </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => setOverlay('search')} aria-label="Build a new Deck" whileHover={{ y: -3 }} whileTap={{ scale: .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
+        }} onClick={() => open(d.id)} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: reduced ? 1 : .98 }} initial={{ opacity: 0, y: reduced ? 0 : 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
+          {d.cover && <Image id={d.cover} title="" retry={false} />}{statusOf(d) !== 'Finished' && <span className={'tile-status status-' + statusOf(d).toLowerCase().replace(' ', '-')} role="img" aria-label={statusOf(d)}><span className="state-dot" /></span>}<span className="tile-name">{d.name}</span>
+        </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => signedIn ? setOverlay('search') : void signIn()} aria-label={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: reduced ? 1 : .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
         {browse.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
       </div> : <div className="home">
         <div className="signed-out">
@@ -725,12 +768,14 @@ function App() {
           <button className="text-button" onClick={() => setOverlay('settings')}>Trouble signing in?</button>
         </div>
       </div>}
-      {!deck && signedIn && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}><button className="edge-button" aria-label="Activity" onClick={() => setOverlay('activity')}><Icon name="activity" /><span>Activity</span></button></EdgeGroup>}
-      <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} ambient={setAmbient} />}</AnimatePresence>
-      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : ''}>
+      {deck && <StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement?.deck === deck.id ? visitAnnouncement : null} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} />}
+
+      <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
+      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
+        {overlay === 'auth' && <div className="auth-message"><p>Your Pixiv session has expired. Your Decks and cached artwork are still here.</p><div className="button-row"><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in</button><button onClick={closeOverlay}>Browse offline</button></div></div>}
         {overlay === 'login-error' && <div className="login-error"><p>{loginError}</p><div className="button-row"><button className="primary" onClick={() => { setOverlay(null); void run({ op: 'login', browser: false }) }}>Try again</button><button onClick={closeOverlay}>Close</button></div></div>}
         {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} run={run} open={open} /> : <div className="fallback"><p>Sign in to Pixiv to search for tags.</p><button className="primary" onClick={() => { setOverlay(null); void signIn() }}>Sign in to Pixiv</button></div>)}
-        {overlay === 'activity' && <Activity state={state} decks={browse.decks} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
+        {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <div className="shortcuts">{[
           ['/', 'Search for tags'], ['Ctrl / ⌘ K', 'Command palette'], ['Arrows / hjkl', 'Navigate cards'], ['Enter', 'Open focused card'], ['Shift F10 / Menu', 'Manage focused Home Deck'], ['↑ ↓ / k j', 'Pages in artwork detail'], ['← → / h l', 'Works in artwork detail'], ['g / G', 'First / last card'], ['Alt ← / →', 'Move card in Custom order'], ['H / Escape', 'Home / close'], ['?', 'This shortcut guide']
@@ -741,7 +786,8 @@ function App() {
         }} placeholder="Search commands and Decks…" /><div className="suggestions">{commands.filter(c => c.label.toLocaleLowerCase().includes(paletteText.toLocaleLowerCase())).map(c => <button key={c.label} onClick={c.action}>{c.label}</button>)}</div></>}
       </Overlay>}</AnimatePresence>
       {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} changed={refresh} report={setError} image={id => <Image id={id} retry={false} />} />}
-      {visibleError && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
+      {authRequired && <div className="auth-banner" role="status"><span>Sign in to resume collecting. Your library is available offline.</span><button onClick={() => void signIn()}>Sign in</button><button onClick={() => setOverlay('activity')}>Activity</button></div>}
+      {visibleError && !(authRequired && !error) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   </MotionConfig>

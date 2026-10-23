@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { defaults, type Completeness, type Deck, type DeckState, type Freshness, type Preferences, type Sort, type WorkPage } from '../shared/contract'
+import { defaults, type Completeness, type Deck, type DeckState, type DeckFailure, type Freshness, type Preferences, type Sort, type WorkPage } from '../shared/contract'
 
 const ordering: Record<Sort, string> = { popular: 'w.bookmarks DESC', views: 'w.views DESC', newest: 'w.date DESC', oldest: 'w.date ASC', custom: 'm.position ASC' }
 
@@ -14,7 +14,7 @@ export class Store {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     const version = this.db.pragma('user_version', { simple: true }) as number
-    if (version > 6) throw Error('This library requires a newer Dekki')
+    if (version > 7) throw Error('This library requires a newer Dekki')
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -88,12 +88,17 @@ export class Store {
         PRAGMA user_version = 5;`)
     })()
     if (version < 6) this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE decks ADD COLUMN failure TEXT;
+        ALTER TABLE decks ADD COLUMN retry_at INTEGER;
+        PRAGMA user_version = 6;`)
+    })()
+    if (version < 7) this.db.transaction(() => {
       this.db.exec(`ALTER TABLE decks ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE decks ADD COLUMN cover_override TEXT REFERENCES works(id);
         CREATE TABLE retained_manifest (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
         CREATE TABLE cache_purges (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
         CREATE VIEW cache_protection AS SELECT work,page,kind FROM manifest UNION SELECT work,page,kind FROM retained_manifest;
-        PRAGMA user_version = 6;`)
+        PRAGMA user_version = 7;`)
     })()
   }
   backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }
@@ -119,7 +124,7 @@ export class Store {
       palette: d.cover ? (this.db.prepare('SELECT palette FROM works WHERE id=?').get(d.cover) as any)?.palette || null : null,
       id: d.id, name: d.name, pinned: !!d.pinned, coverOverride: d.cover_override, tags: JSON.parse(d.tags), count: d.count, cover: d.cover,
       completeness: d.completeness as Completeness, freshness: d.freshness as Freshness, lastChecked: d.last_checked,
-      state: d.state as DeckState, reason: d.reason, sort: d.sort as Sort,
+      state: d.state as DeckState, reason: d.reason, failure: d.failure as DeckFailure | null, retryAt: d.retry_at, sort: d.sort as Sort,
       adult: !!d.adult, kept: !!d.kept, lastViewed: d.last_viewed, newCount: d.newCount,
       downloadState: d.download_state, downloadError: d.download_error, downloaded: d.downloaded, downloadTotal: d.downloadTotal
     }))

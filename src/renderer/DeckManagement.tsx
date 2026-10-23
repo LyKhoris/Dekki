@@ -9,7 +9,7 @@ const focusable = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLEl
 // The menu is invoked from a tile; the dialogs stay on Home and restore the
 // tile's focus, or its neighbor/add tile when deletion removes the trigger.
 export function DeckManagement({ deck, target, close, changed, report, image }: {
-  deck: Deck; target: DeckMenuTarget; close: () => void; changed: () => Promise<void>
+  deck: Deck; target: DeckMenuTarget; close: () => void; changed: () => Promise<unknown>
   report: (message: string) => void; image: (id: string) => React.ReactNode
 }) {
   const [mode, setMode] = useState<Mode>('menu')
@@ -76,7 +76,13 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
         items[next]?.focus()
       }
       if (event.key === 'Tab') { event.preventDefault(); dismiss() }
-    } else if (event.key === 'Tab') {
+    } else if (!(event.target instanceof HTMLInputElement)) {
+      const direction: Record<string, number> = { ArrowDown: 1, j: 1, ArrowRight: 1, l: 1, ArrowUp: -1, k: -1, ArrowLeft: -1, h: -1 }
+      if (event.key in direction && items.length) {
+        event.preventDefault(); items[(index + direction[event.key] + items.length) % items.length]?.focus()
+      }
+    }
+    if (mode !== 'menu' && event.key === 'Tab') {
       if (!items.length) { event.preventDefault(); node.current?.focus(); return }
       if (index < 0) { event.preventDefault(); (event.shiftKey ? items.at(-1) : items[0])?.focus(); return }
       if (event.shiftKey && index <= 0) { event.preventDefault(); items.at(-1)?.focus() }
