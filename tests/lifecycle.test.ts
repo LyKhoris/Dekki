@@ -70,6 +70,30 @@ test('concurrent equivalent searches converge on one Deck', async () => {
   } finally { app.close() }
 })
 
+test('a late equivalent search preserves a pause and unfinished coverage', async () => {
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  let requests = 0
+  const app = await library(async () => {
+    if (++requests === 1) return page([1], 30)
+    await delayed
+    return page([1])
+  })
+  try {
+    const first = app.run({ op: 'search', tags: ['beta', 'alpha'] }) as Promise<{ deck: string }>
+    const late = app.run({ op: 'search', tags: ['alpha', 'beta'] }) as Promise<{ deck: string }>
+    const { deck } = await first
+    await app.run({ op: 'job', deck, action: 'pause' })
+    const paused = (await app.snapshot()).decks[0]!
+    release()
+    assert.equal((await late).deck, deck)
+    const current = (await app.snapshot()).decks[0]!
+    assert.equal(current.state, 'paused')
+    assert.equal(current.completeness, 'Indexing')
+    assert.equal(current.freshness, paused.freshness)
+  } finally { release(); app.close() }
+})
+
 test('a genuinely new tag combination creates one Deck and records its normalized recents entry', async () => {
   const app = await library(() => page([1]))
   try {

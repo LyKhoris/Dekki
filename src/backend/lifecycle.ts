@@ -59,8 +59,10 @@ export class DeckLifecycle {
     const normalized = this.normalize(tags)
     const commit = this.store.db.transaction(() => {
       const existing = this.store.db.prepare('SELECT id FROM decks WHERE identity=?').get(JSON.stringify(normalized)) as { id: string } | undefined
-      const deck = existing?.id ?? this.create(normalized)
-      if (existing) this.store.recent(normalized)
+      // Another initial search may have committed while this response waited.
+      // Its Deck now owns the checkpoint and any intervening user actions.
+      if (existing) { this.store.recent(normalized); return existing.id }
+      const deck = this.create(normalized)
       const window = this.store.db.prepare('SELECT id FROM windows WHERE deck=? ORDER BY rowid LIMIT 1').get(deck) as { id: string }
       this.commit(deck, window.id, works, next)
       if (next === null) {

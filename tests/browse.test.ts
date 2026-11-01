@@ -248,9 +248,32 @@ test('closing Detail returns focus to the displayed card, or the nearest anchor 
   session.reload({ id: '5', top: 80 })
   await session.idle()
   session.closeDetail()
+  await session.idle()
 
   assert.deepEqual(session.getState().pendingFocus, { index: 3, id: '4' })
   assert.equal(session.getState().total, 4)
+})
+
+test('closing Detail returns to the displayed Work beyond the loaded grid window', async () => {
+  const works = Array.from({ length: 500 }, (_, index) => work(index + 1))
+  const pages = pageSource(() => ({ works, revision: 1 }))
+  const session = createBrowseSession(pages.source)
+  session.reconcile(snapshot(1, deck('1', { count: 500 })))
+  session.open('1')
+  await session.idle()
+
+  session.openDetail(works[119], 119)
+  await session.idle()
+  session.navigate(1)
+  await session.idle()
+  assert.equal(session.getState().selection?.work.id, '121')
+
+  session.closeDetail()
+  await session.idle()
+  const state = session.getState()
+  assert.equal(state.selection, null)
+  assert.deepEqual(state.pendingFocus, { index: 120, id: '121' })
+  assert.ok(Object.values(state.pages).some(page => page.works.some(item => item.id === '121')))
 })
 
 test('a confirmed Keep echoes through selection, focus and loaded cards from one owner', async () => {

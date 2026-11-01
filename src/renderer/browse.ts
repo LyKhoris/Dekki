@@ -315,19 +315,19 @@ export class BrowseSession {
       page.works.forEach((work, local) => loaded.push({ work, index: Number(key) * PAGE + local }))
     }
     const origin = loaded.find(item => item.work.id === selection.work.id)
-    let target = origin
-    if (!target) {
-      const index = Math.max(0, Math.min(Math.max(0, this.state.total - 1), selection.index))
-      target = loaded.reduce<{ work: Work; index: number } | undefined>((nearest, item) => {
-        if (!nearest) return item
-        return Math.abs(item.index - index) < Math.abs(nearest.index - index) ? item : nearest
-      }, undefined)
-    }
     this.update({
       ...detailReset(),
-      pendingFocus: target ? { index: target.index, id: target.work.id } : { index: selection.index },
-      focusOwner: true
+      pendingFocus: origin ? { index: origin.index, id: origin.work.id } : null,
+      focusOwner: true,
+      ...(!origin ? {
+        focused: { index: selection.index, id: selection.work.id },
+        focusedWork: selection.work,
+        block: Math.floor(selection.index / PAGE)
+      } : {})
     })
+    // Detail can travel beyond the resident grid pages. Resolve its identity
+    // through the existing window loader before treating it as removed.
+    if (!origin) this.loadWindow(null, true)
   }
 
   navigate(delta: number) {
