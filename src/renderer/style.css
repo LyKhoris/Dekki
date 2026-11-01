@@ -56,6 +56,11 @@ main{transition:--art-deep 1.8s ease,--art-mid 1.8s ease,--art-accent 1.8s ease,
 .settings input.setting-switch:checked{background:#ededed}
 .settings input.setting-switch:checked::after{background:#252525;transform:translateX(14px)}
 .settings .storage-note{font-size:11px;color:#999;line-height:1.55;margin:5px 0 0;max-width:420px}
+/* Text entry uses its own edge for focus instead of a second, offset frame. */
+input:not([type=checkbox]):focus-visible{outline:1px solid #a3a3a3;outline-offset:-1px}
+.tag-input:focus-within{border-bottom-color:#a3a3a3}
+.tag-input input:focus-visible,.settings .unit-input input:focus-visible{outline:none}
+.unit-input:focus-within{border-color:#a3a3a3}
 @media(max-width:650px){.settings-panel{--control-width:128px;padding:22px 22px 8px}.setting-row{gap:20px}}
 @media(max-width:440px){.settings-panel{--control-width:112px;padding:20px 18px 8px}.setting-row{gap:14px}.setting-copy>p{font-size:11px}}
 .login-error>p{font-size:13px;color:#bcbcbc;line-height:1.7;max-width:440px}
