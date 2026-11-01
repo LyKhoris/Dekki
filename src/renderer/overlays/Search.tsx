@@ -1,90 +1,247 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Deck, Snapshot, Suggestion } from '../../shared/contract'
 import type { Run } from '../types'
+import { Icon } from '../components/Icon'
 
-export function Search({ state, decks, run, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
+const modifier = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+
+type Option =
+  | { id: string; kind: 'tag'; tag: string; count: number | null }
+  | { id: string; kind: 'typed'; tag: string }
+  | { id: string; kind: 'deck'; deck: Deck }
+  | { id: string; kind: 'recent'; tags: string[]; label: string }
+
+const key = (prefix: string, value: string) => prefix + '-' + encodeURIComponent(value)
+
+// Backend reasons are written for a Deck that already exists ("Progress is
+// preserved"). A first page that never arrived has no Deck, so state the
+// consequence and the next step here instead of repeating that copy.
+function plainly(error: unknown) {
+  const raw = error instanceof Error ? error.message : String(error)
+  const message = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
+  if (/no artworks match/i.test(message)) return 'No artworks match these tags, so no Deck was saved.'
+  if (/rate limit/i.test(message)) return 'Pixiv is rate-limiting requests, so no Deck was saved.'
+  if (/sign in|sign-in|expired|rejected/i.test(message)) return 'Pixiv needs you to sign in again, so no Deck was saved. Sign in from Settings.'
+  return 'Pixiv didn’t answer, so no Deck was saved.'
+}
+
+// `run` stays in the signature because every overlay accepts it, but building
+// reports its own failure in place: the App banner cannot say whether a Deck
+// was saved, and a first-page failure is this overlay's to explain.
+export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
-  const [highlightedTag, setHighlightedTag] = useState<string | null>(null)
-  const input = useRef<HTMLInputElement>(null)
-  const [suggestionPhase, setSuggestionPhase] = useState<'idle' | 'tags' | 'counts'>('idle')
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [phase, setPhase] = useState<'idle' | 'tags' | 'counts'>('idle')
+  const [suggestionError, setSuggestionError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [status, setStatus] = useState('')
+  const [failure, setFailure] = useState('')
+  const input = useRef<HTMLInputElement>(null)
   const sequence = useRef(0)
+
   useEffect(() => {
     const current = ++sequence.current
+    const query = text.trim()
     setSuggestions([])
-    setHighlightedTag(null)
-    setSuggestionPhase(text.trim() ? 'tags' : 'idle')
-    if (!text.trim()) return
+    setActiveId(null)
+    setSuggestionError('')
+    if (!query) { setPhase('idle'); return }
+    setPhase('tags')
     const timer = setTimeout(() => {
       void (async () => {
-        const names = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: false })
+        const names = await window.dekki.command({ op: 'suggest', text: query, counts: false })
         if (sequence.current !== current) return
         setSuggestions(names)
+        // Names land first so the list is usable; totals then sort it.
         if (names.some(s => s.count === null)) {
-          setSuggestionPhase('counts')
-          const counted = await window.dekki.command({ op: 'suggest', text: text.trim(), counts: true })
+          setPhase('counts')
+          const counted = await window.dekki.command({ op: 'suggest', text: query, counts: true })
           if (sequence.current === current) setSuggestions(counted)
         }
       })().catch(() => {
-        if (sequence.current === current) setMessage('Pixiv suggestions unavailable. Saved Decks and recents still work.')
-      }).finally(() => { if (sequence.current === current) setSuggestionPhase('idle') })
+        if (sequence.current === current) setSuggestionError('Pixiv tags aren’t available right now. Type a tag you know and press Enter to add it.')
+      }).finally(() => { if (sequence.current === current) setPhase('idle') })
     }, 300)
     return () => {
       clearTimeout(timer); sequence.current++
       // Invalidate queued aggregate lookups even when input is cleared or closed.
       void window.dekki.command({ op: 'suggest', text: '', counts: false }).catch(() => {})
     }
-  }, [text])
-  const add = (tag: string) => {
+  }, [text, attempt])
+
+  const query = text.trim()
+  const lower = query.toLocaleLowerCase()
+  const deckKeys = new Set(decks.map(d => d.tags.join(' + ')))
+  const deckMatches = query
+    ? decks.filter(d => d.name.toLocaleLowerCase().includes(lower) || d.tags.some(t => t.toLocaleLowerCase().includes(lower)))
+    : decks
+  const recentMatches = state.recents.filter(recent => {
+    if (deckKeys.has(recent)) return false
+    const combination = recent.split(' + ')
+    if (combination.length === tags.length && combination.every(t => tags.includes(t))) return false
+    return !query || recent.toLocaleLowerCase().includes(lower)
+  })
+  const tagOptions: Option[] = []
+  const seen = new Set<string>()
+  for (const suggestion of suggestions) {
+    if (tags.includes(suggestion.tag) || seen.has(suggestion.tag)) continue
+    seen.add(suggestion.tag)
+    tagOptions.push({ id: key('tag', suggestion.tag), kind: 'tag', tag: suggestion.tag, count: suggestion.count })
+  }
+  const typedOption: Option | null = query && !/\s/.test(query) && !tags.includes(query) && !suggestions.some(s => s.tag === query)
+    ? { id: 'typed', kind: 'typed', tag: query }
+    : null
+  const pixivOptions = [...tagOptions, ...(typedOption ? [typedOption] : [])]
+  const options: Option[] = [
+    ...pixivOptions,
+    ...deckMatches.slice(0, 5).map<Option>(d => ({ id: key('deck', d.id), kind: 'deck', deck: d })),
+    ...recentMatches.slice(0, 4).map<Option>((recent, index) => ({ id: key('recent', String(index)), kind: 'recent', tags: recent.split(' + '), label: recent }))
+  ]
+  const active = options.findIndex(option => option.id === activeId)
+
+  const add = (value: string) => {
     if (busy) return
-    sequence.current++; setSuggestions([]); setHighlightedTag(null)
-    setTags(old => [...new Set([...old, tag])]); setText(''); setMessage('')
+    const tag = value.trim()
+    if (!tag) return
+    if (tags.includes(tag)) {
+      setStatus('“' + tag + '” is already in this Deck.')
+      input.current?.focus()
+      return
+    }
+    sequence.current++
+    setSuggestions([]); setActiveId(null)
+    setTags(old => [...old, tag]); setText(''); setStatus(''); setFailure(''); setSuggestionError('')
     input.current?.focus()
   }
-  const search = async () => {
-    if (!tags.length || busy) return
-    setBusy(true); setMessage('Requesting the first page…')
-    try {
-      const result = await run({ op: 'search', tags })
-      if (result?.deck) open(result.deck)
-    } finally { setBusy(false); setMessage('') }
+
+  const remove = (tag: string) => {
+    if (busy) return
+    setTags(old => old.filter(value => value !== tag))
+    setStatus('')
+    input.current?.focus()
   }
-  const highlightedIndex = suggestions.findIndex(s => s.tag === highlightedTag)
-  return <div onKeyDown={e => {
-    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void search() }
-  }}>
-    <form onSubmit={e => e.preventDefault()}>
-      <div className="tag-input">{tags.map(t => <button type="button" disabled={busy} key={t} className="chip" onClick={() => { setTags(old => old.filter(x => x !== t)); input.current?.focus() }} aria-label={'Remove tag ' + t}>{t} ×</button>)}
-        <input ref={input} autoFocus data-initial-focus value={text} disabled={busy} onChange={e => {
-          sequence.current++; setSuggestions([]); setHighlightedTag(null); setText(e.target.value); setMessage('')
-        }} onKeyDown={e => {
-          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-          if (e.metaKey || e.ctrlKey) return
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault()
-            if (suggestions.length) {
-              const next = highlightedIndex < 0 ? e.key === 'ArrowDown' ? 0 : suggestions.length - 1 : (highlightedIndex + (e.key === 'ArrowDown' ? 1 : -1) + suggestions.length) % suggestions.length
-              setHighlightedTag(suggestions[next].tag)
-              document.getElementById('tag-suggestion-' + next)?.scrollIntoView({ block: 'nearest' })
+
+  const addTyped = () => {
+    if (!query) { setStatus('Type a tag first, then press Enter to add it.'); return }
+    if (/\s/.test(query)) { setStatus('Dekki tags can’t contain spaces. Pick a suggestion, or add one word at a time.'); return }
+    add(query)
+  }
+
+  const build = async () => {
+    if (!tags.length || busy) return
+    setBusy(true); setFailure(''); setSuggestionError(''); setStatus('Requesting the first page from Pixiv…')
+    try {
+      const result = await window.dekki.command({ op: 'search', tags })
+      setStatus('')
+      if (result?.deck) open(result.deck)
+    } catch (error) {
+      setStatus(''); setFailure(plainly(error))
+    } finally { setBusy(false) }
+  }
+
+  const activate = (option: Option) => {
+    if (option.kind === 'tag' || option.kind === 'typed') add(option.tag)
+    else if (option.kind === 'deck') open(option.deck.id)
+    else {
+      setSuggestions([]); setActiveId(null); setTags(option.tags); setText(''); setStatus(''); setFailure('')
+      input.current?.focus()
+    }
+  }
+
+  const move = (direction: 1 | -1) => {
+    if (!options.length) return
+    const next = active < 0
+      ? (direction === 1 ? 0 : options.length - 1)
+      : (active + direction + options.length) % options.length
+    setActiveId(options[next].id)
+    document.getElementById(options[next].id)?.scrollIntoView({ block: 'nearest' })
+  }
+
+  const group = (label: string, rows: Option[]) => rows.length > 0 && <div role="group" aria-label={label} className="suggestion-group">
+    <h2 aria-hidden="true">{label}</h2>
+    <div className="suggestions">{rows.map(option => {
+      const selected = option.id === activeId
+      const className = ['suggestion', selected ? 'is-active' : ''].filter(Boolean).join(' ')
+      return <button type="button" role="option" id={option.id} key={option.id} aria-selected={selected} tabIndex={-1} disabled={busy}
+        className={className} onMouseEnter={() => setActiveId(option.id)} onMouseDown={e => e.preventDefault()} onClick={() => activate(option)}>
+        <span className="suggestion-name">{option.kind === 'deck' ? option.deck.name : option.kind === 'recent' ? option.label : option.tag}</span>
+        {option.kind === 'tag'
+          ? <span className={'suggestion-count' + (option.count === null ? ' is-unknown' : '')} title={option.count === null ? undefined : 'Pixiv’s public illustration and manga total. Restricted artwork may differ.'}>
+            {option.count === null
+              ? <span className={phase === 'counts' ? 'is-pending' : undefined}>{phase === 'counts' ? 'Counting…' : 'Count unavailable'}</span>
+              : <><b>{option.count.toLocaleString()}</b> {option.count === 1 ? 'work' : 'works'}</>}
+          </span>
+          : option.kind === 'deck'
+            ? <span className="suggestion-count"><b>{option.deck.count.toLocaleString()}</b> {option.deck.count === 1 ? 'work' : 'works'}</span>
+            : option.kind === 'typed'
+              ? <span className="suggestion-count is-action">Add tag</span>
+              : <span className="suggestion-count is-action">{tags.length ? 'Replace' : 'Use'} tag{option.tags.length === 1 ? '' : 's'}</span>}
+      </button>
+    })}
+    </div>
+  </div>
+
+  return <div className={'search' + (busy ? ' is-busy' : '')}>
+    <form onSubmit={e => e.preventDefault()} onKeyDown={e => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void build() }
+    }}>
+      <div className="tag-input">
+        {tags.map(tag => <span className="chip" key={tag}>
+          <span className="chip-text" title={tag}>{tag}</span>
+          <button type="button" className="chip-remove" disabled={busy} onClick={() => remove(tag)} aria-label={'Remove tag ' + tag}><Icon name="close" /></button>
+        </span>)}
+        <input ref={input} autoFocus data-initial-focus value={text} disabled={busy} autoComplete="off" spellCheck={false}
+          onChange={e => {
+            sequence.current++; setSuggestions([]); setActiveId(null); setText(e.target.value); setStatus(''); setFailure('')
+          }}
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            if (e.metaKey || e.ctrlKey) return
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); return }
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              const option = options.find(item => item.id === activeId)
+              if (option) activate(option)
+              else if (text.trim()) addTyped()
+              else if (tags.length) void build()
+              else setStatus('Type a tag first, then press Enter to add it.')
+              return
             }
-          }
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            if (highlightedIndex >= 0) add(suggestions[highlightedIndex].tag)
-            else setMessage('Pick a tag from the suggestions. Use ↑ or ↓, then Enter to add it.')
-          }
-        }} placeholder={tags.length ? 'Add another tag…' : 'Search Pixiv tags…'} aria-label="Pixiv tag to add" role="combobox" aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="tag-suggestions" aria-activedescendant={highlightedIndex >= 0 ? 'tag-suggestion-' + highlightedIndex : undefined} aria-describedby="tag-entry-help" />
+            if (e.key === 'Backspace' && !text && tags.length) { e.preventDefault(); remove(tags[tags.length - 1]) }
+          }}
+          placeholder={tags.length ? 'Add another tag…' : 'Search Pixiv tags…'} aria-label="Pixiv tag to add"
+          role="combobox" aria-autocomplete="list" aria-expanded={options.length > 0} aria-controls="search-options"
+          aria-activedescendant={active >= 0 ? options[active].id : undefined} aria-describedby="tag-entry-help" />
       </div>
-      <div className="search-submit"><p id="tag-entry-help">↑ / ↓ to pick a tag, Enter to add. Build uses added tags only. Cmd/Ctrl+Enter to build.</p><button type="button" onClick={() => void search()} disabled={busy || !tags.length} className="primary">{busy ? 'Searching…' : 'Build Deck'}</button></div>
+      <div className="search-submit">
+        <p id="tag-entry-help" className="search-hint">One Deck is one tag combination.<span><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> add · <kbd>{modifier}</kbd><kbd>↵</kbd> build</span></p>
+        <button type="button" onClick={() => void build()} disabled={busy || !tags.length} className="primary">
+          {busy ? 'Starting…' : 'Build Deck'}<kbd aria-hidden="true">{modifier}↵</kbd>
+        </button>
+      </div>
     </form>
-    {message && <p className="muted" role="status">{message}</p>}
-    {suggestionPhase !== 'idle' && <p className="suggestion-status" role="status">{suggestionPhase === 'tags' ? 'Finding tags…' : 'Counting artworks…'}</p>}
-    <div id="tag-suggestions" role="listbox" aria-label="Pixiv tag suggestions" className="suggestions" aria-busy={suggestionPhase !== 'idle'}>{suggestions.map((s, index) => <button type="button" role="option" id={'tag-suggestion-' + index} aria-selected={s.tag === highlightedTag} aria-label={'Add tag ' + s.tag + (s.count === null ? ', count unavailable' : ', ' + s.count.toLocaleString() + ' works')} disabled={busy} key={s.tag} onFocus={() => setHighlightedTag(s.tag)} onClick={() => add(s.tag)}><span>{s.tag}</span><small title={s.count !== null ? 'Pixiv’s public illustration and manga total. Restricted artwork may differ.' : undefined}>{s.count === null ? suggestionPhase === 'counts' ? 'Counting…' : 'Count unavailable' : s.count.toLocaleString() + (s.count === 1 ? ' work' : ' works')}</small></button>)}</div>
-    {decks.some(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())) && <div className="suggestions"><h2>Your Decks</h2>{decks.filter(d => d.name.toLocaleLowerCase().includes(text.toLocaleLowerCase())).map(d => <button key={d.id} onClick={() => open(d.id)}>{d.name}<small>Open Deck</small></button>)}</div>}
-    {!!state.recents.length && <div className="suggestions"><h2>Recent searches</h2>{state.recents.slice(0, 8).map(r => <button disabled={busy} key={r} onClick={() => { sequence.current++; setSuggestions([]); setHighlightedTag(null); setTags(r.split(' + ')); setText(''); setMessage(''); input.current?.focus() }}>{r}<small>Use tags</small></button>)}</div>}
+    {failure
+      ? <p className="search-error" role="alert">{failure}<span>Your tags are still here — try again, or adjust them.</span></p>
+      : status
+        ? <p className="suggestion-status" role="status">{status}</p>
+        : <span className="visually-hidden" role="status" aria-live="polite">{phase === 'counts' ? 'Counting artwork totals.' : ''}</span>}
+    {!failure && !status && phase === 'tags' && !suggestions.length && <p className="suggestion-status" role="status">Looking up Pixiv tags…</p>}
+    {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
+
+    <div id="search-options" role="listbox" aria-label="Search suggestions" aria-busy={phase !== 'idle' || busy}>
+      {group((tagOptions.length || phase !== 'idle') ? 'Pixiv tags' : 'Add this tag', pixivOptions)}
+      {group('Your Decks', options.filter(option => option.kind === 'deck'))}
+      {group('Recent searches', options.filter(option => option.kind === 'recent'))}
+    </div>
+
+    {!query && !tags.length && !failure && !tagOptions.length && !deckMatches.length && !recentMatches.length && <div className="search-empty">
+      <p><strong>No Decks yet.</strong> Search a tag above — like <span>初音ミク</span> or <span>風景</span> — then press Enter to add it.</p>
+      <p>Build the Deck and Dekki keeps indexing in the background while you’re away.</p>
+    </div>}
+    {!query && (deckMatches.length > 5 || recentMatches.length > 4) && <p className="search-footnote">Search to narrow the list. Home shows every Deck.</p>}
   </div>
 }
