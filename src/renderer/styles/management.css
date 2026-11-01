@@ -1,32 +1,50 @@
 /* Deck management is invoked on the artwork tile, never additional Home chrome. */
 .deck-menu-layer{position:fixed;inset:0;z-index:65}
-.deck-context-menu{position:absolute;min-width:198px;max-width:calc(100vw - 16px);padding:5px;background:#1b1b1b;border:1px solid #ffffff18;border-radius:12px;box-shadow:0 12px 40px #0007;outline:none}
-.deck-context-menu>button{display:block;width:100%;padding:10px 12px;text-align:left;font-size:12px;background:transparent;border:0;border-radius:7px}
-.deck-context-menu>button:hover,.deck-context-menu>button:focus-visible{background:#ffffff0d;outline:0}
+.deck-context-menu{position:absolute;min-width:204px;max-width:calc(100vw - 16px);padding:5px;background:#1b1b1b;border:1px solid #ffffff18;border-radius:12px;box-shadow:0 12px 40px #0007;outline:none}
+.deck-context-menu>button{display:block;width:100%;padding:9px 12px;text-align:left;font-size:13px;line-height:1.4;background:transparent;border:0;border-radius:7px}
+.deck-context-menu>button:hover{background:#ffffff0d}
+.deck-context-menu>button:focus-visible{background:#ffffff12;outline:1px solid #a3a3a3;outline-offset:-1px}
 .deck-context-menu>[role=separator]{height:1px;background:#ffffff10;margin:4px 6px}
-.deck-management-panel{width:440px;padding:24px;outline:none}
-.deck-management-panel>header{margin-bottom:20px}
-.deck-management-panel>header h1{font-size:20px}
-.management-close{font-size:23px;line-height:24px;background:transparent;border:0;padding:0 5px;color:#999}
-.deck-management-panel p{font-size:13px;overflow-wrap:anywhere}
-.deck-management-panel .management-note{font-size:12px;color:#999;line-height:1.6;margin:10px 0}
-.deck-management-panel form>label{display:block;font-size:12px;color:#aaa;margin-bottom:8px}
+.deck-context-menu .management-error{max-width:none;margin:8px 6px 4px;font-size:11px}
+/* Dialogs share Settings' title scale, control height and right-aligned actions. */
+.deck-management-overlay{z-index:62}
+.deck-management-panel{width:440px;padding:26px 28px 22px;border-radius:20px;outline:none}
+.deck-management-panel>header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px;min-height:32px}
+.deck-management-panel>header h1{font-size:22px;font-weight:550;letter-spacing:-.035em}
+.deck-management-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:8px;margin-right:-6px}
+.deck-management-panel>header>.icon svg{width:18px;height:18px}
+.deck-management-panel :is(button,input):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
+.deck-management-panel>p{font-size:13px;line-height:1.65;color:#ededed;overflow-wrap:anywhere}
+.deck-management-panel .management-note{font-size:11px;color:#999;line-height:1.65;margin:8px 0 0;max-width:360px}
+.deck-management-panel form>label{display:block;font-size:12px;color:#999;margin-bottom:7px}
+.deck-management-panel form>input{width:100%;height:36px;padding:0 11px;border:1px solid #383838;border-radius:8px;background:#252525;font-size:13px}
 .deck-management-panel .button-row{justify-content:flex-end;margin-top:24px}
-.deck-management-panel .button-row button{font-size:12px}
-.purge-option{display:flex;align-items:center;gap:10px;font-size:13px;margin-top:22px;cursor:pointer}
-.purge-option>input{width:16px;height:16px;margin:0}
-.management-error{font-size:12px;line-height:1.5;color:#e3d0bf;margin:12px 6px 4px;max-width:330px}
+.deck-management-panel .button-row button{height:36px;padding:0 14px;font-size:12px;line-height:1.2;border-radius:8px}
+.deck-management-panel .button-row button.primary{background:#ededed;border-color:#ededed;color:#141414;font-weight:500}
+.deck-management-panel .button-row button.primary:hover{background:#fff}
+.deck-management-panel .button-row button.danger{border-color:#c99a7659;background:#2c2421;color:#e3d0bf}
+.deck-management-panel .button-row button.danger:hover{background:#3a2d27;border-color:#c99a7680}
+.purge-option{display:flex;align-items:center;gap:10px;font-size:13px;margin:20px 0 0;cursor:pointer;width:fit-content}
+.purge-option:hover{color:#fff}
+.purge-option>input{width:17px;height:17px;margin:0}
+.management-error{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:14px 0 0;font-size:11px;line-height:1.5;color:#e3d0bf;max-width:360px}
+.management-error>button{flex-shrink:0;font-size:11px;padding:6px 10px}
 .cover-panel{width:600px}
-.automatic-cover{margin:4px 0 16px;padding:9px 12px;font-size:12px}
+.automatic-cover{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;height:36px;margin:14px 0 16px;padding:0 12px;border:1px solid #383838;border-radius:8px;background:#252525;font-size:12px;text-align:left}
+.automatic-cover svg{width:15px;height:15px;color:#ededed}
+.automatic-cover[aria-pressed=true]{border-color:#ffffff2e;background:#ffffff10}
 .cover-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-height:100px}
 .cover-choices>p{grid-column:1/-1;align-self:center;text-align:center;color:#999;font-size:12px;padding:25px 0}
-.cover-choice{position:relative;aspect-ratio:3/4;overflow:hidden;padding:0;background:#151515;border-radius:8px}
+.cover-choice{position:relative;aspect-ratio:3/4;overflow:hidden;padding:0;border:0;background:#151515;border-radius:8px;transition:box-shadow .15s,background .15s}
+.cover-choice:hover{background:#1d1d1d}
+/* A double ring keeps the current cover legible over bright or dark artwork. */
+.cover-choice[aria-pressed=true]{box-shadow:0 0 0 2px #101010,0 0 0 4px #ededed}
 .cover-choice>img,.cover-choice>.unavailable{width:100%;height:100%;object-fit:contain;display:block}
-.cover-choice[aria-pressed=true]{outline:2px solid #ddd;outline-offset:2px}
 .cover-choice>span:not(.unavailable){position:absolute;bottom:0;left:0;right:0;padding:24px 7px 7px;background:linear-gradient(transparent,#000c);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;opacity:0}
 .cover-choice:hover>span,.cover-choice:focus-visible>span{opacity:1}
 .cover-pages{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px}
-.cover-pages>button{font-size:12px;padding:8px 12px}
-.cover-pages>button[aria-disabled=true]{opacity:.4;cursor:default}
+.cover-pages>button{font-size:12px;height:32px;padding:0 12px;border-radius:8px;background:#ffffff09;border:1px solid #ffffff1a}
+.cover-pages>button[aria-disabled=true]{opacity:.35;cursor:default}
+.cover-pages>button[aria-disabled=true]:hover{background:#ffffff09}
 .cover-pages>span{font-size:11px;color:#999}
-@media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:20px}}
+@media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:22px 20px 18px}}

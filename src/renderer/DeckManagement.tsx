@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Deck, WorkPage } from '../shared/contract'
+import { Icon } from './components/Icon'
 
 export interface DeckMenuTarget { id: string; x: number; y: number; trigger: HTMLButtonElement }
 type Mode = 'menu' | 'rename' | 'delete' | 'cover'
@@ -24,13 +25,16 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
   const node = useRef<HTMLDivElement>(null)
   const lastFocus = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState({ left: target.x, top: target.y })
-  const focusReturn = useRef(() => {})
-  useLayoutEffect(() => {
-    const tiles = Array.from(document.querySelectorAll<HTMLButtonElement>('.deck-row > button'))
-    const index = tiles.indexOf(target.trigger)
-    const fallbacks = [target.trigger, tiles[index + 1], tiles[index - 1], tiles.at(-1)]
-    focusReturn.current = () => { fallbacks.find(tile => tile?.isConnected)?.focus({ preventScroll: true }) }
-    return () => { requestAnimationFrame(() => focusReturn.current()) }
+  // Resolve the landing tile at close time: deletion removes the trigger, so
+  // focus moves to its neighbour or the add tile instead of leaving the body.
+  useEffect(() => {
+    const trigger = target.trigger
+    return () => {
+      const tiles = Array.from(document.querySelectorAll<HTMLButtonElement>('.deck-row > button'))
+      const index = tiles.indexOf(trigger)
+      const landing = trigger.isConnected ? trigger : tiles[index + 1] ?? tiles[index - 1] ?? tiles.at(-1) ?? document.querySelector<HTMLElement>('.home button')
+      landing?.focus({ preventScroll: true })
+    }
   }, [target])
   const dismiss = useCallback(() => { if (!busy) close() }, [busy, close])
   useLayoutEffect(() => {
@@ -110,10 +114,10 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => { setMode('delete'); setError('') }}>Delete…</button>
       {error && <p className="management-error" role="alert">{error}</p>}
     </div> : <div ref={node} tabIndex={-1} className={'panel deck-management-panel ' + (mode === 'cover' ? 'cover-panel' : '')} role="dialog" aria-modal="true" aria-label={title + ' — ' + deck.name} aria-busy={busy}>
-      <header><h1>{title}</h1><button className="management-close" disabled={busy} onClick={dismiss} aria-label={'Close ' + title}>×</button></header>
+      <header><h1>{title}</h1><button className="icon" disabled={busy} onClick={dismiss} aria-label={'Close ' + title}><Icon name="close" /></button></header>
       {mode === 'rename' && <form onSubmit={event => { event.preventDefault(); void act(() => window.dekki.command({ op: 'rename-deck', deck: deck.id, name })) }}>
         <label htmlFor="deck-name">Deck name</label>
-        <input id="deck-name" data-initial-focus value={name} maxLength={200} required disabled={busy} onChange={event => setName(event.target.value)} />
+        <input id="deck-name" data-initial-focus value={name} maxLength={200} required disabled={busy} autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
         <div className="button-row"><button type="button" disabled={busy} onClick={dismiss}>Cancel</button><button className="primary" disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save name'}</button></div>
       </form>}
       {mode === 'delete' && <>
@@ -121,27 +125,26 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
         <p className="management-note">Its indexing jobs, order and visit history will be removed. Your other Decks and Keep marks will stay.</p>
         <label className="purge-option"><input type="checkbox" checked={purge} disabled={busy} onChange={event => setPurge(event.target.checked)} />Also remove cached art</label>
         <p className="management-note">Shared images, Kept art and protected downloads are preserved. With this off, cached images stay until normal cache cleanup removes them.</p>
-        <div className="button-row"><button data-initial-focus disabled={busy} onClick={dismiss}>Cancel</button><button className="primary" disabled={busy} onClick={() => void act(async () => {
+        <div className="button-row"><button data-initial-focus disabled={busy} onClick={dismiss}>Cancel</button><button className="danger" disabled={busy} onClick={() => void act(async () => {
           const result = await window.dekki.command({ op: 'delete-deck', deck: deck.id, purge })
           if (result.cacheError) report(result.cacheError)
         })}>{busy ? 'Deleting…' : 'Delete Deck'}</button></div>
       </>}
       {mode === 'cover' && <>
         <p className="management-note">Choose artwork from “{deck.name}”. R-18 follows this Deck’s filter.</p>
-        <button className="automatic-cover" data-initial-focus disabled={busy} onClick={() => choose(null)}>{deck.coverOverride ? 'Use top-ranked artwork' : 'Using top-ranked artwork'}</button>
-        <div className="cover-choices" aria-busy={changingPage}>
+        <button className="automatic-cover" data-initial-focus aria-pressed={!deck.coverOverride} disabled={busy} onClick={() => choose(null)}><span>Use top-ranked artwork</span>{!deck.coverOverride && <Icon name="check" />}</button>
+        <div className="cover-choices" role="group" aria-label="Artwork in this Deck" aria-busy={changingPage}>
           {loading && <p role="status">Loading artwork…</p>}
           {page?.works.map(work => <button key={work.id} className="cover-choice" disabled={busy || changingPage} aria-label={'Use ' + work.title + ' by ' + work.artist + ' as cover'} aria-pressed={deck.cover === work.id} onClick={() => choose(work.id)}>{image(work.id)}<span>{work.title}</span></button>)}
           {page?.total === 0 && <p>No eligible artwork yet.</p>}
         </div>
         {page && page.total > pageSize && <div className="cover-pages">
           <button aria-disabled={busy || changingPage || offset === 0} onClick={() => { if (!busy && !changingPage && offset > 0) setOffset(Math.max(0, offset - pageSize)) }}>Previous</button>
-          <span>{page.offset + 1}–{Math.min(page.offset + pageSize, page.total)} of {page.total}</span>
+          <span>{page.offset + 1}–{Math.min(page.offset + pageSize, page.total)} of {page.total.toLocaleString()}</span>
           <button aria-disabled={busy || changingPage || offset + pageSize >= page.total} onClick={() => { if (!busy && !changingPage && offset + pageSize < page.total) setOffset(offset + pageSize) }}>Next</button>
         </div>}
-        {error && <button disabled={busy || loading} onClick={() => setRetry(value => value + 1)}>Retry artwork</button>}
       </>}
-      {error && <p className="management-error" role="alert">{error}</p>}
+      {error && <div className="management-error" role="alert"><span>{error}</span>{mode === 'cover' && <button disabled={busy || loading} onClick={() => setRetry(value => value + 1)}>Retry</button>}</div>}
     </div>}
   </div>
 }

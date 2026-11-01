@@ -1,42 +1,65 @@
 /* One quiet sheet: shared row geometry, control sizing and text hierarchy. */
-.settings-panel{--control-fill:#252525;--control-line:#383838;--control-width:148px;width:640px;padding:26px 28px 10px;border-color:#ffffff14;border-radius:22px;box-shadow:0 32px 100px #0009;outline:none}
-.settings-panel>header{margin:0 0 22px;min-height:32px}
+.settings-panel{--control-fill:#252525;--control-line:#383838;--control-width:152px;width:640px;padding:26px 28px 12px;border-color:#ffffff14;border-radius:22px;box-shadow:0 32px 100px #0009;outline:none}
+.settings-panel>header{margin:0 0 20px;min-height:32px}
 .settings-panel>header h1{font-size:22px;font-weight:550;letter-spacing:-.035em}
 .settings-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:8px;margin-right:-5px}
 .settings-panel>header>.icon svg{width:18px;height:18px}
 .settings-panel :is(button,input,select):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
-.settings-section{padding:0 0 16px}
+.settings-section{padding:0 0 14px}
 .settings-section+.settings-section{padding-top:16px;border-top:1px solid #ffffff0c}
-.settings-section>h2{font-size:11px;line-height:1.5;font-weight:500;color:#999;text-transform:none;letter-spacing:0;margin:0 0 5px}
-.setting-row{display:grid;grid-template-columns:minmax(0,1fr) var(--control-width);gap:28px;align-items:center;min-height:60px;padding:8px 0}
+.settings-section>h2{font-size:11px;line-height:1.5;font-weight:500;color:#8f8f8f;text-transform:none;letter-spacing:.01em;margin:0 0 4px}
+/* Label and description stack on the left; every control keeps one right edge. */
+.setting-row{display:grid;grid-template-columns:minmax(0,1fr) var(--control-width);gap:28px;align-items:center;min-height:58px;padding:9px 0}
 .setting-copy>label,.setting-label{display:block;font-size:13px;font-weight:450;line-height:1.5;color:#ededed}
-.setting-copy>p{color:#999;font-size:12px;line-height:1.55;margin:3px 0 0;max-width:330px}
+.setting-copy>p{color:#999;font-size:12px;line-height:1.55;margin:2px 0 0;max-width:320px}
 .setting-control{justify-self:end;display:flex;justify-content:flex-end;align-items:center;width:var(--control-width)}
 .setting-control select,.setting-action,.unit-input{width:100%;height:36px;border:1px solid var(--control-line);border-radius:8px;background:var(--control-fill);font-size:12px}
-.setting-control select{padding:0 11px}
-.setting-action{display:flex;align-items:center;justify-content:center;padding:0 10px}
+.setting-control select{appearance:none;padding:0 30px 0 11px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a8a8a8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center;background-size:14px;text-overflow:ellipsis}
+.setting-control select:hover,.unit-input:hover{border-color:#4a4a4a}
+.setting-action{display:flex;align-items:center;justify-content:center;padding:0 10px;line-height:1.2}
 .setting-action:hover{background:#303030}
 .setting-action.primary{background:#ededed;border-color:#ededed;color:#141414}
 .setting-action.primary:hover{background:#fff}
-.settings .login-help{margin:0;padding:4px 0;color:#999;font-size:11px}
-.settings .fallback{margin-top:12px;padding:16px;background:#202020;border-color:#ffffff10}
+/* The account's fallback path is a quiet link beside its state, not a second action. */
+.account-row{align-content:start;row-gap:2px;min-height:0}
+.account-row>.quiet-link{grid-column:1;grid-row:2;justify-self:start;margin-top:5px}
+.settings .quiet-link{display:inline-block;padding:0;border:0;background:none;color:#a3a3a3;font-size:11px;line-height:1.6;text-decoration:underline;text-decoration-color:#5c5c5c;text-underline-offset:3px}
+.settings .quiet-link:hover{background:none;color:#e4e4e4;text-decoration-color:#a3a3a3}
+.settings .fallback{margin:2px 0 6px;max-width:430px;padding:15px 16px;background:#1f1f1f;border-color:#ffffff12;border-radius:10px}
+.settings .fallback>p{font-size:12px;color:#bcbcbc;line-height:1.6;max-width:360px;margin:0}
+.settings .fallback-actions{margin-top:12px}
+.settings .fallback-actions>button{height:34px;padding:0 12px;font-size:12px}
 .fallback details{margin-top:14px;font-size:12px;color:#a3a3a3}
-.fallback summary{cursor:pointer;margin-bottom:12px}
-.unit-input{display:flex;align-items:center;overflow:hidden}
-.settings .unit-input input{width:100%;min-width:0;background:none;border:0;outline-offset:-3px;padding:8px 11px;font-size:12px;line-height:18px}
-.unit-input>span{padding:0 11px 0 5px;color:#999;font-size:11px}
-.settings input.setting-switch{appearance:none;position:relative;display:block;width:34px;height:20px;min-width:34px;padding:0;margin:0;background:#383838;border:1px solid #ffffff0b;border-radius:12px;cursor:pointer;transition:background .15s}
-.settings input.setting-switch::after{content:"";display:block;position:absolute;width:14px;height:14px;top:2px;left:2px;background:#a3a3a3;border-radius:50%;transition:transform .15s,background .15s}
-.settings input.setting-switch:checked{background:#ededed}
-.settings input.setting-switch:checked::after{background:#252525;transform:translateX(14px)}
-.settings .storage-note{font-size:11px;color:#999;line-height:1.55;margin:5px 0 0;max-width:420px}
+.fallback summary{display:flex;align-items:center;gap:9px;cursor:pointer;margin-bottom:12px;border-radius:4px;width:fit-content;color:#bcbcbc}
+.fallback summary::-webkit-details-marker{display:none}
+.fallback summary::before{content:"";width:6px;height:6px;margin-top:-2px;border-right:1.5px solid #8f8f8f;border-bottom:1.5px solid #8f8f8f;transform:rotate(-45deg);transition:transform .15s}
+.fallback details[open] summary::before{transform:rotate(45deg);margin-top:-4px}
+.fallback summary:hover{color:#e4e4e4}
+.fallback summary:hover::before{border-color:#e4e4e4}
+.fallback details[open] summary{margin-bottom:14px}
+.fallback details p{font-size:11px;color:#a3a3a3;line-height:1.6;max-width:390px}
+.fallback form{margin-top:12px;display:grid;gap:8px}
+.fallback form>input{height:34px;padding:0 11px;font-size:12px}
+.fallback form>button{height:34px;padding:0 12px;font-size:12px;justify-self:start}
+.settings .unit-input{display:flex;align-items:center;overflow:hidden;transition:border-color .15s}
+.settings .unit-input input{width:100%;min-width:0;height:100%;background:none;border:0;outline-offset:-3px;padding:0 2px 0 11px;font-size:12px;line-height:18px;-moz-appearance:textfield;appearance:textfield}
+.settings .unit-input input::-webkit-inner-spin-button,.settings .unit-input input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.settings .unit-input>span{padding:0 11px 0 5px;color:#999;font-size:11px;line-height:1}
+.settings input.setting-switch{appearance:none;position:relative;display:block;width:40px;height:24px;min-width:40px;padding:0;margin:0;background:#383838;border:1px solid #ffffff0b;border-radius:999px;cursor:pointer;transition:background .15s}
+.settings input.setting-switch::after{content:"";display:block;position:absolute;width:18px;height:18px;top:2px;left:2px;background:#a3a3a3;border-radius:50%;transition:transform .15s,background .15s}
+.settings input.setting-switch:hover{border-color:#4c4c4c}
+.settings input.setting-switch:checked{background:#ededed;border-color:#ededed}
+.settings input.setting-switch:checked::after{background:#252525;transform:translateX(16px)}
+.settings input.setting-switch:focus-visible{outline:2px solid #a3a3a3;outline-offset:3px;border-radius:999px}
+.settings .storage-note{font-size:11px;color:#999;line-height:1.55;margin:4px 0 0;max-width:420px}
+/* Panel text selection keeps its own contrast instead of the artwork tint. */
+:is(.settings,.settings-panel,.deck-management-panel,.activity-panel) ::selection{background:#4d4d4d;color:#fff}
 /* Text entry uses its own edge for focus instead of a second, offset frame. */
 input:not([type=checkbox]):focus-visible{outline:1px solid #a3a3a3;outline-offset:-1px}
 .tag-input:focus-within{border-bottom-color:#a3a3a3}
 .tag-input input:focus-visible,.settings .unit-input input:focus-visible{outline:none}
 .unit-input:focus-within{border-color:#a3a3a3}
-@media(max-width:650px){.settings-panel{--control-width:128px;padding:22px 22px 8px}.setting-row{gap:20px}}
-@media(max-width:440px){.settings-panel{--control-width:112px;padding:20px 18px 8px}.setting-row{gap:14px}.setting-copy>p{font-size:11px}}
+@media(max-width:650px){.settings-panel{--control-width:132px;padding:22px 22px 10px}.setting-row{gap:20px}}
+@media(max-width:440px){.settings-panel{--control-width:116px;padding:20px 18px 10px}.setting-row{gap:14px}.setting-copy>p{font-size:11px}}
 .login-error>p{font-size:13px;color:#bcbcbc;line-height:1.7;max-width:440px}
 .login-error>.button-row{justify-content:flex-end;margin-top:24px}
-
