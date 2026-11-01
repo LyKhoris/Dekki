@@ -259,6 +259,17 @@ local app renderer; avoid logging login forms, callback codes or credentials.
 Inspect current logs/captures when acting on feedback; a running dev process does
 not mean the agent continuously watches between messages.
 
+Sign-in is a human step: PKCE authorization needs the owner at a real browser, so
+stop and ask for it rather than attempting to drive the flow. Request the pause
+explicitly in the turn that needs it; an unresolved sign-in blocks every later
+runtime observation.
+
+The desktop window is compositor-managed Wayland. Before capturing or timing UI,
+wait for a focused, settled frame: the window must be focused and transition,
+scroll and progressive-image activity must have stopped. Timed measurements taken
+against an unfocused or mid-animation frame describe the compositor's timing, not
+the app's.
+
 Ambient color is absent until artwork supplies a palette. A small static tiled
 grain image dithers artwork-derived gradients without per-frame noise generation.
 
