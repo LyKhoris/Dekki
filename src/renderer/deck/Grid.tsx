@@ -6,13 +6,21 @@ import { Image } from '../components/ArtworkImage'
 import { Actions } from '../components/Actions'
 import { Overlay } from '../components/Overlay'
 import type { Run } from '../types'
+import './deck.css'
 
-interface Positioned { work: Work; index: number; x: number; y: number; width: number; height: number }
+// The outer frame is wider than the column gap so the art edge lines up with
+// the floating controls and never reads as clipped by the window.
+const GUTTER = 20
+const GAP = 16
+
+interface Positioned { work: Work; index: number; x: number; y: number; width: number; height: number; capped: boolean }
 
 export function Grid({ deck, browse, session, run, open, reduced, completion, entryRect }: { deck: Deck; browse: BrowseState; session: BrowseSession; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; reduced: boolean; completion: boolean; entryRect: DOMRect | null }) {
   const container = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState({ width: 1200, height: 800, scroll: 0 })
   const [context, setContext] = useState<{ work: Work; index: number } | null>(null)
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
   const [dealing, setDealing] = useState(true)
   const entrance = useRef(new Set<string>())
@@ -27,10 +35,10 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
   const focused = browse.focused.index
   const heights = useRef(new Map<number, number>())
   const columns = Math.max(2, Math.floor(viewport.width / 250))
-  const cardWidth = (viewport.width - 16 * (columns + 1)) / columns
-  const estimate = Math.ceil(PAGE / columns) * (cardWidth * 1.25 + 16)
+  const cardWidth = (viewport.width - GUTTER * 2 - GAP * (columns - 1)) / columns
+  const estimate = Math.ceil(PAGE / columns) * (cardWidth * 1.25 + GAP)
   const blockTop = (n: number) => {
-    let top = n * estimate
+    let top = GUTTER + n * estimate
     for (const [key, value] of heights.current) if (key < n) top += value - estimate
     return top
   }
@@ -95,9 +103,13 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
     const top = blockTop(n)
     page.works.forEach((work, local) => {
       const column = columnHeights.indexOf(Math.min(...columnHeights))
-      const height = Math.max(40, Math.min(cardWidth * work.height / Math.max(1, work.width), viewport.height * .85))
-      positioned.push({ work, index: n * PAGE + local, x: 16 + column * (cardWidth + 16), y: top + columnHeights[column], width: cardWidth, height })
-      columnHeights[column] += height + 16
+      const natural = cardWidth * work.height / Math.max(1, work.width)
+      const cap = viewport.height * .85
+      const height = Math.max(40, Math.min(natural, cap))
+      // Mark the work only when the cap actually shrank it: the marker explains
+      // the letterboxing instead of claiming a fixed ratio is "tall".
+      positioned.push({ work, index: n * PAGE + local, x: GUTTER + column * (cardWidth + GAP), y: top + columnHeights[column], width: cardWidth, height, capped: natural > cap })
+      columnHeights[column] += height + GAP
     })
     heights.current.set(n, Math.max(...columnHeights))
   }
@@ -167,13 +179,16 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
     }}>
       {browse.queryError && <div className="error-banner" role="alert"><span>{browse.queryError}</span><button onClick={() => session.retry()}>Try again</button></div>}
       {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
-      <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
-        {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height }) => <motion.article
-          key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} whileTap={{ scale: reduced ? 1 : .98 }} className="art-card" data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
+      <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks) + GUTTER - GAP) }}>
+        {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height, capped }) => <motion.article
+          key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} className={'art-card' + (dragging === work.id ? ' is-dragging' : '') + (dropTarget === work.id ? ' is-drop-target' : '')} data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
           initial={dealing && entrance.current.has(work.id) ? { opacity: 0, y: reduced ? 0 : 50, scale: reduced ? 1 : .94 } : work.isNew ? { opacity: 0, scale: reduced ? 1 : .97 } : false} animate={completion ? { opacity: [1, .94, 1], y: reduced ? 0 : [0, -3, 0], scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
           transition={completion ? { duration: .7, delay: Math.min(index % PAGE * .025, .3) } : { type: 'spring', stiffness: 320, damping: 24, delay: dealing && entrance.current.has(work.id) ? Math.min(index * .035, .35) : 0, layout: { type: 'spring', stiffness: 180, damping: 28 } }}
-          draggable onDragStartCapture={e => e.dataTransfer.setData('text/dekki-work', work.id)} onDragOver={e => e.preventDefault()}
-          onDrop={e => { e.preventDefault(); const source = e.dataTransfer.getData('text/dekki-work'); if (source && source !== work.id) void run({ op: 'reorder', deck: deck.id, work: source, before: work.id }) }}
+          draggable
+          onDragStartCapture={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/dekki-work', work.id); setDragging(work.id) }}
+          onDragEnd={() => { setDragging(null); setDropTarget(null) }}
+          onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragging && dragging !== work.id && dropTarget !== work.id) setDropTarget(work.id) }}
+          onDrop={e => { e.preventDefault(); setDragging(null); setDropTarget(null); const source = e.dataTransfer.getData('text/dekki-work'); if (source && source !== work.id) void run({ op: 'reorder', deck: deck.id, work: source, before: work.id }) }}
           onContextMenu={e => { e.preventDefault(); setContext({ work, index }) }}>
           <button className="art-open" data-index={index} data-work={work.id} tabIndex={index === focused ? 0 : -1}
             onFocus={() => session.focusWork(work, index)} onClick={e => open(work, index, e.currentTarget.getBoundingClientRect())}
@@ -182,7 +197,7 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
           </button>
           {work.isNew && <span className="new-marker">New</span>}
           {work.pages > 1 && <span className="page-badge">{work.pages} pages</span>}
-          {work.height / work.width > 3 && <span className="tall-badge">Tall</span>}
+          {capped && <span className="tall-badge">Tall</span>}
           <div className="card-hover"><span>{work.bookmarks.toLocaleString()} bookmarks</span><Actions work={work} run={run} /></div>
         </motion.article>)}
       </div>

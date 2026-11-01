@@ -14,7 +14,7 @@ export function StatusChip({ deck, announcement, reduced, hidden, showActivity }
     return () => clearTimeout(timer)
   }, [announcement])
   const label = announce && announcement ? `${announcement.count.toLocaleString()} new` : status
-  return <motion.button hidden={hidden || (!announce && status === 'Finished')} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
+  return <motion.button type="button" hidden={hidden || (!announce && status === 'Finished')} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
     initial={{ opacity: 0, y: reduced ? 0 : -24, scale: reduced ? 1 : .9 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}>
     <span className="state-dot" aria-hidden="true" /><AnimatePresence mode="wait" initial={false}><motion.span key={label} initial={{ opacity: 0, y: reduced ? 0 : -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduced ? 0 : 5 }} transition={{ duration: .18 }}>{label}</motion.span></AnimatePresence>
   </motion.button>
