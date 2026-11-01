@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { motion } from 'motion/react'
+import type { Deck, Work } from '../../shared/contract'
+import { PAGE, type BrowseState, type BrowseSession } from '../browse'
+import { Image } from '../components/ArtworkImage'
+import { Actions } from '../components/Actions'
+import { Overlay } from '../components/Overlay'
+import type { Run } from '../types'
+
+interface Positioned { work: Work; index: number; x: number; y: number; width: number; height: number }
+
+export function Grid({ deck, browse, session, run, open, reduced, completion, entryRect }: { deck: Deck; browse: BrowseState; session: BrowseSession; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; reduced: boolean; completion: boolean; entryRect: DOMRect | null }) {
+  const container = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState({ width: 1200, height: 800, scroll: 0 })
+  const [context, setContext] = useState<{ work: Work; index: number } | null>(null)
+  const closeContext = useCallback(() => setContext(null), [])
+  const [dealing, setDealing] = useState(true)
+  const entrance = useRef(new Set<string>())
+  const firstScreen = useRef(false)
+  useEffect(() => {
+    if (!Object.values(browse.pages).some(page => page.works.length)) return
+    const timer = setTimeout(() => setDealing(false), 1200)
+    return () => clearTimeout(timer)
+  }, [!!Object.values(browse.pages).some(page => page.works.length)])
+  const pages = browse.pages
+  const total = browse.total
+  const focused = browse.focused.index
+  const heights = useRef(new Map<number, number>())
+  const columns = Math.max(2, Math.floor(viewport.width / 250))
+  const cardWidth = (viewport.width - 16 * (columns + 1)) / columns
+  const estimate = Math.ceil(PAGE / columns) * (cardWidth * 1.25 + 16)
+  const blockTop = (n: number) => {
+    let top = n * estimate
+    for (const [key, value] of heights.current) if (key < n) top += value - estimate
+    return top
+  }
+  const blocks = Math.ceil(total / PAGE)
+  let block = Math.max(0, Math.floor(viewport.scroll / estimate))
+  // Measured block sizes replace estimates without retaining artwork records.
+  for (let n = Math.max(0, block - heights.current.size - 2); n < Math.min(blocks, block + heights.current.size + 3); n++) {
+    if (blockTop(n) <= viewport.scroll && blockTop(n + 1) > viewport.scroll) { block = n; break }
+  }
+  useEffect(() => {
+    const el = container.current!
+    const resize = new ResizeObserver(() => {
+      heights.current.clear()
+      setViewport(v => ({ ...v, width: el.clientWidth, height: el.clientHeight }))
+    })
+    resize.observe(el)
+    let last = el.scrollTop
+    const scroll = () => {
+      el.dispatchEvent(new CustomEvent(el.scrollTop < last ? 'dekki-reveal' : 'dekki-hide', { bubbles: true }))
+      last = el.scrollTop
+      setViewport(v => ({ ...v, scroll: el.scrollTop }))
+    }
+    el.addEventListener('scroll', scroll, { passive: true })
+    return () => { resize.disconnect(); el.removeEventListener('scroll', scroll) }
+  }, [])
+  useEffect(() => { session.setBlock(block) }, [block, session])
+  useEffect(() => {
+    heights.current.clear()
+    container.current?.scrollTo(0, 0)
+    setViewport(v => ({ ...v, scroll: 0 }))
+  }, [deck.id, deck.sort, deck.adult, deck.kept])
+  useEffect(() => {
+    const el = container.current!
+    const releaseFocus = (event: Event) => {
+      if (event.target instanceof Node && !el.contains(event.target)) session.setFocusOwner(false)
+    }
+    document.addEventListener('focusin', releaseFocus)
+    document.addEventListener('pointerdown', releaseFocus)
+    // Opening a Deck provides a keyboard entry point without taking focus from a dialog.
+    if (!document.querySelector('[role="dialog"]')) {
+      session.setFocusOwner(true)
+      el.focus({ preventScroll: true })
+    }
+    return () => {
+      document.removeEventListener('focusin', releaseFocus)
+      document.removeEventListener('pointerdown', releaseFocus)
+    }
+  }, [deck.id, session])
+  useEffect(() => {
+    const reload = browse.reload
+    if (!reload) return
+    const el = container.current!
+    const visible = reload.revision ? Array.from(el.querySelectorAll<HTMLElement>('[data-work]')).find(node => {
+      const rect = node.getBoundingClientRect()
+      return rect.top >= -20 && rect.top < el.clientHeight
+    }) : undefined
+    session.reload(visible ? { id: visible.dataset.work!, top: visible.getBoundingClientRect().top } : null)
+  }, [browse.reload?.token, session])
+  const positioned: Positioned[] = []
+  for (const [key, page] of Object.entries(pages).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+    const n = Number(key), columnHeights = Array(columns).fill(0) as number[]
+    const top = blockTop(n)
+    page.works.forEach((work, local) => {
+      const column = columnHeights.indexOf(Math.min(...columnHeights))
+      const height = Math.max(40, Math.min(cardWidth * work.height / Math.max(1, work.width), viewport.height * .85))
+      positioned.push({ work, index: n * PAGE + local, x: 16 + column * (cardWidth + 16), y: top + columnHeights[column], width: cardWidth, height })
+      columnHeights[column] += height + 16
+    })
+    heights.current.set(n, Math.max(...columnHeights))
+  }
+  useEffect(() => {
+    const anchor = browse.scrollAnchor
+    if (!anchor) return
+    const node = container.current?.querySelector<HTMLElement>(`[data-work="${anchor.id}"]`)
+    if (node) container.current!.scrollTop += node.getBoundingClientRect().top - anchor.top
+    session.anchorApplied()
+  }, [browse.pages, browse.scrollAnchor, session])
+  if (!firstScreen.current && positioned.length) {
+    for (const item of positioned) if (item.y < viewport.height) entrance.current.add(item.work.id)
+    firstScreen.current = true
+  }
+  const moveFocus = (index: number) => {
+    if (!total) return
+    const next = Math.max(0, Math.min(total - 1, index))
+    session.moveFocus(next)
+    const item = positioned.find(p => p.index === next)
+    if (item) {
+      if (item.y < viewport.scroll || item.y + item.height > viewport.scroll + viewport.height) container.current?.scrollTo({ top: Math.max(0, item.y - 80) })
+    } else container.current?.scrollTo({ top: blockTop(Math.floor(next / PAGE)) })
+  }
+  useLayoutEffect(() => {
+    const target = browse.pendingFocus
+    const el = container.current
+    if (!target || !el || !browse.focusOwner) return
+    const item = positioned.find(p => target.id ? p.work.id === target.id : p.index === target.index)
+    if (!item) {
+      if (!total) { session.focusApplied(); el.focus({ preventScroll: true }) }
+      return
+    }
+    if (item.y < el.scrollTop || item.y + item.height > el.scrollTop + el.clientHeight) {
+      el.scrollTo({ top: Math.max(0, item.y - 80) })
+    }
+    const button = Array.from(el.querySelectorAll<HTMLButtonElement>('.art-open')).find(node => node.dataset.work === item.work.id)
+    if (button) {
+      session.focusApplied()
+      button.focus({ preventScroll: true })
+    }
+  }, [browse.pages, browse.focused.index, browse.pendingFocus, browse.focusOwner, viewport.scroll, session])
+  const reorder = async (work: Work, index: number, direction: number) => {
+    if (index + direction < 0 || index + direction >= total) return
+    const before = await session.neighbour(index, direction)
+    await run({ op: 'reorder', deck: deck.id, work: work.id, before })
+  }
+  return <>
+    {dealing && entryRect && deck.cover && <motion.div className="deck-lift" style={{ left: entryRect.left, top: entryRect.top, width: entryRect.width, height: entryRect.height }} initial={{ opacity: .8 }} animate={{ opacity: 0, y: reduced ? 0 : -28, scale: reduced ? 1 : 1.08 }} transition={{ duration: .55 }} aria-hidden="true"><Image id={deck.cover} /></motion.div>}
+    <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => session.setFocusOwner(true)} onKeyDown={e => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+      if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault()
+        const item = positioned.find(p => p.index === focused)
+        if (item) void reorder(item.work, focused, e.key === 'ArrowLeft' ? -1 : 1)
+        return
+      }
+      if (e.key === 'Enter' && e.target === e.currentTarget) {
+        e.preventDefault()
+        const item = positioned.find(p => p.index === focused)
+        const button = container.current?.querySelector<HTMLButtonElement>(`[data-index="${focused}"]`)
+        if (item && button) open(item.work, item.index, button.getBoundingClientRect())
+        else moveFocus(focused)
+      }
+      const delta: Record<string, number> = { ArrowRight: 1, l: 1, ArrowLeft: -1, h: -1, ArrowDown: columns, j: columns, ArrowUp: -columns, k: -columns }
+      if (e.key in delta) { e.preventDefault(); moveFocus(focused + delta[e.key]) }
+      if (e.key === 'g' || e.key === 'G') { e.preventDefault(); moveFocus(e.key === 'g' ? 0 : total - 1) }
+    }}>
+      {browse.queryError && <div className="error-banner" role="alert"><span>{browse.queryError}</span><button onClick={() => session.retry()}>Try again</button></div>}
+      {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
+      <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
+        {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height }) => <motion.article
+          key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} whileTap={{ scale: reduced ? 1 : .98 }} className="art-card" data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
+          initial={dealing && entrance.current.has(work.id) ? { opacity: 0, y: reduced ? 0 : 50, scale: reduced ? 1 : .94 } : work.isNew ? { opacity: 0, scale: reduced ? 1 : .97 } : false} animate={completion ? { opacity: [1, .94, 1], y: reduced ? 0 : [0, -3, 0], scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
+          transition={completion ? { duration: .7, delay: Math.min(index % PAGE * .025, .3) } : { type: 'spring', stiffness: 320, damping: 24, delay: dealing && entrance.current.has(work.id) ? Math.min(index * .035, .35) : 0, layout: { type: 'spring', stiffness: 180, damping: 28 } }}
+          draggable onDragStartCapture={e => e.dataTransfer.setData('text/dekki-work', work.id)} onDragOver={e => e.preventDefault()}
+          onDrop={e => { e.preventDefault(); const source = e.dataTransfer.getData('text/dekki-work'); if (source && source !== work.id) void run({ op: 'reorder', deck: deck.id, work: source, before: work.id }) }}
+          onContextMenu={e => { e.preventDefault(); setContext({ work, index }) }}>
+          <button className="art-open" data-index={index} data-work={work.id} tabIndex={index === focused ? 0 : -1}
+            onFocus={() => session.focusWork(work, index)} onClick={e => open(work, index, e.currentTarget.getBoundingClientRect())}
+            aria-label={work.title + ' by ' + work.artist}>
+            <Image id={work.id} title={work.title} />
+          </button>
+          {work.isNew && <span className="new-marker">New</span>}
+          {work.pages > 1 && <span className="page-badge">{work.pages} pages</span>}
+          {work.height / work.width > 3 && <span className="tall-badge">Tall</span>}
+          <div className="card-hover"><span>{work.bookmarks.toLocaleString()} bookmarks</span><Actions work={work} run={run} /></div>
+        </motion.article>)}
+      </div>
+    </div>
+    {context && <Overlay title="Artwork actions" close={closeContext}><p>{context.work.title}</p><Actions work={context.work} run={run} /><div className="button-row"><button onClick={() => { void reorder(context.work, context.index, -1); closeContext() }}>Move earlier</button><button onClick={() => { void reorder(context.work, context.index, 1); closeContext() }}>Move later</button></div></Overlay>}
+  </>
+}

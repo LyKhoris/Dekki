@@ -16,7 +16,11 @@ if (process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platfo
 }
 
 app.setName('Dekki')
-app.setPath('userData', join(app.getPath('appData'), 'Dekki-Rebuild-v1'))
+// Optional profile suffix keeps parallel worktrees on separate libraries and
+// single-instance locks. Unset in normal runs and packaged builds.
+const profile = (process.env.DEKKI_PROFILE || '').trim().replace(/[^A-Za-z0-9_-]/g, '')
+const profileSuffix = profile ? '-' + profile : ''
+app.setPath('userData', join(app.getPath('appData'), 'Dekki-Rebuild-v1' + profileSuffix))
 protocol.registerSchemesAsPrivileged([{ scheme: 'artwork', privileges: { secure: true, standard: true, supportFetchAPI: true, stream: true } }])
 let window: BrowserWindow | null = null
 let worker: UtilityProcess | undefined
@@ -34,7 +38,7 @@ const pending = new Map<number, { resolve: (x: any) => void; reject: (e: Error) 
 const dataPath = app.getPath('userData')
 const cacheRoot = process.platform === 'linux' ? (process.env.XDG_CACHE_HOME || join(app.getPath('home'), '.cache'))
   : process.platform === 'darwin' ? join(app.getPath('home'), 'Library', 'Caches') : (process.env.LOCALAPPDATA || app.getPath('appData'))
-const cachePath = join(cacheRoot, 'Dekki-Rebuild-v1', 'artwork')
+const cachePath = join(cacheRoot, 'Dekki-Rebuild-v1' + profileSuffix, 'artwork')
 const vaultPath = join(dataPath, 'session.vault')
 const productionURL = pathToFileURL(join(__dirname, '../renderer/index.html')).href
 const devURL = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined
@@ -219,7 +223,8 @@ function createWindow() {
   window.on('closed', () => { window = null })
   void (devURL ? window.loadURL(devURL) : window.loadFile(join(__dirname, '../renderer/index.html')))
 }
-if (!app.requestSingleInstanceLock()) app.quit()
+// A named profile owns its own library, so it does not compete for the lock.
+if (!profile && !app.requestSingleInstanceLock()) app.quit()
 else {
   app.on('second-instance', () => { window?.restore(); window?.focus() })
   app.whenReady().then(async () => {

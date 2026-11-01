@@ -1,0 +1,47 @@
+/* Small smoked surfaces inherit the visible art; the dark floor protects text. */
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);backdrop-filter:blur(10px);color:#ededed}
+/* Keep texture strength separate from the glass fill and foreground text. */
+:is(.edge-button,.window-controls,.signed-out){position:relative}
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out,.deck-context-menu){isolation:isolate;background-image:linear-gradient(#10101044,#10101088);background-color:color-mix(in srgb,var(--art-mid) 24%,#171717)}
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out,.deck-context-menu)::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:url('../assets/dither.png') repeat;mix-blend-mode:soft-light;opacity:.025;pointer-events:none}
+:is(.low-effects,.reduced-motion,.scrolling) :is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}
+.panel{position:relative;outline:none}
+:is(.panel,.signed-out) :is(.muted,small,.setting-copy>p,.storage-note,.text-button,.suggestion-status,.search-submit p){color:#b5b5b5}
+.edge-button:hover,.edge-button[aria-expanded=true]{background:color-mix(in srgb,var(--art-mid) 22%,#292929)}
+.art-card:hover,.art-card:focus-within{box-shadow:0 10px 24px #0007,0 0 24px color-mix(in srgb,var(--art-glow) 22%,transparent);outline:1px solid color-mix(in srgb,var(--art-accent) 25%,#ffffff18);z-index:2}
+.grid-scroll,.deck-row,.panel{scrollbar-color:color-mix(in srgb,var(--art-mid) 40%,#696969) transparent;scrollbar-width:thin}
+.add-tile{background:linear-gradient(120deg,color-mix(in srgb,var(--art-deep) 22%,#191919),color-mix(in srgb,var(--art-mid) 24%,#252525),color-mix(in srgb,var(--art-deep) 22%,#191919));background-size:250% 100%;border-color:var(--glass-edge)}
+.add-tile>svg{color:color-mix(in srgb,var(--art-accent) 30%,#bcbcbc)}
+.deck-tile:hover,.deck-tile:focus-visible{box-shadow:0 18px 48px #0007,0 0 40px color-mix(in srgb,var(--art-glow) 18%,transparent)}
+.deck-lift{position:fixed;z-index:12;border-radius:16px;overflow:hidden;pointer-events:none;box-shadow:0 20px 60px #0008}
+.deck-lift img{width:100%;height:100%;object-fit:cover}
+.status-chip{position:fixed;top:22px;left:50%;translate:-50% 0;z-index:31;display:flex;align-items:center;gap:9px;min-height:34px;padding:8px 13px;border-radius:18px;font-size:11px;white-space:nowrap;max-width:calc(100% - 300px)}
+.status-chip[hidden]{display:none}
+.state-dot{display:block;width:6px;height:6px;flex-shrink:0;border-radius:50%;background:color-mix(in srgb,var(--art-accent) 32%,#ddd);box-shadow:0 0 9px color-mix(in srgb,var(--art-glow) 30%,transparent)}
+.status-finished{color:#b5b5b5}.status-finished .state-dot{background:#999;box-shadow:none}
+.status-paused .state-dot{background:#aaa;box-shadow:none}.status-rate-limited .state-dot{background:#ddd;box-shadow:none}
+.tile-status{position:absolute;right:12px;bottom:12px;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;background:#101010c9;pointer-events:none}
+.new-marker{position:absolute;top:8px;left:8px;font-size:10px;font-weight:550;padding:4px 7px;border-radius:5px;color:#fff;background:#141414d9;pointer-events:none;box-shadow:inset 0 0 0 1px var(--glass-edge)}
+.activity-checked{font-size:11px!important;color:#b0b0b0!important}
+.activity-summary>p,.activity-reason,.activity-status{color:#b5b5b5}
+.auth-message>p{color:#ccc;font-size:13px}.auth-message .button-row{margin-top:24px;justify-content:flex-end}
+.auth-banner{position:fixed;bottom:20px;left:50%;translate:-50% 0;z-index:70;display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:12px;font-size:12px;max-width:min(740px,95%)}
+.auth-banner>button{flex-shrink:0;font-size:12px;padding:7px 10px}.error-banner{bottom:80px}
+.labelled-actions{flex-wrap:wrap;justify-content:center}.labelled-actions .icon{display:flex;align-items:center;gap:6px;font-size:11px;white-space:nowrap;padding:8px 9px}
+.zoom-tools{bottom:12px;gap:12px;max-width:calc(100% - 32px);width:max-content;flex-wrap:wrap;justify-content:center}
+.page-controls{border-radius:9px;border:1px solid #ffffff18;background:#101010a8;padding:0 5px}
+.completion-bloom .ambient{animation:completion-bloom 1.2s ease-in-out}
+@keyframes completion-bloom{0%,100%{opacity:1}40%{opacity:.6;filter:brightness(1.65)}}
+@media(max-width:650px){.status-chip{top:18px;max-width:calc(100% - 250px);padding:8px 10px;gap:6px}.auth-banner{flex-wrap:wrap;gap:8px}.zoom-tools{gap:6px}.labelled-actions .icon{font-size:10px;padding:7px 5px}.labelled-actions svg{width:15px;height:15px}}
+@media(prefers-reduced-motion:reduce){:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}}
+.deck-caption{inset:auto 0 0 0;align-items:flex-end;justify-content:flex-start;text-align:left;padding:16px;background:linear-gradient(to top,rgba(0,0,0,.84),rgba(0,0,0,.56) 38%,rgba(0,0,0,0) 74%);font-size:15px;font-weight:500;line-height:1.35;letter-spacing:.01em;text-shadow:0 1px 12px rgba(0,0,0,.55)}
+.viewer-close,.viewer-prev,.viewer-next{width:40px;height:40px;padding:0;color:#ededed;border-radius:12px;background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);backdrop-filter:blur(10px)}
+.viewer-close:hover,.viewer-prev:hover,.viewer-next:hover{background:color-mix(in srgb,var(--art-mid) 34%,#262626);color:#fff}
+.viewer-close svg,.viewer-prev svg,.viewer-next svg{width:18px;height:18px}
+.add-tile>svg{color:#8f8f8f}
+.add-tile:hover>svg,.add-tile:focus-visible>svg{color:#d2d2d2}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background-color:#ffffff22;border:3px solid transparent;border-radius:999px;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background-color:#ffffff3d}
+::selection{background:color-mix(in srgb,var(--art-accent) 42%,#2a2a2a);color:#fff}

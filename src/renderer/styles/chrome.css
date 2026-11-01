@@ -1,0 +1,27 @@
+/* Edge controls leave the artwork uninterrupted; each group has a small home. */
+.window-drag{position:fixed;top:0;left:100px;right:180px;height:20px;-webkit-app-region:drag;z-index:30}
+.edge-group{position:fixed;z-index:30;transform-origin:center;isolation:isolate}
+.edge-back{left:20px;top:20px;transform-origin:top left}
+.edge-window{right:16px;top:14px;transform-origin:top right;z-index:50}
+.edge-browse{left:20px;bottom:20px;transform-origin:bottom left}
+.edge-activity{left:50%;bottom:16px;translate:-50% 0;transform-origin:bottom center}
+.edge-button,.window-controls{background:#1b1b1bf2;border:1px solid #ffffff18;box-shadow:0 4px 18px #0004;border-radius:12px}
+.edge-button{min-height:42px;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:10px 13px;font-size:12px;color:#ededed}
+.edge-button:hover,.edge-button[aria-expanded=true]{background:#303030}
+.edge-button>svg{width:17px;height:17px;color:#bcbcbc}
+.edge-back>.edge-button,.edge-browse>.edge-button{width:42px;padding:10px}
+.window-controls{display:flex;align-items:center;padding:2px;border-radius:11px}
+.window-controls>.icon{padding:8px;color:#bcbcbc}
+.window-controls svg{width:17px;height:17px}
+.window-controls>.icon:last-child:hover{background:#6b3232;color:#fff}
+.browse-tools{position:relative}
+.browse-triggers{display:flex;align-items:center;gap:8px}
+.filter-dot{width:5px;height:5px;flex-shrink:0;border-radius:50%;background:currentColor}
+.browse-popover{position:absolute;bottom:calc(100% + 10px);left:0;width:208px;padding:6px;background:#1b1b1bf7;border:1px solid #ffffff18;border-radius:14px;box-shadow:0 10px 32px #0006;transform-origin:bottom left}
+.sort-options{display:flex;flex-direction:column;gap:2px}
+.sort-options>button{display:flex;align-items:center;justify-content:space-between;text-align:left;background:transparent;border:0;font-size:12px;min-height:38px;padding:10px 12px;border-radius:8px}
+.sort-options>button:hover,.sort-options>button[aria-pressed=true]{background:#ffffff0b}
+.sort-options svg{width:15px;height:15px;color:#bcbcbc}
+.filter-options{padding:2px 6px}
+.filter-options>label{display:flex;align-items:center;justify-content:space-between;gap:20px;font-size:12px;min-height:46px;cursor:pointer}
+.filter-options input{width:16px;height:16px;margin:0}

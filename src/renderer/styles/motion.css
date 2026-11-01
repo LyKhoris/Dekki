@@ -1,0 +1,3 @@
+/* The explicit motion preference also applies to CSS-only decoration. */
+.reduced-motion,.reduced-motion *,.reduced-motion *::before,.reduced-motion *::after{animation:none!important;scroll-behavior:auto!important;transition-duration:.08s!important}
+
