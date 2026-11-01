@@ -1,19 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import type { BrowseState, BrowseSession } from '../browse'
-import { art, Image } from '../components/ArtworkImage'
+import type { BrowseImageDemand, BrowseState, BrowseSession } from '../browse'
+import { art } from '../components/ArtworkImage'
 import { Actions } from '../components/Actions'
 import { Overlay } from '../components/Overlay'
 import { Icon } from '../components/Icon'
+import type { Work } from '../../shared/contract'
 import type { Run } from '../types'
+import './viewer.css'
+
+// The print keeps its own width/height from the work's ratio, so the frame never
+// resizes while a lower-resolution layer or a new page arrives.
+function PrintLayers({ work, page, image, settle }: { work: Work; page: number; image: BrowseImageDemand; settle: (identity: string, status: 'loaded' | 'error') => void }) {
+  const [thumb, setThumb] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [attempt, setAttempt] = useState(0)
+  const full = image.status
+  return <div className="zoom-layers">
+    {thumb !== 'error' && <img key={'thumb:' + attempt} className={'zoom-thumb' + (thumb === 'ready' ? ' ready' : '')} src={art(work.id, 'thumb', page)} alt="" draggable={false} decoding="async" onLoad={() => setThumb('ready')} onError={() => setThumb('error')} />}
+    {full !== 'error' && <img key={image.identity} className={'zoom-full' + (full === 'loaded' ? ' ready' : '')} src={art(work.id, 'full', page)} alt="" draggable={false} decoding="async" onLoad={() => settle(image.identity, 'loaded')} onError={() => settle(image.identity, 'error')} />}
+    {thumb !== 'ready' && full !== 'loaded' && <span className="zoom-pulse" aria-hidden="true" />}
+    {thumb === 'error' && full !== 'loaded' && <div className="zoom-missing" role="img" aria-label={work.title + ' unavailable'}>
+      <p>Artwork unavailable</p>
+      <button onClick={() => { setAttempt(n => n + 1); setThumb('loading') }}>Try again</button>
+    </div>}
+  </div>
+}
 
 export function Viewer({ browse, session, rect, run, close, reduced, low }: { browse: BrowseState; session: BrowseSession; rect: DOMRect; run: Run; close: () => void; reduced: boolean; low: boolean }) {
   const selection = browse.selection!
   const work = selection.work
   const page = selection.page
   const image = browse.image!
-  const loaded = image.status === 'loaded'
-  const fullError = image.status === 'error'
   const viewTotal = browse.detailTotal
   const direction = browse.detailDirection
   const navigationError = browse.navigationError
@@ -24,17 +41,29 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
     return () => window.removeEventListener('resize', listener)
   }, [])
   const [exiting, setExiting] = useState(false)
+  // The exit spring keeps running after an interruption, so its completion must
+  // read the live flag rather than the render that started it.
+  const leaving = useRef(false)
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   const card = useRef<HTMLDivElement>(null)
-  const ratio = work.width / work.height
-  const width = Math.min(window.innerWidth - 96, window.innerHeight * .93 * ratio, 1800)
+  const ratio = work.width / Math.max(1, work.height)
+  // Fixed print gutters: the plates and the tool row sit in the margin, never on
+  // the art, and the print keeps a stable edge for cards to pass through.
+  const gutter = Math.min(112, Math.max(64, Math.round(window.innerWidth * .06)))
+  const gutterY = Math.min(76, Math.max(60, Math.round(window.innerHeight * .048)))
+  const width = Math.min(window.innerWidth - gutter * 2, Math.max(160, window.innerHeight - gutterY * 2) * ratio, 1800)
   const height = width / ratio
-  const exit = useCallback(() => { if (!exiting) setExiting(true) }, [exiting])
+  const compact = height < 420 || width < 460
+  // Labels belong to a print wide enough to hold them; narrower prints keep the
+  // same actions as icons rather than letting chrome outgrow the artwork.
+  const labelled = width >= 620
+  const exit = useCallback(() => { if (leaving.current) return; leaving.current = true; setExiting(true) }, [])
   const navigate = useCallback((delta: number) => {
-    if (exiting) setExiting(false)
+    leaving.current = false
+    setExiting(false)
     session.navigate(delta)
-  }, [exiting, session])
+  }, [session])
   useEffect(() => { card.current?.focus() }, [])
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -55,31 +84,77 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
   }, [navigate, session, exit])
+
+  // Two rows of tags, then a count. The measurement runs before paint, so the
+  // full list never flashes; the counter holds one slot of the second row.
+  const tagBox = useRef<HTMLUListElement>(null)
+  const [tagFit, setTagFit] = useState<number | null>(null)
+  const tagSignature = work.id + ':' + page + ':' + Math.round(width) + 'x' + Math.round(height)
+  useLayoutEffect(() => { setTagFit(null) }, [tagSignature])
+  useLayoutEffect(() => {
+    if (tagFit !== null) return
+    const list = tagBox.current
+    if (!list || !list.children.length) return
+    const items = Array.from(list.children) as HTMLElement[]
+    const limit = items[0].offsetTop + items[0].offsetHeight * 1.35
+    let firstHidden = items.length
+    for (let i = 1; i < items.length; i++) if (items[i].offsetTop > limit) { firstHidden = i; break }
+    if (firstHidden >= items.length) return
+    setTagFit(Math.max(1, firstHidden - 1))
+  }, [tagFit, tagSignature])
+  const shownTags = tagFit === null ? work.tags : work.tags.slice(0, tagFit)
+
+  // A lateral pass carries the new work in from the side it arrives from; a page
+  // change stays put so the vertical key pair never reads as a sideways move.
+  const previous = useRef({ id: work.id, page })
+  const travelling = previous.current.id !== work.id
+  const shift = travelling ? (reduced ? 0 : direction * 56) : 0
+  useEffect(() => { previous.current = { id: work.id, page } })
+
   const original = rect
   const anchor = document.querySelector<HTMLElement>(`[data-work="${work.id}"]`)?.getBoundingClientRect()
   const destination = anchor && anchor.top > -anchor.height && anchor.top < window.innerHeight ? anchor : null
   const from = { x: original.x + original.width / 2 - window.innerWidth / 2, y: original.y + original.height / 2 - window.innerHeight / 2, scale: original.width / width }
   const to = destination ? { x: destination.x + destination.width / 2 - window.innerWidth / 2, y: destination.y + destination.height / 2 - window.innerHeight / 2, scale: destination.width / width, opacity: 1 } : { x: 0, y: 0, scale: .98, opacity: 0 }
-  return <motion.div className={'viewer' + (exiting ? ' exiting' : '')} role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.83)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
-    {!low && !reduced && <div className="zoom-ambient" style={{ backgroundImage: `url("${art(work.id)}")` }} />}
+  return <motion.div className={'viewer' + (exiting ? ' exiting' : '')} data-frame="print" role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.83)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
+    {!low && <AnimatePresence initial={false}>
+      <motion.div key={work.id} className="zoom-ambient" aria-hidden="true" style={{ backgroundImage: `url("${art(work.id)}")` }}
+        initial={{ opacity: 0 }} animate={{ opacity: .42 }} exit={{ opacity: 0 }}
+        transition={{ duration: reduced ? .01 : .28, ease: 'easeOut' }} />
+    </AnimatePresence>}
     <div ref={card} tabIndex={-1} className="viewer-controls">
       <button className="icon viewer-close" aria-label="Close artwork" onClick={exit}><Icon name="close" /></button>
       <button className="viewer-prev icon" aria-label="Previous artwork" disabled={selection.index === 0} onClick={() => navigate(-1)}><Icon name="back" /></button>
       <button className="viewer-next icon" aria-label="Next artwork" disabled={viewTotal !== null && selection.index >= viewTotal - 1} onClick={() => navigate(1)}><span className="reverse"><Icon name="back" /></span></button>
-      <motion.div className="zoom-card" onContextMenu={e => { e.preventDefault(); setMenu(true) }} style={{ width, height }} initial={reduced ? { opacity: 0 } : from}
+      <motion.div className={'zoom-card' + (compact ? ' compact' : '')} onContextMenu={e => { e.preventDefault(); setMenu(true) }} style={{ width, height }} initial={reduced ? { opacity: 0 } : from}
         animate={exiting ? (reduced ? { opacity: 0 } : to) : { x: 0, y: 0, scale: 1, opacity: 1 }}
         transition={{ type: 'spring', stiffness: 330, damping: 31 }}
-        onAnimationComplete={() => { if (exiting) close() }}>
+        onAnimationComplete={() => { if (leaving.current) close() }}>
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div key={work.id + ':' + page} className="zoom-image" initial={{ x: reduced ? 0 : direction * 70, opacity: .5 }} animate={{ x: 0, opacity: 1 }} exit={{ x: reduced ? 0 : direction * -70, opacity: 0 }} transition={{ duration: .18 }}>
-            <Image id={work.id} page={page} title={work.title} />
-            {!fullError && <img key={image.identity} className={'full-image ' + (loaded ? 'loaded' : '')} src={art(work.id, 'full', page)} alt="" onLoad={() => session.imageSettled(image.identity, 'loaded')} onError={() => session.imageSettled(image.identity, 'error')} />}
+          <motion.div key={work.id + ':' + page} className="zoom-image"
+            initial={{ x: shift, opacity: reduced ? 0 : .45 }}
+            animate={{ x: 0, opacity: 1 }} exit={{ x: -shift, opacity: 0 }}
+            transition={{ duration: reduced ? .12 : .22, ease: [0.22, 1, 0.36, 1] }}>
+            <PrintLayers key={work.id + ':' + page} work={work} page={page} image={image} settle={(identity, status) => session.imageSettled(identity, status)} />
           </motion.div>
         </AnimatePresence>
-        <div className="zoom-scrim"><h1>{work.title}</h1><p>{work.artist}</p><div className="zoom-tags">{work.tags.map(t => <span key={t}>{t}</span>)}</div></div>
+        <div className="zoom-scrim">
+          <h1>{work.title}</h1>
+          <p className="zoom-artist">{work.artist}</p>
+          {!compact && <ul className="zoom-tags" ref={tagBox} aria-label="Tags">
+            {shownTags.map((tag, index) => <li key={index + ':' + tag} className="zoom-tag" title={tag}>{tag}</li>)}
+            {tagFit !== null && work.tags.length > tagFit && <li className="zoom-more" title={work.tags.length - tagFit + ' more tags'} aria-label={work.tags.length - tagFit + ' more tags'}>+{work.tags.length - tagFit}</li>}
+          </ul>}
+          {image.status === 'error' && <p className="zoom-note" role="status">Full-resolution art could not load. <button onClick={() => session.retryImage()}>Retry</button></p>}
+        </div>
       </motion.div>
-      <div className="zoom-tools">{fullError && <button onClick={() => session.retryImage()}>Retry detail image</button>}<Actions work={work} page={page} run={run} labelled />
-        {work.pages > 1 && <div className="page-controls"><button disabled={page === 0} onClick={() => session.detailPage(-1)}>Previous page</button><span>{page + 1} / {work.pages}</span><button disabled={page === work.pages - 1} onClick={() => session.detailPage(1)}>Next page</button></div>}
+      <div className="zoom-tools" style={{ top: Math.round((window.innerHeight + height) / 2 + 14) }}>
+        <Actions work={work} page={page} run={run} labelled={labelled} />
+        {work.pages > 1 && <div className="page-controls" role="group" aria-label="Pages">
+          <button className="page-step" aria-label="Previous page" disabled={page === 0} onClick={() => session.detailPage(-1)}><span className="up"><Icon name="forward" /></span></button>
+          <span className="page-count" aria-live="polite" aria-label={'Page ' + (page + 1) + ' of ' + work.pages}>{page + 1} / {work.pages}</span>
+          <button className="page-step" aria-label="Next page" disabled={page === work.pages - 1} onClick={() => session.detailPage(1)}><span className="down"><Icon name="forward" /></span></button>
+        </div>}
       </div>
     </div>
     {navigationError && <div className="error-banner" role="alert"><span>{navigationError}</span><button onClick={() => session.clearNavigationError()} aria-label="Dismiss navigation error">Dismiss</button></div>}
