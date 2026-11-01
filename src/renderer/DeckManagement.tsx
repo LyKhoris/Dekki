@@ -21,7 +21,6 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
   const [loading, setLoading] = useState(false)
   const [offset, setOffset] = useState(0)
   const [retry, setRetry] = useState(0)
-  const pageRevision = useRef<number | undefined>(undefined)
   const node = useRef<HTMLDivElement>(null)
   const lastFocus = useRef<HTMLElement | null>(null)
   const [position, setPosition] = useState({ left: target.x, top: target.y })
@@ -48,11 +47,12 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
     if (mode !== 'cover') return
     let current = true
     setLoading(true); setError('')
-    void window.dekki.command({ op: 'cover-works', deck: deck.id, offset, limit: pageSize, revision: offset === 0 ? undefined : pageRevision.current }).then(value => {
-      if (current) { pageRevision.current = value.revision; setPage(value) }
+    // Each chooser page is an independent view of current members. Pinning later
+    // pages to the first revision makes unrelated background updates reset it.
+    void window.dekki.command({ op: 'cover-works', deck: deck.id, offset, limit: pageSize }).then(value => {
+      if (current) setPage(value)
     }).catch(reason => {
       if (!current) return
-      if (reason instanceof Error && reason.message.includes('STALE_REVISION') && offset > 0) { setOffset(0); return }
       setError(reason instanceof Error ? reason.message : 'Could not load artwork. Try again.')
     })
       .finally(() => { if (current) setLoading(false) })

@@ -148,7 +148,10 @@ main{transition:--art-deep 1.8s ease,--art-mid 1.8s ease,--art-accent 1.8s ease,
 @media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:20px}}
 /* Small smoked surfaces inherit the visible art; the dark floor protects text. */
 :is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);backdrop-filter:blur(10px);color:#ededed}
-:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out,.deck-context-menu){background-image:url('./assets/dither.png'),linear-gradient(#10101044,#10101088);background-blend-mode:soft-light,normal;background-color:color-mix(in srgb,var(--art-mid) 24%,#171717)}
+/* Keep texture strength separate from the glass fill and foreground text. */
+:is(.edge-button,.window-controls,.signed-out){position:relative}
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out,.deck-context-menu){isolation:isolate;background-image:linear-gradient(#10101044,#10101088);background-color:color-mix(in srgb,var(--art-mid) 24%,#171717)}
+:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.signed-out,.deck-context-menu)::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:url('./assets/dither.png') repeat;mix-blend-mode:soft-light;opacity:.025;pointer-events:none}
 :is(.low-effects,.reduced-motion,.scrolling) :is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}
 .panel{position:relative;outline:none}
 :is(.panel,.signed-out) :is(.muted,small,.setting-copy>p,.storage-note,.text-button,.suggestion-status,.search-submit p){color:#b5b5b5}
