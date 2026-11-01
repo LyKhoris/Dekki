@@ -4,11 +4,12 @@
   "description": "Local-first Pixiv artwork Decks",
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "start": "electron-vite preview",
+    "dev": "node scripts/desktop.cjs dev",
+    "start": "node scripts/desktop.cjs preview",
     "typecheck": "tsc --noEmit",
+    "check:commands": "node scripts/check-commands.cjs",
     "build": "npm run typecheck && electron-vite build",
-    "postinstall": "node node_modules/electron/install.js && electron-builder install-app-deps",
+    "postinstall": "node node_modules/electron/install.js && node scripts/prepare-sharp.cjs && electron-builder install-app-deps",
     "package": "npm run build && electron-builder",
     "package:dir": "npm run build && electron-builder --dir"
   },
@@ -23,6 +24,7 @@
   },
   "homepage": "https://github.com/LyKhoris/Dekki#readme",
   "dependencies": {
+    "@img/sharp-wasm32": "0.35.5",
     "better-sqlite3": "13.0.3",
     "motion": "14.5.0",
     "react": "19.3.1",
@@ -45,6 +47,7 @@
   "author": "Dekki contributors",
   "build": {
     "appId": "io.github.LyKhoris.Dekki.Rebuild",
+    "afterPack": "scripts/package-linux.cjs",
     "productName": "Dekki",
     "directories": {
       "output": "release"
@@ -58,7 +61,8 @@
     "asarUnpack": [
       "**/*.node",
       "**/sharp/**/*",
-      "**/@img/**/*"
+      "**/@img/**/*",
+      "**/@emnapi/**/*"
     ],
     "npmRebuild": true,
     "linux": {
@@ -69,7 +73,10 @@
       "category": "Graphics",
       "icon": "packaging/io.github.LyKhoris.Dekki.svg",
       "maintainer": "LyKhoris <109323189+LyKhoris@users.noreply.github.com>",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "executableArgs": [
+        "--ozone-platform=wayland"
+      ]
     },
     "win": {
       "target": [

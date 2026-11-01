@@ -1,7 +1,7 @@
 # Dekki — Design Decisions
 
 > **Current direction, 2026-10-21:** Full UI/backend rebuild for Linux, Windows
-> and macOS, with fresh storage and sign-in. Electron + React + TypeScript +
+> and macOS, with fresh storage and sign-in. Linux requires native Wayland. Electron + React + TypeScript +
 > Motion/Vite is the UI direction. Expressive, energetic, interruptible motion
 > with springs/overshoot supersedes the former restrained/no-overshoot brief.
 > The dark-only minimal Home is recorded in `docs/design/ui-ux.md`.
