@@ -50,10 +50,12 @@ to anything that reads as "better sorting."
   a gallery. The deck *is* the product.
 - **Premium** means *feel* — Raycast/Arc-grade motion, glass, and polish. Not a
   paywall.
-- **Open source.** No server-side component ever. Scraping uses the user's own
-  credentials.
-- **Scale:** personal — the author, their friends, possibly public later.
-  Optimize for that, not for multi-tenant SaaS.
+- **Personal app, public repository.** Built for the author and people they
+  know; not grown or marketed beyond them. The repository is public on GitHub,
+  but no license has been selected and no open-source or support commitment is
+  made. No server-side component ever. Scraping uses the user's own credentials.
+- **Scale:** personal — the author and their friends. Optimize for that, not for
+  multi-tenant SaaS.
 
 ### The Deck
 

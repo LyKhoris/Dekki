@@ -21,3 +21,9 @@ node_modules/
 /out/
 /release/
 *.tsbuildinfo
+
+# impeccable live mode local state
+.impeccable/live/roots.json
+.impeccable/live/sessions/
+.impeccable/live/accept-receipts/
+.impeccable/live/inject-journal.json

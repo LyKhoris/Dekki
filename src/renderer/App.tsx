@@ -440,7 +440,7 @@ function Viewer({ browse, session, rect, run, close, reduced, low }: { browse: B
   useEffect(() => { card.current?.focus() }, [])
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest('.panel, input, textarea, select, [contenteditable="true"]')) return
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof Element && e.target.closest('.panel, input, textarea, select, [contenteditable="true"]'))) return
       if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k', 'Escape'].includes(e.key)) e.preventDefault()
       if (['ArrowRight', 'l'].includes(e.key)) navigate(1)
       if (['ArrowLeft', 'h'].includes(e.key)) navigate(-1)
@@ -488,10 +488,10 @@ function Viewer({ browse, session, rect, run, close, reduced, low }: { browse: B
     {menu && <Overlay title="Artwork actions" close={closeMenu}><Actions work={work} page={page} run={run} labelled /></Overlay>}
   </motion.div>
 }
-function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse'; reduced: boolean; children: React.ReactNode }) {
+function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse' | 'activity'; reduced: boolean; children: React.ReactNode }) {
   const [focused, setFocused] = useState(false)
   const shown = visible || hold || focused
-  const offset = edge === 'browse' ? 36 : -36
+  const offset = edge === 'browse' || edge === 'activity' ? 36 : -36
   return <motion.div className={'edge-group edge-' + edge} initial={false} animate={shown ? 'shown' : 'hidden'}
     variants={{
       shown: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', stiffness: 420, damping: 24, staggerChildren: reduced ? 0 : .045 } },
@@ -552,7 +552,7 @@ function StatusChip({ deck, announcement, reduced, hidden, showActivity }: { dec
     return () => clearTimeout(timer)
   }, [announcement])
   const label = announce && announcement ? `${announcement.count.toLocaleString()} new` : status
-  return <motion.button hidden={hidden} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
+  return <motion.button hidden={hidden || (!announce && status === 'Finished')} className={'status-chip status-' + status.toLowerCase().replace(' ', '-')} aria-label={label + ' · Open Activity'} aria-live="polite" aria-atomic="true" onClick={showActivity}
     initial={{ opacity: 0, y: reduced ? 0 : -24, scale: reduced ? 1 : .9 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}>
     <span className="state-dot" aria-hidden="true" /><AnimatePresence mode="wait" initial={false}><motion.span key={label} initial={{ opacity: 0, y: reduced ? 0 : -5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: reduced ? 0 : 5 }} transition={{ duration: .18 }}>{label}</motion.span></AnimatePresence>
   </motion.button>
@@ -600,7 +600,7 @@ function App() {
   const [completion, setCompletion] = useState(false)
   const previousStatus = useRef<{ id: string; status: string } | null>(null)
   const authEpisode = useRef(false)
-  const [edges, setEdges] = useState({ back: false, window: false, browse: false })
+  const [edges, setEdges] = useState({ back: false, window: false, browse: false, activity: false })
   const [peek, setPeek] = useState(false)
   const [paletteText, setPaletteText] = useState('')
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -667,7 +667,7 @@ function App() {
     void refresh()
     let peekTimer: ReturnType<typeof setTimeout> | undefined
     const reveal = () => { clearTimeout(peekTimer); setPeek(true); peekTimer = setTimeout(() => setPeek(false), 2200) }
-    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false }) }
+    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false, activity: false }) }
     document.addEventListener('dekki-hide', hide)
     document.addEventListener('dekki-reveal', reveal)
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -730,9 +730,9 @@ function App() {
   ]
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'} transition={{ type: 'spring', stiffness: 350, damping: 28 }}>
     <main className={[low ? 'low-effects' : '', reduced ? 'reduced-motion' : '', theme.scrolling ? 'scrolling' : '', completion ? 'completion-bloom' : ''].filter(Boolean).join(' ')} style={theme.style} onPointerMove={e => {
-      const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300 }
+      const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300, activity: !deck && e.clientY > window.innerHeight - 110 && Math.abs(e.clientX - window.innerWidth / 2) < 170 }
       setEdges(old => Object.keys(next).every(k => next[k as keyof typeof next] === old[k as keyof typeof old]) ? old : next)
-    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false })}>
+    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false, activity: false })}>
       <div className="ambient" aria-hidden="true" />
       <div className="window-drag" />
       <EdgeGroup edge="window" visible={edges.window} reduced={reduced}>
@@ -741,6 +741,9 @@ function App() {
       {!selected && <EdgeGroup edge={deck ? 'back' : 'browse'} visible={deck ? edges.back || peek : edges.browse} reduced={reduced}>
         {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { session.home(); setPeek(false) }}><Icon name="back" /></button>
           : <button className="icon edge-button" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>}
+      </EdgeGroup>}
+      {!selected && !deck && browse.decks.length > 0 && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}>
+        <button className="edge-button" onClick={() => setOverlay('activity')}><span className="state-dot" aria-hidden="true" />Activity</button>
       </EdgeGroup>}
       {deck ? <>
         <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} reduced={reduced} completion={completion} entryRect={entryRect} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
@@ -757,7 +760,7 @@ function App() {
         }}>{browse.decks.map((d, index) => <motion.button key={d.id} data-deck={d.id} data-palette={d.palette || undefined} className="deck-tile" aria-label={'Open ' + d.name} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-expanded={management?.id === d.id} onContextMenu={e => { e.preventDefault(); manage(e.currentTarget, d.id, e.clientX, e.clientY) }} onKeyDown={e => {
           if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) { e.preventDefault(); e.stopPropagation(); manage(e.currentTarget, d.id) }
         }} onClick={() => open(d.id)} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: reduced ? 1 : .98 }} initial={{ opacity: 0, y: reduced ? 0 : 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index * .045, .3) }}>
-          {d.cover && <Image id={d.cover} title="" retry={false} />}{statusOf(d) !== 'Finished' && <span className={'tile-status status-' + statusOf(d).toLowerCase().replace(' ', '-')} role="img" aria-label={statusOf(d)}><span className="state-dot" /></span>}<span className="tile-name">{d.name}</span>
+          {d.cover && <Image id={d.cover} title="" retry={false} />}{statusOf(d) !== 'Finished' && <span className={'tile-status status-' + statusOf(d).toLowerCase().replace(' ', '-')} role="img" aria-label={statusOf(d)}><span className="state-dot" /></span>}<span className="tile-name deck-caption">{d.name}</span>
         </motion.button>)}<motion.button className="deck-tile add-tile" onClick={() => signedIn ? setOverlay('search') : void signIn()} aria-label={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.025 }} whileTap={{ scale: reduced ? 1 : .98 }}><Icon name="plus" /><span className="tile-name">New Deck</span></motion.button></div>
         {browse.decks.length === 0 && <div className="first-deck"><p>Search a tag to build your first Deck.</p></div>}
       </div> : <div className="home">
