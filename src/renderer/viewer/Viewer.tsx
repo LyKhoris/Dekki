@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import type { BrowseImageDemand, BrowseState, BrowseSession } from '../browse'
 import { art } from '../components/ArtworkImage'
 import { Actions } from '../components/Actions'
@@ -46,6 +46,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
   const leaving = useRef(false)
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
+  const resume = useCallback(() => { leaving.current = false; setExiting(false) }, [])
   const card = useRef<HTMLDivElement>(null)
   const ratio = work.width / Math.max(1, work.height)
   // Fixed print gutters: the plates and the tool row sit in the margin, never on
@@ -64,6 +65,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
     setExiting(false)
     session.navigate(delta)
   }, [session])
+  const turnPage = useCallback((delta: number) => { resume(); session.detailPage(delta) }, [resume, session])
   useEffect(() => { card.current?.focus() }, [])
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
@@ -71,8 +73,8 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
       if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k', 'Escape'].includes(e.key)) e.preventDefault()
       if (['ArrowRight', 'l'].includes(e.key)) navigate(1)
       if (['ArrowLeft', 'h'].includes(e.key)) navigate(-1)
-      if (['ArrowDown', 'j'].includes(e.key)) session.detailPage(1)
-      if (['ArrowUp', 'k'].includes(e.key)) session.detailPage(-1)
+      if (['ArrowDown', 'j'].includes(e.key)) turnPage(1)
+      if (['ArrowUp', 'k'].includes(e.key)) turnPage(-1)
       if (e.key === 'Escape') exit()
       if (e.key === 'Tab') {
         const buttons = Array.from(card.current!.closest('.viewer')!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
@@ -83,7 +85,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
     }
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
-  }, [navigate, session, exit])
+  }, [navigate, turnPage, exit])
 
   // Two rows of tags, then a count. The measurement runs before paint, so the
   // full list never flashes; the counter holds one slot of the second row.
@@ -106,38 +108,51 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
 
   // A lateral pass carries the new work in from the side it arrives from; a page
   // change stays put so the vertical key pair never reads as a sideways move.
-  const previous = useRef({ id: work.id, page })
-  const travelling = previous.current.id !== work.id
-  const shift = travelling ? (reduced ? 0 : direction * 56) : 0
-  useEffect(() => { previous.current = { id: work.id, page } })
+  const identity = work.id + ':' + page
+  const [pass, setPass] = useState(() => ({ current: { work, page, image }, outgoing: null as { work: Work; page: number; image: BrowseImageDemand } | null, shift: 0 }))
+  if (pass.current.work.id + ':' + pass.current.page !== identity) {
+    // Replace the outgoing slot on every intent. Even a held navigation key
+    // retains at most two prints, rather than accumulating presence exits.
+    setPass({ current: { work, page, image }, outgoing: pass.current, shift: pass.current.work.id !== work.id ? direction * 56 : 0 })
+  } else if (pass.current.work !== work || pass.current.image !== image) {
+    setPass({ ...pass, current: { work, page, image } })
+  }
+  useEffect(() => {
+    if (!pass.outgoing) return
+    const outgoing = pass.outgoing
+    const timer = setTimeout(() => setPass(value => value.outgoing === outgoing ? { ...value, outgoing: null } : value), reduced ? 120 : 220)
+    return () => clearTimeout(timer)
+  }, [identity, pass.outgoing, reduced])
+  const shift = reduced ? 0 : pass.shift
 
   const original = rect
-  const anchor = document.querySelector<HTMLElement>(`[data-work="${work.id}"]`)?.getBoundingClientRect()
+  const anchor = document.querySelector<HTMLElement>(`.art-open[data-work="${work.id}"]`)?.getBoundingClientRect()
   const destination = anchor && anchor.top > -anchor.height && anchor.top < window.innerHeight ? anchor : null
   const from = { x: original.x + original.width / 2 - window.innerWidth / 2, y: original.y + original.height / 2 - window.innerHeight / 2, scale: original.width / width }
   const to = destination ? { x: destination.x + destination.width / 2 - window.innerWidth / 2, y: destination.y + destination.height / 2 - window.innerHeight / 2, scale: destination.width / width, opacity: 1 } : { x: 0, y: 0, scale: .98, opacity: 0 }
   return <motion.div className={'viewer' + (exiting ? ' exiting' : '')} data-frame="print" role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.83)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
-    {!low && <AnimatePresence initial={false}>
-      <motion.div key={work.id} className="zoom-ambient" aria-hidden="true" style={{ backgroundImage: `url("${art(work.id)}")` }}
-        initial={{ opacity: 0 }} animate={{ opacity: .42 }} exit={{ opacity: 0 }}
-        transition={{ duration: reduced ? .01 : .28, ease: 'easeOut' }} />
-    </AnimatePresence>}
+    {!low && !reduced && <>
+      {pass.outgoing && pass.outgoing.work.id !== work.id && <motion.div key={pass.outgoing.work.id} className="zoom-ambient" aria-hidden="true" style={{ backgroundImage: `url("${art(pass.outgoing.work.id)}")` }} initial={false} animate={{ opacity: 0 }} transition={{ duration: .18 }} />}
+      <motion.div key={work.id} className="zoom-ambient" aria-hidden="true" style={{ backgroundImage: `url("${art(work.id)}")` }} initial={{ opacity: 0 }} animate={{ opacity: .42 }} transition={{ duration: .22 }} />
+    </>}
     <div ref={card} tabIndex={-1} className="viewer-controls">
       <button className="icon viewer-close" aria-label="Close artwork" onClick={exit}><Icon name="close" /></button>
       <button className="viewer-prev icon" aria-label="Previous artwork" disabled={selection.index === 0} onClick={() => navigate(-1)}><Icon name="back" /></button>
       <button className="viewer-next icon" aria-label="Next artwork" disabled={viewTotal !== null && selection.index >= viewTotal - 1} onClick={() => navigate(1)}><span className="reverse"><Icon name="back" /></span></button>
-      <motion.div className={'zoom-card' + (compact ? ' compact' : '')} onContextMenu={e => { e.preventDefault(); setMenu(true) }} style={{ width, height }} initial={reduced ? { opacity: 0 } : from}
-        animate={exiting ? (reduced ? { opacity: 0 } : to) : { x: 0, y: 0, scale: 1, opacity: 1 }}
-        transition={{ type: 'spring', stiffness: 330, damping: 31 }}
+      <motion.div className={'zoom-card' + (compact ? ' compact' : '')} onContextMenu={e => { e.preventDefault(); setMenu(true) }} style={{ width, height }} initial={reduced ? { x: 0, y: 0, scale: 1, opacity: 0 } : from}
+        animate={exiting ? (reduced ? { x: 0, y: 0, scale: 1, opacity: 0 } : to) : { x: 0, y: 0, scale: 1, opacity: 1 }}
+        transition={reduced ? { duration: .12 } : { type: 'spring', stiffness: exiting ? 390 : 330, damping: 31 }}
         onAnimationComplete={() => { if (leaving.current) close() }}>
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div key={work.id + ':' + page} className="zoom-image"
-            initial={{ x: shift, opacity: reduced ? 0 : .45 }}
-            animate={{ x: 0, opacity: 1 }} exit={{ x: -shift, opacity: 0 }}
+        {pass.outgoing && <motion.div key={pass.outgoing.work.id + ':' + pass.outgoing.page} className="zoom-image zoom-outgoing" aria-hidden="true" inert
+          initial={false} animate={{ x: -shift, opacity: 0 }} transition={{ duration: reduced ? .12 : .18, ease: 'easeOut' }}>
+          <PrintLayers key={pass.outgoing.work.id + ':' + pass.outgoing.page} work={pass.outgoing.work} page={pass.outgoing.page} image={pass.outgoing.image} settle={(id, status) => session.imageSettled(id, status)} />
+        </motion.div>}
+          <motion.div key={identity} className="zoom-image"
+            initial={pass.outgoing ? { x: shift, opacity: reduced ? 0 : .45 } : false}
+            animate={{ x: 0, opacity: 1 }}
             transition={{ duration: reduced ? .12 : .22, ease: [0.22, 1, 0.36, 1] }}>
             <PrintLayers key={work.id + ':' + page} work={work} page={page} image={image} settle={(identity, status) => session.imageSettled(identity, status)} />
           </motion.div>
-        </AnimatePresence>
         <div className="zoom-scrim">
           <h1>{work.title}</h1>
           <p className="zoom-artist">{work.artist}</p>
@@ -151,9 +166,9 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
       <div className="zoom-tools" style={{ top: Math.round((window.innerHeight + height) / 2 + 14) }}>
         <Actions work={work} page={page} run={run} labelled={labelled} />
         {work.pages > 1 && <div className="page-controls" role="group" aria-label="Pages">
-          <button className="page-step" aria-label="Previous page" disabled={page === 0} onClick={() => session.detailPage(-1)}><span className="up"><Icon name="forward" /></span></button>
+          <button className="page-step" aria-label="Previous page" disabled={page === 0} onClick={() => turnPage(-1)}><span className="up"><Icon name="forward" /></span></button>
           <span className="page-count" aria-live="polite" aria-label={'Page ' + (page + 1) + ' of ' + work.pages}>{page + 1} / {work.pages}</span>
-          <button className="page-step" aria-label="Next page" disabled={page === work.pages - 1} onClick={() => session.detailPage(1)}><span className="down"><Icon name="forward" /></span></button>
+          <button className="page-step" aria-label="Next page" disabled={page === work.pages - 1} onClick={() => turnPage(1)}><span className="down"><Icon name="forward" /></span></button>
         </div>}
       </div>
     </div>
