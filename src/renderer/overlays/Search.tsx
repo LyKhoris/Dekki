@@ -20,9 +20,9 @@ function plainly(error: unknown) {
   const raw = error instanceof Error ? error.message : String(error)
   const message = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '')
   if (/no artworks match/i.test(message)) return 'No artworks match these tags, so no Deck was saved.'
-  if (/rate limit/i.test(message)) return 'Pixiv is rate-limiting requests, so no Deck was saved.'
-  if (/sign in|sign-in|expired|rejected/i.test(message)) return 'Pixiv needs you to sign in again, so no Deck was saved. Sign in from Settings.'
-  return 'Pixiv didn’t answer, so no Deck was saved.'
+  if (/rate limit/i.test(message)) return 'Pixiv is rate-limiting requests. Wait before building this Deck again.'
+  if (/sign in|sign-in|expired|rejected/i.test(message)) return 'Pixiv needs you to sign in again. Sign in from Settings, then try building this Deck again.'
+  return message || 'The Deck could not be opened. Your tags are still here; try again.'
 }
 
 // `run` stays in the signature because every overlay accepts it, but building
@@ -62,7 +62,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
           if (sequence.current === current) setSuggestions(counted)
         }
       })().catch(() => {
-        if (sequence.current === current) setSuggestionError('Pixiv tags aren’t available right now. Type a tag you know and press Enter to add it.')
+        if (sequence.current === current) setSuggestionError('Pixiv tags aren’t available right now. Your saved Decks are still available. You can also type a tag you know and press Enter to add it.')
       }).finally(() => { if (sequence.current === current) setPhase('idle') })
     }, 300)
     return () => {

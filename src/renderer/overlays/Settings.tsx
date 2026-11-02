@@ -43,7 +43,7 @@ export function Settings({ state, run }: { state: Snapshot; run: Run }) {
       <div className="setting-row account-row">
         <div className="setting-copy">
           <span className="setting-label">Pixiv</span>
-          <p>{connected ? 'Connected' : 'Not connected'}</p>
+          <p>{connected ? 'Signed in' : state.session}</p>
         </div>
         <div className="setting-control">{connected ? <button className="setting-action" onClick={() => void run({ op: 'logout' })}>Sign out</button>
           : <button className="setting-action primary" disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in to Pixiv'}</button>}</div>
@@ -83,7 +83,7 @@ export function Settings({ state, run }: { state: Snapshot; run: Run }) {
         <div className="setting-copy"><label htmlFor="cache-size">Image cache</label><p>Older cached images are cleared to stay within this limit.</p></div>
         <div className="setting-control"><div className="unit-input"><input id="cache-size" type="number" inputMode="decimal" min=".1" max="1024" step=".1" value={cacheInput} onChange={e => setCacheInput(e.target.value)} onBlur={commitCache} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} /><span>GiB</span></div></div>
       </div>
-      <p className="storage-note">Kept artwork stays saved, even when it exceeds this limit.</p>
+      <p className="storage-note">Available cached images can be browsed offline. Kept artwork is protected from cache eviction, even above this limit. Uncached images still need a connection.</p>
     </section>
   </div>
 }

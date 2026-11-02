@@ -92,9 +92,12 @@ function App() {
     } catch (e) { setError(String(e instanceof Error ? e.message : e)); return null }
   }, [refresh, session])
   const [signingIn, setSigningIn] = useState(false)
+  const loginPending = useRef(false)
   const signIn = useCallback(async (browser = false) => {
+    if (loginPending.current) return
+    loginPending.current = true
     setSigningIn(true)
-    try { await run({ op: 'login', browser }) } finally { setSigningIn(false) }
+    try { await run({ op: 'login', browser }) } finally { loginPending.current = false; setSigningIn(false) }
   }, [run])
   const closeOverlay = useCallback(() => setOverlay(null), [])
   const closeViewer = useCallback(() => { session.closeDetail(); setDetailRect(null) }, [session])
@@ -212,15 +215,15 @@ function App() {
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
         {overlay === 'auth' && <AuthPrompt signIn={() => { setOverlay(null); void signIn() }} browseOffline={closeOverlay} />}
-        {overlay === 'login-error' && <LoginErrorPrompt message={loginError} retry={() => { setOverlay(null); void run({ op: 'login', browser: false }) }} close={closeOverlay} />}
+        {overlay === 'login-error' && <LoginErrorPrompt message={loginError} retry={() => { setOverlay(null); void signIn() }} close={closeOverlay} />}
         {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} run={run} open={open} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
-        {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void run({ op: 'login', browser: false })} />}
+        {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void signIn()} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <Help />}
         {overlay === 'palette' && <Palette text={paletteText} setText={setPaletteText} commands={commands} />}
       </Overlay>}</AnimatePresence>
       {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} changed={refresh} report={setError} image={id => <ArtworkImage id={id} retry={false} />} />}
-      {authRequired && <div className="auth-banner" role="status"><span>Sign in to resume collecting. Your library is available offline.</span><button onClick={() => void signIn()}>Sign in</button><button onClick={() => setOverlay('activity')}>Activity</button></div>}
+      {authRequired && overlay !== 'auth' && overlay !== 'activity' && <div className="auth-banner" role="status"><span>Sign in to resume collecting. Indexed works and available cached images remain browsable.</span><button disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in'}</button><button onClick={() => setOverlay('activity')}>Activity</button></div>}
       {visibleError && !(authRequired && !error) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
