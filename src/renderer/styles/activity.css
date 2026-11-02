@@ -1,15 +1,42 @@
-.activity-list>section{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 24px;padding:20px 0}
-.activity-list>section:first-child{padding-top:0}
+/* Job state leads each row; Deck identity and coverage read beneath it. */
+.activity-panel{width:620px;padding:26px 28px 14px}
+.activity-panel>header{margin-bottom:16px}
+.activity-panel>header h1{font-size:22px;font-weight:550;letter-spacing:-.035em}
+.activity-panel :is(button):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
+.activity-summary{font-size:11px;line-height:1.6;color:#a8a8a8;letter-spacing:.01em;margin:0 0 6px}
+.activity-list>section{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 24px;align-items:start;padding:17px 0}
+.activity-list>section:first-child{padding-top:12px}
 .activity-list>section+section{border-top:1px solid #ffffff0d}
-.activity-deck{display:flex;align-items:center;gap:8px;max-width:100%;padding:2px 0;border:0;border-radius:3px;background:transparent;font-size:15px;font-weight:500;text-align:left;overflow-wrap:anywhere}
-.activity-deck:hover{background:transparent;color:#fff}
-.activity-deck svg{width:14px;height:14px;color:#777;flex-shrink:0}
-.activity-summary>p{margin-top:6px;color:#999;font-size:12px}
-.activity-summary>p>span{margin-left:14px;color:#bcbcbc}
-.activity-state{display:flex;align-items:center;justify-content:flex-end;gap:12px}
-.activity-status{font-size:11px;color:#999;max-width:140px;line-height:1.5;text-align:right}
-.activity-status.working{color:#bcbcbc}
-.activity-state>button{font-size:11px;padding:8px 11px}
-.activity-reason{grid-column:1/-1;font-size:12px;color:#a3a3a3;line-height:1.6;max-width:460px}
+.activity-copy{min-width:0}
+.activity-deck{display:flex;align-items:flex-start;gap:7px;max-width:100%;padding:0;border:0;border-radius:4px;background:none;font-size:15px;font-weight:500;line-height:1.4;letter-spacing:-.01em;text-align:left}
+.activity-deck>span{overflow-wrap:anywhere}
+.activity-deck svg{width:13px;height:13px;margin-top:4px;color:#6f6f6f;flex-shrink:0;transition:color .15s,transform .15s}
+.activity-deck:hover{background:none;color:#fff}
+.activity-deck:hover svg{color:#c7c7c7;transform:translateX(1px)}
+.activity-meta{margin-top:5px;color:#b5b5b5;font-size:12px;line-height:1.5}
+.activity-new{color:#e4e4e4}
+/* Last checked is a timestamp, not a status; it stays the quietest line. */
+.activity-time{font-size:11px;line-height:1.5;color:#8f8f8f;margin-top:1px}
+.activity-side{display:flex;flex-direction:column;align-items:flex-end;gap:9px;padding-top:1px}
+.activity-status{display:inline-flex;align-items:center;gap:7px;font-size:11px;line-height:18px;letter-spacing:.01em;white-space:nowrap}
+.activity-dot{width:6px;height:6px;flex-shrink:0;border-radius:50%;background:#8a8a8a}
+.activity-item.working .activity-status{color:#d6d6d6}
+.activity-item.working .activity-dot{background:#ededed;box-shadow:0 0 0 3px #ffffff12,0 0 10px color-mix(in srgb,var(--art-glow) 38%,transparent);animation:activity-pulse 2.4s ease-in-out infinite}
+.activity-item.done .activity-status{color:#8f8f8f}
+.activity-item.done .activity-dot{background:#6d6d6d;box-shadow:none}
+.activity-item.idle .activity-status{color:#a8a8a8}
+.activity-item.idle .activity-dot{background:transparent;box-shadow:inset 0 0 0 1.5px #8a8a8a}
+.activity-item.issue .activity-status{color:#e3d0bf}
+.activity-item.issue .activity-dot{background:#d7b49a}
+@keyframes activity-pulse{0%,100%{opacity:1}50%{opacity:.4}}
+.activity-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.activity-actions>button{height:30px;padding:0 11px;font-size:11px;line-height:1;border-radius:7px;border-color:#ffffff1f;background:#ffffff0a;color:#dcdcdc}
+.activity-actions>button:hover{background:#ffffff16;color:#fff}
+.activity-list .activity-reason{grid-column:1/-1;max-width:470px;margin-top:10px;font-size:11px;line-height:1.65;color:#d3bcac}
+.activity-retry{grid-column:1/-1;margin-top:8px;font-size:11px;line-height:1.6;color:#8f8f8f}
+.activity-empty{max-width:390px;padding:38px 0 34px}
+.activity-empty>h2{font-size:14px;font-weight:500;line-height:1.4;letter-spacing:-.01em;color:#dcdcdc;margin:0 0 6px;text-transform:none}
+.activity-empty>p{font-size:12px;line-height:1.65;color:#999}
 @media(max-width:650px){.edge-back{left:16px;top:16px}.edge-window{right:12px;top:12px}.edge-browse{left:16px;bottom:16px}
-.activity-list>section{gap:10px 16px}.activity-state{flex-direction:column;align-items:flex-end;gap:8px}.activity-status{max-width:110px}}
+.activity-panel{padding:22px 22px 12px}
+.activity-list>section{gap:0 16px}.activity-side{gap:7px}.activity-status{max-width:120px;white-space:normal;text-align:right}}
