@@ -19,7 +19,7 @@ function PrintLayers({ work, page, image, settle }: { work: Work; page: number; 
     {thumb !== 'error' && <img key={'thumb:' + attempt} className={'zoom-thumb' + (thumb === 'ready' ? ' ready' : '')} src={art(work.id, 'thumb', page)} alt="" draggable={false} decoding="async" onLoad={() => setThumb('ready')} onError={() => setThumb('error')} />}
     {full !== 'error' && <img key={image.identity} className={'zoom-full' + (full === 'loaded' ? ' ready' : '')} src={art(work.id, 'full', page)} alt="" draggable={false} decoding="async" onLoad={() => settle(image.identity, 'loaded')} onError={() => settle(image.identity, 'error')} />}
     {thumb !== 'ready' && full !== 'loaded' && <span className="zoom-pulse" aria-hidden="true" />}
-    {thumb === 'error' && full !== 'loaded' && <div className="zoom-missing" role="img" aria-label={work.title + ' unavailable'}>
+    {thumb === 'error' && full !== 'loaded' && <div className="zoom-missing" role="group" aria-label={work.title + ' unavailable'}>
       <p>Artwork unavailable</p>
       <button onClick={() => { setAttempt(n => n + 1); setThumb('loading') }}>Try again</button>
     </div>}

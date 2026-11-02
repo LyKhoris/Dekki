@@ -28,6 +28,7 @@ function isKeep(request: { op: Operation }): request is Request<'keep'> { return
 
 function App() {
   const [state, setState] = useState<Snapshot>(initial)
+  const [libraryStatus, setLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const session = useMemo(() => createBrowseSession({
     page: request => window.dekki.command({ op: 'works', ...request })
   }), [])
@@ -79,8 +80,9 @@ function App() {
       const next = await window.dekki.command({ op: 'snapshot' })
       session.reconcile(next)
       setState(next)
+      setLibraryStatus('ready')
       return next
-    } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
+    } catch (e) { setLibraryStatus('error'); setError(String(e instanceof Error ? e.message : e)) }
   }, [session])
   const run = useCallback<Run>(async command => {
     try {
@@ -205,7 +207,7 @@ function App() {
       {!selected && !deck && browse.decks.length > 0 && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}>
         <button className="edge-button" onClick={() => setOverlay('activity')}><span className="state-dot" aria-hidden="true" />Activity</button>
       </EdgeGroup>}
-      {deck ? <>
+      {libraryStatus !== 'ready' && state === initial ? <div className="empty" role="status"><p>{libraryStatus === 'loading' ? 'Starting library…' : 'Could not load your library.'}</p>{libraryStatus === 'error' && <><p>Your saved data has not been changed.</p><button onClick={() => { setLibraryStatus('loading'); setError(''); void refresh() }}>Try again</button></>}</div> : deck ? <>
         <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} reduced={reduced} completion={completion} entryRect={entryRect} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
       </> : canBrowse ? <DeckLibrary decks={browse.decks} managementId={management?.id ?? null} manage={manage} open={open} openAdd={() => signedIn ? setOverlay('search') : void signIn()} addLabel={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} reduced={reduced} />
@@ -224,7 +226,7 @@ function App() {
       </Overlay>}</AnimatePresence>
       {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} changed={refresh} report={setError} image={id => <ArtworkImage id={id} retry={false} />} />}
       {authRequired && overlay !== 'auth' && overlay !== 'activity' && <div className="auth-banner" role="status"><span>Sign in to resume collecting. Indexed works and available cached images remain browsable.</span><button disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in'}</button><button onClick={() => setOverlay('activity')}>Activity</button></div>}
-      {visibleError && !(authRequired && !error) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
+      {visibleError && !(authRequired && !error) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{libraryStatus === 'error' && state !== initial && <button onClick={() => { setError(''); void refresh() }}>Retry library</button>}{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   </MotionConfig>

@@ -29,6 +29,7 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
   // an arrival; a newly observed work gets a pop only if it is already visible.
   const resident = useRef(new Set<string>())
   const arrivals = useRef(new Set<string>())
+  const previousWindow = useRef({ keys: '', revision: -1 })
   const firstScreen = useRef(false)
   useEffect(() => {
     if (!Object.values(browse.pages).some(page => page.works.length)) return
@@ -129,7 +130,13 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
     for (const item of positioned) if (item.y + item.height > viewport.scroll && item.y < viewport.scroll + viewport.height) entrance.current.add(item.work.id)
     firstScreen.current = true
   }
+  const windowKeys = Object.keys(pages).sort().join(',')
+  const windowRevision = Math.max(-1, ...Object.values(pages).map(page => page.revision))
+  // Only replacement data for the same resident window can announce arrivals.
+  // Loading an evicted page is navigation, even when its works still carry NEW.
+  const revisedWindow = windowKeys !== '' && windowKeys === previousWindow.current.keys && windowRevision > previousWindow.current.revision
   useLayoutEffect(() => {
+    previousWindow.current = { keys: windowKeys, revision: windowRevision }
     const ids = new Set(positioned.map(item => item.work.id))
     for (const id of arrivals.current) if (!ids.has(id)) arrivals.current.delete(id)
     for (const item of positioned) {
@@ -191,11 +198,12 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
       if (e.key === 'g' || e.key === 'G') { e.preventDefault(); moveFocus(e.key === 'g' ? 0 : total - 1) }
     }}>
       {browse.queryError && <div className="error-banner" role="alert"><span>{browse.queryError}</span><button onClick={() => session.retry()}>Try again</button></div>}
-      {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
+      {!browse.queryError && !Object.keys(pages).length && <div className="empty" role="status"><p>Loading works…</p></div>}
+      {!browse.queryError && Object.keys(pages).length > 0 && total === 0 && <div className="empty" role="status"><p>{deck.count === 0 ? 'No works indexed yet.' : 'No works match these filters.'}</p><small>{deck.count === 0 ? 'Open Activity to check collection progress.' : 'Change the R-18 or Keep filter to see more.'}</small></div>}
       <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks) + GUTTER - GAP) }}>
         {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height, capped }) => {
           const deal = dealing && entrance.current.has(work.id)
-          const arrival = !dealing && work.isNew && !resident.current.has(work.id) && !arrivals.current.has(work.id) && y + height > viewport.scroll && y < viewport.scroll + viewport.height
+          const arrival = revisedWindow && !dealing && work.isNew && !resident.current.has(work.id) && !arrivals.current.has(work.id) && y + height > viewport.scroll && y < viewport.scroll + viewport.height
           if (arrival) arrivals.current.add(work.id)
           return <motion.article
           key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} className={'art-card' + (dragging === work.id ? ' is-dragging' : '') + (dropTarget === work.id ? ' is-drop-target' : '')} data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
@@ -210,7 +218,7 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
           <button className="art-open" data-index={index} data-work={work.id} tabIndex={index === focused ? 0 : -1}
             onFocus={() => session.focusWork(work, index)} onClick={e => open(work, index, e.currentTarget.getBoundingClientRect())}
             aria-label={work.title + ' by ' + work.artist}>
-            <Image id={work.id} title={work.title} />
+            <Image id={work.id} title={work.title} retry={false} />
           </button>
           {work.isNew && <span className="new-marker">New</span>}
           {work.pages > 1 && <span className="page-badge">{work.pages} pages</span>}
