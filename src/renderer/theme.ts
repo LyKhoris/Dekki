@@ -16,14 +16,19 @@ function palette(value: string | null): Palette | null {
   return [mix(colors[0], [0, 0, 0], .65), colors[0], mix(colors[0], [255, 255, 255], .18)]
 }
 
-function visiblePalettes(selector: string): Palette[] {
+function visiblePalettes(selector: string, limit = 12): Palette[] {
   const result: Palette[] = []
   for (const node of document.querySelectorAll<HTMLElement>(selector)) {
+    // Mounted virtual rows and failed/loading covers are not visible artwork.
+    const image = node.querySelector<HTMLImageElement>('img')
+    if (!image?.complete || !image.naturalWidth) continue
     const rect = node.getBoundingClientRect()
+    const clip = node.closest('.grid-scroll,.deck-row')?.getBoundingClientRect()
     if (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) continue
+    if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom || rect.right <= clip.left || rect.left >= clip.right)) continue
     const swatches = palette(node.dataset.palette || null)
     if (swatches) result.push(swatches)
-    if (result.length === 12) break
+    if (result.length === limit) break
   }
   return result
 }
@@ -32,18 +37,22 @@ export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Dec
   const [style, setStyle] = useState<CSSProperties>({})
   const [scrolling, setScrolling] = useState(false)
   const previousView = useRef<string | null>(null)
+  const view = work ? `work:${work.id}` : deck ? `deck:${deck.id}` : 'home'
   useEffect(() => {
+    setScrolling(false)
     let timer: ReturnType<typeof setTimeout> | undefined
     const scroll = () => { setScrolling(true); clearTimeout(timer); timer = setTimeout(() => setScrolling(false), 250) }
     document.addEventListener('scroll', scroll, true)
     return () => { clearTimeout(timer); document.removeEventListener('scroll', scroll, true) }
-  }, [])
+  }, [view])
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const paint = () => {
-      const anchor = palette(work?.palette || deck?.palette || (low ? decks.find(d => d.palette)?.palette : null) || null)
-      const visible = work ? [] : visiblePalettes(deck ? '.art-card[data-palette]' : '.deck-tile[data-palette]')
-      const samples = low ? (anchor ? [anchor] : visible.slice(0, 1)) : visible
+      const visible = work ? [] : visiblePalettes(deck ? '.art-card[data-palette]' : '.deck-tile[data-palette]', low ? 1 : 12)
+      // Cover anchoring belongs to an art-bearing Deck. Home must never borrow
+      // an offscreen cover, and empty/failed grids return to the neutral base.
+      const anchor = palette(work?.palette || (visible.length ? deck?.palette : null) || null)
+      const samples = low && anchor ? [anchor] : visible
       let blended: Palette | null = samples.length ? [0, 1, 2].map(i =>
         [0, 1, 2].map(channel => samples.reduce((sum, sample) => sum + sample[i][channel], 0) / samples.length) as Color
       ) as Palette : anchor
@@ -59,7 +68,6 @@ export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Dec
       clearTimeout(timer)
       timer = setTimeout(paint, 250)
     }
-    const view = work ? `work:${work.id}` : deck ? `deck:${deck.id}` : 'home'
     const enteringView = previousView.current !== view
     previousView.current = view
     // Only a change of view needs an immediate anchor. Paging, palette arrivals
@@ -70,7 +78,20 @@ export function useArtworkTheme(deck: Deck | null, work: Work | null, decks: Dec
     // Low effects deliberately keeps its cover tint static while scrolling.
     document.addEventListener('scroll', settle, true)
     window.addEventListener('resize', settle)
-    return () => { clearTimeout(timer); document.removeEventListener('scroll', settle, true); window.removeEventListener('resize', settle) }
-  }, [deck?.id, deck?.palette, work?.id, work?.palette, decks, content, low])
+    // Image readiness does not change Deck/page identity. Capture these
+    // non-bubbling events so newly loaded or failed art is sampled on settle.
+    const imageChanged = (event: Event) => {
+      if (event.target instanceof HTMLImageElement && event.target.closest('.art-card,.deck-tile')) settle()
+    }
+    document.addEventListener('load', imageChanged, true)
+    document.addEventListener('error', imageChanged, true)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('scroll', settle, true)
+      window.removeEventListener('resize', settle)
+      document.removeEventListener('load', imageChanged, true)
+      document.removeEventListener('error', imageChanged, true)
+    }
+  }, [deck?.id, deck?.palette, work?.id, work?.palette, decks, content, low, view])
   return { style, scrolling }
 }
