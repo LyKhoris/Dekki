@@ -1,3 +1,25 @@
-/* The explicit motion preference also applies to CSS-only decoration. */
-.reduced-motion,.reduced-motion *,.reduced-motion *::before,.reduced-motion *::after{animation:none!important;scroll-behavior:auto!important;transition-duration:.08s!important}
+/* Motion owns card travel; CSS owns material fades. Performance/low-effects
+   mode intentionally does not opt into these accessibility rules. */
+.zoom-outgoing { pointer-events: none; }
+.reduced-motion,.reduced-motion *,.reduced-motion *::before,.reduced-motion *::after {
+  animation: none !important;
+  scroll-behavior: auto !important;
+  transition-duration: .08s !important;
+}
+:is(.low-effects,.reduced-motion) .viewer[data-frame="print"] :is(.viewer-close,.viewer-prev,.viewer-next,.zoom-tools) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* The media query also covers CSS before React receives a live OS change. */
+@media (prefers-reduced-motion: reduce) {
+  *,*::before,*::after {
+    animation: none !important;
+    scroll-behavior: auto !important;
+    transition-duration: .08s !important;
+  }
+  .viewer[data-frame="print"] :is(.viewer-close,.viewer-prev,.viewer-next,.zoom-tools) {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
 

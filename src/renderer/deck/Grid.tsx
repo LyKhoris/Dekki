@@ -17,13 +17,18 @@ interface Positioned { work: Work; index: number; x: number; y: number; width: n
 
 export function Grid({ deck, browse, session, run, open, reduced, completion, entryRect }: { deck: Deck; browse: BrowseState; session: BrowseSession; run: Run; open: (work: Work, index: number, rect: DOMRect) => void; reduced: boolean; completion: boolean; entryRect: DOMRect | null }) {
   const container = useRef<HTMLDivElement>(null)
-  const [viewport, setViewport] = useState({ width: 1200, height: 800, scroll: 0 })
+  const [viewport, setViewport] = useState({ width: window.innerWidth, height: window.innerHeight, scroll: 0 })
   const [context, setContext] = useState<{ work: Work; index: number } | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const closeContext = useCallback(() => setContext(null), [])
   const [dealing, setDealing] = useState(true)
   const entrance = useRef(new Set<string>())
+  const dealt = useRef(new Set<string>())
+  // Keep only resident-page identities. Scrolling/remounting a NEW card is not
+  // an arrival; a newly observed work gets a pop only if it is already visible.
+  const resident = useRef(new Set<string>())
+  const arrivals = useRef(new Set<string>())
   const firstScreen = useRef(false)
   useEffect(() => {
     if (!Object.values(browse.pages).some(page => page.works.length)) return
@@ -121,9 +126,17 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
     session.anchorApplied()
   }, [browse.pages, browse.scrollAnchor, session])
   if (!firstScreen.current && positioned.length) {
-    for (const item of positioned) if (item.y < viewport.height) entrance.current.add(item.work.id)
+    for (const item of positioned) if (item.y + item.height > viewport.scroll && item.y < viewport.scroll + viewport.height) entrance.current.add(item.work.id)
     firstScreen.current = true
   }
+  useLayoutEffect(() => {
+    const ids = new Set(positioned.map(item => item.work.id))
+    for (const id of arrivals.current) if (!ids.has(id)) arrivals.current.delete(id)
+    for (const item of positioned) {
+      if (entrance.current.has(item.work.id) && item.y + item.height > viewport.scroll - viewport.height && item.y < viewport.scroll + viewport.height * 2) dealt.current.add(item.work.id)
+    }
+    resident.current = ids
+  })
   const moveFocus = (index: number) => {
     if (!total) return
     const next = Math.max(0, Math.min(total - 1, index))
@@ -158,7 +171,7 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
   }
   return <>
     {dealing && entryRect && deck.cover && <motion.div className="deck-lift" style={{ left: entryRect.left, top: entryRect.top, width: entryRect.width, height: entryRect.height }} initial={{ opacity: .8 }} animate={{ opacity: 0, y: reduced ? 0 : -28, scale: reduced ? 1 : 1.08 }} transition={{ duration: .55 }} aria-hidden="true"><Image id={deck.cover} /></motion.div>}
-    <div className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => session.setFocusOwner(true)} onKeyDown={e => {
+    <motion.div layoutScroll className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => session.setFocusOwner(true)} onKeyDown={e => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault()
@@ -180,10 +193,14 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
       {browse.queryError && <div className="error-banner" role="alert"><span>{browse.queryError}</span><button onClick={() => session.retry()}>Try again</button></div>}
       {!browse.queryError && total === 0 && <div className="empty"><p>No works match these filters.</p><small>Change the R-18 or Keep filter to see more.</small></div>}
       <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks) + GUTTER - GAP) }}>
-        {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height, capped }) => <motion.article
+        {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height, capped }) => {
+          const deal = dealing && entrance.current.has(work.id)
+          const arrival = !dealing && work.isNew && !resident.current.has(work.id) && !arrivals.current.has(work.id) && y + height > viewport.scroll && y < viewport.scroll + viewport.height
+          if (arrival) arrivals.current.add(work.id)
+          return <motion.article
           key={work.id} layout={reduced ? false : "position"} whileHover={{ y: reduced ? 0 : -3, scale: reduced ? 1 : 1.01, transition: { duration: .12 } }} className={'art-card' + (dragging === work.id ? ' is-dragging' : '') + (dropTarget === work.id ? ' is-drop-target' : '')} data-palette={work.palette || undefined} style={{ position: 'absolute', left: x, top: y, width, height }}
-          initial={dealing && entrance.current.has(work.id) ? { opacity: 0, y: reduced ? 0 : 50, scale: reduced ? 1 : .94 } : work.isNew ? { opacity: 0, scale: reduced ? 1 : .97 } : false} animate={completion ? { opacity: [1, .94, 1], y: reduced ? 0 : [0, -3, 0], scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
-          transition={completion ? { duration: .7, delay: Math.min(index % PAGE * .025, .3) } : { type: 'spring', stiffness: 320, damping: 24, delay: dealing && entrance.current.has(work.id) ? Math.min(index * .035, .35) : 0, layout: { type: 'spring', stiffness: 180, damping: 28 } }}
+          initial={deal && !dealt.current.has(work.id) ? { opacity: .2, y: reduced ? 0 : 50, scale: reduced ? 1 : .94 } : arrival ? { opacity: .45, y: reduced ? 0 : 12, scale: reduced ? 1 : .98 } : false} animate={completion ? { opacity: [1, .94, 1], y: reduced ? 0 : [0, -3, 0], scale: 1 } : { opacity: 1, y: 0, scale: 1 }}
+          transition={reduced ? { duration: .12 } : completion ? { duration: .7, delay: Math.min(index % PAGE * .025, .3) } : { type: 'spring', stiffness: 320, damping: 24, delay: deal ? Math.min(index * .035, .28) : 0, layout: { type: 'spring', stiffness: 180, damping: 28 } }}
           draggable
           onDragStartCapture={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/dekki-work', work.id); setDragging(work.id) }}
           onDragEnd={() => { setDragging(null); setDropTarget(null) }}
@@ -199,9 +216,9 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
           {work.pages > 1 && <span className="page-badge">{work.pages} pages</span>}
           {capped && <span className="tall-badge">Tall</span>}
           <div className="card-hover"><span>{work.bookmarks.toLocaleString()} bookmarks</span><Actions work={work} run={run} /></div>
-        </motion.article>)}
+        </motion.article>})}
       </div>
-    </div>
+    </motion.div>
     {context && <Overlay title="Artwork actions" close={closeContext}><p>{context.work.title}</p><Actions work={context.work} run={run} /><div className="button-row"><button onClick={() => { void reorder(context.work, context.index, -1); closeContext() }}>Move earlier</button><button onClick={() => { void reorder(context.work, context.index, 1); closeContext() }}>Move later</button></div></Overlay>}
   </>
 }
