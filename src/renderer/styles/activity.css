@@ -40,3 +40,7 @@
 @media(max-width:650px){.edge-back{left:16px;top:16px}.edge-window{right:12px;top:12px}.edge-browse{left:16px;bottom:16px}
 .activity-panel{padding:22px 22px 12px}
 .activity-list>section{gap:0 16px}.activity-side{gap:7px}.activity-status{max-width:120px;white-space:normal;text-align:right}}
+
+/* Remote reasons can include long paths or identifiers without spaces. */
+.activity-list :is(.activity-reason,.activity-retry) { min-width: 0; overflow-wrap: anywhere; }
+.activity-deck > span { min-width: 0; }

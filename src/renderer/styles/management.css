@@ -48,3 +48,8 @@
 .cover-pages>button[aria-disabled=true]:hover{background:#ffffff09}
 .cover-pages>span{font-size:11px;color:#999}
 @media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:22px 20px 18px}}
+
+.management-error { min-width: 0; overflow-wrap: anywhere; }
+.management-error > span { min-width: 0; }
+.deck-management-panel .management-note { overflow-wrap: anywhere; }
+.cover-choice > span:not(.unavailable) { font-size: 12px; line-height: 1.4; }

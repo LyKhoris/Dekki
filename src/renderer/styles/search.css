@@ -74,3 +74,6 @@
   .search .search-submit .primary{order:1;justify-content:center}
   .suggestion{grid-template-columns:minmax(0,1fr) auto;gap:12px}
 }
+
+.search-error, .suggestion-status { min-width: 0; overflow-wrap: anywhere; }
+.search-error > span { min-width: 0; }
