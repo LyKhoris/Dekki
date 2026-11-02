@@ -18,8 +18,8 @@ import { Viewer } from './viewer/Viewer'
 import { Search } from './overlays/Search'
 import { Settings } from './overlays/Settings'
 import { Activity } from './overlays/Activity'
-import { Help } from './overlays/Help'
-import { Palette } from './overlays/Palette'
+import { Help, COMMAND_KEYS } from './overlays/Help'
+import { Palette, type Command } from './overlays/Palette'
 import { AuthPrompt, LoginErrorPrompt, SearchSignedOut } from './overlays/Prompts'
 import type { Run, VisitAnnouncement } from './types'
 
@@ -153,8 +153,12 @@ function App() {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || management) return
       const typing = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement || (e.target as HTMLElement)?.isContentEditable
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setOverlay('palette'); return }
-      if (typing || overlay) return
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.isComposing && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (overlay !== 'palette') { setPaletteText(''); setOverlay('palette') }
+        return
+      }
+      if (typing || overlay || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === '/') { e.preventDefault(); if (signedIn) setOverlay('search'); return }
       if (e.key === '?') { e.preventDefault(); setOverlay('help'); return }
       if (selected) return
@@ -165,20 +169,21 @@ function App() {
   }, [overlay, selected, session, signedIn, management])
   const filter = (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => { if (deck) void run({ op: 'filters', deck: deck.id, sort: deck.sort, adult: deck.adult, kept: deck.kept, ...value }) }
   const actionWork = selected?.work || browse.focusedWork
-  const commands = [
-    ...(signedIn ? [{ label: 'Build a new Deck', action: () => setOverlay('search') }] : []),
-    { label: 'Go Home', action: () => { setOverlay(null); session.home() } },
-    { label: 'Settings & Pixiv sign-in', action: () => setOverlay('settings') },
-    { label: 'Activity', action: () => setOverlay('activity') },
-    { label: 'Keyboard shortcuts', action: () => setOverlay('help') },
-    ...browse.decks.map(d => ({ label: 'Open ' + d.name, action: () => open(d.id) })),
-    ...(actionWork ? [
-      { label: actionWork.kept ? 'Unkeep artwork' : 'Keep artwork', action: () => { void run({ op: 'keep', work: actionWork.id, value: !actionWork.kept }); setOverlay(null) } },
-      ...(['external', 'copy', 'save'] as const).map((op, i) => ({
-        label: ['Open artwork on Pixiv', 'Copy artwork link', 'Save original artwork'][i],
-        action: () => { void (op === 'save' ? run({ op: 'save', work: actionWork.id, page: selected?.page || 0 }) : run({ op, work: actionWork.id })); setOverlay(null) }
-      }))
-    ] : [])
+  const commands: Command[] = [
+    { id: 'new', group: 'Navigation', label: 'Build a new Deck', keywords: 'search tags create add', shortcut: COMMAND_KEYS.search, unavailable: signedIn ? undefined : 'Sign in through Settings first', action: () => setOverlay('search') },
+    { id: 'home', group: 'Navigation', label: 'Go Home', keywords: 'library back', shortcut: COMMAND_KEYS.home, action: () => { setOverlay(null); session.home() } },
+    { id: 'settings', group: 'Navigation', label: 'Settings & Pixiv sign-in', keywords: 'preferences account login cache effects', action: () => setOverlay('settings') },
+    { id: 'activity', group: 'Navigation', label: 'Activity', keywords: 'indexing progress pause resume retry status', action: () => setOverlay('activity') },
+    { id: 'help', group: 'Navigation', label: 'Keyboard shortcuts', keywords: 'help keys guide', shortcut: COMMAND_KEYS.help, action: () => setOverlay('help') },
+    ...browse.decks.map(d => ({ id: 'deck-' + d.id, group: 'Decks' as const, label: 'Open ' + d.name, keywords: d.tags.join(' '), action: () => open(d.id) })),
+    { id: 'keep', group: 'Artwork', label: actionWork?.kept ? 'Unkeep artwork' : 'Keep artwork', keywords: 'favorite star', unavailable: actionWork ? undefined : 'Focus a card or open artwork first', action: () => { if (actionWork) void run({ op: 'keep', work: actionWork.id, value: !actionWork.kept }); setOverlay(null) } },
+    ...(['external', 'copy', 'save'] as const).map((op, i) => ({
+      id: op, group: 'Artwork' as const,
+      label: ['Open artwork on Pixiv', 'Copy artwork link', 'Save original artwork'][i],
+      keywords: ['browser website', 'clipboard url', 'download file'][i],
+      unavailable: actionWork ? undefined : 'Focus a card or open artwork first',
+      action: () => { if (actionWork) void (op === 'save' ? run({ op: 'save', work: actionWork.id, page: selected?.page || 0 }) : run({ op, work: actionWork.id })); setOverlay(null) }
+    }))
   ]
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'} transition={{ type: 'spring', stiffness: 350, damping: 28 }}>
     <main className={[low ? 'low-effects' : '', reduced ? 'reduced-motion' : '', theme.scrolling ? 'scrolling' : '', completion ? 'completion-bloom' : ''].filter(Boolean).join(' ')} style={theme.style} onPointerMove={e => {
