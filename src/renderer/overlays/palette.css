@@ -23,3 +23,12 @@
 .shortcut-guide .shortcuts kbd { flex: 0 0 145px; color: #c4c4c4; }
 .shortcut-guide .shortcuts span { text-align: end; overflow-wrap: anywhere; }
 @media (max-width: 520px) { .palette-shortcut { max-width: 90px; text-align: end; } .shortcut-guide .shortcuts > div { flex-direction: column; gap: 6px; } .shortcut-guide .shortcuts kbd { flex-basis: auto; } .shortcut-guide .shortcuts span { text-align: start; } }
+
+/* Keep the query and hints reachable in short desktop windows. Only results
+   scroll; the outer panel no longer competes with that scroll container. */
+.panel:has(> .command-palette) { display: flex; flex-direction: column; overflow: hidden; }
+.panel:has(> .command-palette) > header { flex-shrink: 0; }
+.command-palette { display: flex; flex-direction: column; min-height: 0; }
+.command-palette > input, .palette-hint { flex-shrink: 0; }
+.palette-results { min-height: 0; }
+.shortcut-guide .shortcuts span { min-width: 0; }

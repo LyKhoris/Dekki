@@ -52,7 +52,8 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
   // Fixed print gutters: the plates and the tool row sit in the margin, never on
   // the art, and the print keeps a stable edge for cards to pass through.
   const gutter = Math.min(112, Math.max(64, Math.round(window.innerWidth * .06)))
-  const gutterY = Math.min(76, Math.max(60, Math.round(window.innerHeight * .048)))
+  // Reserve the tool row, its 14px print gap and a visible focus-ring margin.
+  const gutterY = 76
   const width = Math.min(window.innerWidth - gutter * 2, Math.max(160, window.innerHeight - gutterY * 2) * ratio, 1800)
   const height = width / ratio
   const compact = height < 420 || width < 460
