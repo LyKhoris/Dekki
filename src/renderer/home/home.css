@@ -1,0 +1,151 @@
+/* Home refinements. Selectors are scoped under .home so they hold over the
+   shared shell rules regardless of which stylesheet the bundler emits last. */
+
+/* The add tile is an empty card slot, not a loading skeleton: a static
+   hairline frame, a drawn plus, and a label that is present at rest. */
+.home .add-tile{
+  animation:none;
+  border-color:transparent;
+  background:linear-gradient(148deg,
+    color-mix(in srgb,var(--art-deep) 20%,#151515) 0%,
+    color-mix(in srgb,var(--art-mid) 22%,#252525) 54%,
+    color-mix(in srgb,var(--art-deep) 16%,#131313) 100%);
+  background-size:auto;
+  box-shadow:0 14px 38px #0005,inset 0 0 0 1px #ffffff10;
+}
+.home .add-tile::after{
+  content:"";
+  position:absolute;
+  inset:13px;
+  border-radius:11px;
+  border:1px solid color-mix(in srgb,var(--art-accent) 14%,#ffffff0f);
+  transition:border-color .2s ease;
+}
+.home .add-slot{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:15px;
+  transition:transform .2s ease;
+}
+.home .add-glyph{
+  display:grid;
+  place-items:center;
+  width:44px;
+  height:44px;
+  border-radius:50%;
+  border:1px solid color-mix(in srgb,var(--art-accent) 14%,#ffffff24);
+  background:#ffffff06;
+  color:#d0d0d0;
+  transition:border-color .2s ease,background .2s ease,color .2s ease;
+}
+.home .add-glyph svg{width:18px;height:18px}
+.home .add-label{
+  font-size:12px;
+  font-weight:450;
+  letter-spacing:.015em;
+  color:#a8a8a8;
+  transition:color .2s ease;
+}
+.home .add-tile:hover .add-glyph,
+.home .add-tile:focus-visible .add-glyph{
+  color:#fff;
+  border-color:#ffffff52;
+  background:#ffffff0e;
+}
+.home .add-tile:hover .add-label,
+.home .add-tile:focus-visible .add-label{color:#f0f0f0}
+.home .add-tile:hover::after,
+.home .add-tile:focus-visible::after{
+  border-color:color-mix(in srgb,var(--art-accent) 30%,#ffffff2e);
+}
+
+/* With no Decks the add card is the only object: it grows a little and the
+   first-Deck prompt sits beneath it as an invitation, not a status line. */
+.home-empty .add-tile{width:244px;height:360px}
+.home-empty .add-slot{gap:18px}
+.home-empty .add-glyph{width:52px;height:52px}
+.home-empty .add-glyph svg{width:20px;height:20px}
+.home-empty .add-label{font-size:13px;color:#b6b6b6}
+.home-empty .first-deck{
+  top:calc(50% + 208px);
+  left:50%;
+  translate:-50% 0;
+  width:max-content;
+  max-width:calc(100% - 48px);
+  color:color-mix(in srgb,var(--art-accent) 12%,#a9a9a9);
+  font-size:13.5px;
+  line-height:1.6;
+  text-wrap:balance;
+}
+
+/* The cover name is a hover/focus caption. Nearly opaque behind the text so
+   white type survives both a white and a near-black cover; the top edge fades
+   into the art. Three lines maximum. */
+.home .deck-caption{
+  inset:auto 0 0 0;
+  display:block;
+  padding:52px 16px 16px;
+  background:linear-gradient(to top,#000000dc 0,#000000cc 55%,#00000000 100%);
+  font-size:15px;
+  font-weight:500;
+  line-height:1.35;
+  letter-spacing:.01em;
+  text-align:left;
+  text-shadow:0 1px 2px #000a,0 1px 12px #0008;
+  opacity:0;
+  transform:translateY(3px);
+  transition:opacity .18s ease,transform .18s ease;
+}
+.home .deck-tile:hover .deck-caption,
+.home .deck-tile:focus-visible .deck-caption{opacity:1;transform:none}
+.home .caption-text{
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:3;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+  text-wrap:balance;
+}
+
+/* Unfinished Decks carry a quiet marker. Shape, not only brightness, tells the
+   states apart: filled+breathing = collecting, hollow = paused, ringed = held
+   back by rate limits. The accessible name still spells the state out. */
+.home .tile-status{
+  top:14px;
+  right:14px;
+  bottom:auto;
+  width:18px;
+  height:18px;
+  background:#111111d9;
+  box-shadow:0 0 0 1px #ffffff24,0 2px 8px #0007;
+}
+.home .tile-status .state-dot{width:6px;height:6px}
+.home .status-collecting .state-dot{
+  background:#f2f2f2;
+  box-shadow:0 0 8px #ffffff9c;
+  animation:home-collecting 2.6s ease-in-out infinite;
+}
+.home .status-paused .state-dot{
+  background:transparent;
+  box-shadow:inset 0 0 0 1.5px #cfcfcf;
+}
+.home .status-rate-limited .state-dot{
+  background:#e8e8e8;
+  box-shadow:0 0 0 1.5px #111111,0 0 0 3px #cfcfcf;
+}
+@keyframes home-collecting{0%,100%{opacity:1}50%{opacity:.45}}
+
+/* Keyboard focus draws a light ring outside the tile with a dark separation
+   layer, so it stays visible on any cover. The outline survives forced-colors. */
+.home .deck-tile:focus-visible{
+  outline:2px solid #ededed;
+  outline-offset:2px;
+  box-shadow:0 0 0 2px #0f0f0f,0 18px 48px #0008;
+}
+
+@media(max-width:850px){
+  .home-empty .add-tile{width:200px;height:295px}
+  .home-empty .first-deck{top:calc(50% + 172px);font-size:13px}
+  .home .deck-caption{padding:46px 14px 13px;font-size:14px}
+}
