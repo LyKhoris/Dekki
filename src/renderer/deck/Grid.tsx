@@ -179,13 +179,15 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
   return <>
     {dealing && entryRect && deck.cover && <motion.div className="deck-lift" style={{ left: entryRect.left, top: entryRect.top, width: entryRect.width, height: entryRect.height }} initial={{ opacity: .8 }} animate={{ opacity: 0, y: reduced ? 0 : -28, scale: reduced ? 1 : 1.08 }} transition={{ duration: .55 }} aria-hidden="true"><Image id={deck.cover} /></motion.div>}
     <motion.div layoutScroll className="grid-scroll" ref={container} tabIndex={0} aria-label={deck.name + ' artwork grid'} onFocus={() => session.setFocusOwner(true)} onKeyDown={e => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
+      if (e.defaultPrevented || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.ctrlKey || e.metaKey) return
+      if (e.target instanceof HTMLElement && (e.target.matches('input, textarea, select') || e.target.isContentEditable)) return
       if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault()
         const item = positioned.find(p => p.index === focused)
         if (item) void reorder(item.work, focused, e.key === 'ArrowLeft' ? -1 : 1)
         return
       }
+      if (e.altKey) return
       if (e.key === 'Enter' && e.target === e.currentTarget) {
         e.preventDefault()
         const item = positioned.find(p => p.index === focused)
