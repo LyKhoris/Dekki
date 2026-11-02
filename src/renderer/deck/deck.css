@@ -1,0 +1,122 @@
+/* Deck grid surface: card reveal, badges, focus ring and drag cues.
+   Imported by Grid.tsx. Selectors are scoped one level deeper than the shared
+   base rules so these win regardless of stylesheet injection order. */
+
+/* The whole card is draggable into a new Custom position; the cursor says so
+   without adding a handle or any always-on chrome. */
+.grid-scroll .art-card { cursor: grab; }
+.grid-scroll .art-card:active { cursor: grabbing; }
+/* Inherit the card cursor over the art instead of the button's pointer. */
+.grid-scroll .art-open { cursor: inherit; }
+/* Press feedback on the surface; the hover lift itself stays with Motion. */
+.grid-scroll .art-card:has(.art-open:active) { filter: brightness(.93); }
+
+/* Reveal scrim. Tuned so 11px text clears 4.5:1 over white art at the text
+   baseline while the top of the gradient stays invisible on the artwork. */
+.grid-scroll .card-hover {
+  padding: 48px 10px 10px;
+  gap: 6px;
+  background: linear-gradient(to top,
+    rgb(0 0 0 / .86) 0%,
+    rgb(0 0 0 / .78) 32%,
+    rgb(0 0 0 / .56) 62%,
+    transparent 100%);
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / .65);
+  pointer-events: none;
+  transition: opacity .16s ease;
+}
+.grid-scroll .card-hover > span {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .01em;
+}
+.grid-scroll .card-hover .actions {
+  gap: 2px;
+  pointer-events: none;
+}
+.grid-scroll .card-hover .icon {
+  padding: 7px;
+  border-radius: 8px;
+  color: #fff;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / .7));
+}
+.grid-scroll .card-hover .icon:hover { background: rgb(255 255 255 / .16); }
+.grid-scroll .card-hover .icon.selected svg { fill: #fff; }
+
+/* Hover and keyboard focus reveal the overlay; a card focused by pointer does
+   not, so an untouched Deck keeps its art. */
+.grid-scroll .art-card:focus-within .card-hover { opacity: 0; pointer-events: none; }
+.grid-scroll .art-card:focus-within:not(:hover):not(:has(:focus-visible)) {
+  box-shadow: 0 6px 14px #0004;
+  outline: none;
+}
+.grid-scroll .art-card:hover .card-hover,
+.grid-scroll .art-card:has(:focus-visible) .card-hover { opacity: 1; pointer-events: none; }
+/* Actions stay clickable; the scrim itself falls through to the artwork. */
+.grid-scroll .art-card:hover .card-hover .actions,
+.grid-scroll .art-card:has(:focus-visible) .card-hover .actions { pointer-events: auto; }
+
+/* Badges share one material and one reveal. At rest the art is untouched. */
+.grid-scroll :is(.new-marker, .page-badge, .tall-badge) {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 550;
+  line-height: 1;
+  letter-spacing: .01em;
+  color: #f2f2f2;
+  background: rgb(12 12 12 / .74);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .16), 0 1px 4px rgb(0 0 0 / .35);
+  opacity: 0;
+  transition: opacity .16s ease;
+  pointer-events: none;
+}
+.grid-scroll .new-marker { top: 8px; left: 8px; }
+.grid-scroll .page-badge { top: 8px; right: 8px; }
+/* The tall marker stays out of the action row so both can show together. */
+.grid-scroll .tall-badge { top: auto; right: auto; bottom: 8px; left: 8px; }
+.grid-scroll .art-card:hover :is(.new-marker, .page-badge, .tall-badge),
+.grid-scroll .art-card:has(:focus-visible) :is(.new-marker, .page-badge, .tall-badge) { opacity: 1; }
+
+/* Focus reads over any artwork: a white halo on the dark gutter, plus a
+   white-on-dark double edge inside the card so light art cannot swallow it. */
+.grid-scroll .art-card:has(.art-open:focus-visible) {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+  box-shadow: 0 10px 26px #0007;
+  z-index: 2;
+}
+.grid-scroll .art-card:has(.art-open:focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 5px rgb(0 0 0 / .5);
+}
+
+/* Drag state: the source recedes, the drop target holds a bright slot edge.
+   Filter, not opacity, because Motion owns the inline opacity. */
+.grid-scroll .art-card.is-dragging { filter: brightness(.58) saturate(.85); }
+.grid-scroll .art-card.is-dragging :is(.card-hover, .new-marker, .page-badge, .tall-badge) { opacity: 0; }
+.grid-scroll .art-card.is-drop-target {
+  outline: 2px solid rgb(255 255 255 / .85);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .18), 0 10px 26px #0007;
+}
+
+/* Deck tools: the Custom option explains the one gesture it adds. */
+.browse-tools .sort-label { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.browse-tools .sort-label small { font-size: 10px; line-height: 1.2; color: #9a9a9a; letter-spacing: .01em; }
+.browse-tools .browse-popover { width: 216px; }
+
+/* Status chip: keep the compact shape and read a touch larger. */
+button.status-chip { gap: 8px; padding: 8px 14px; font-size: 11px; font-weight: 500; letter-spacing: .01em; }
+button.status-chip > span { overflow: hidden; text-overflow: ellipsis; }
