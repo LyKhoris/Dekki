@@ -54,7 +54,7 @@ export function Palette({ text, setText, commands }: { text: string; setText: (v
   const active = available.find(command => command.id === selection) || available[0]
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }) }, [active?.id])
   return <div className="command-palette" onKeyDownCapture={e => {
-    if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.target !== input.current) return
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || e.target !== input.current) return
     if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
       e.preventDefault(); e.stopPropagation()
       const index = available.findIndex(command => command.id === active?.id)

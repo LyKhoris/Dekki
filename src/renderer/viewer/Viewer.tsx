@@ -69,7 +69,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
   useEffect(() => { card.current?.focus() }, [])
   useEffect(() => {
     const listener = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof Element && e.target.closest('.panel, input, textarea, select, [contenteditable="true"]'))) return
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || menu || e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof Element && e.target.closest('.panel, input, textarea, select, [contenteditable="true"]'))) return
       if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k', 'Escape'].includes(e.key)) e.preventDefault()
       if (['ArrowRight', 'l'].includes(e.key)) navigate(1)
       if (['ArrowLeft', 'h'].includes(e.key)) navigate(-1)
@@ -85,7 +85,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
     }
     window.addEventListener('keydown', listener)
     return () => window.removeEventListener('keydown', listener)
-  }, [navigate, turnPage, exit])
+  }, [navigate, turnPage, exit, menu])
 
   // Two rows of tags, then a count. The measurement runs before paint, so the
   // full list never flashes; the counter holds one slot of the second row.
