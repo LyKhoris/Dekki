@@ -7,7 +7,9 @@
 :is(.low-effects,.reduced-motion,.scrolling) :is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}
 .panel{position:relative;outline:none}
 :is(.panel,.signed-out) :is(.muted,small,.setting-copy>p,.storage-note,.text-button,.suggestion-status,.search-submit p){color:#b5b5b5}
-.edge-button:hover,.edge-button[aria-expanded=true]{background:color-mix(in srgb,var(--art-mid) 22%,#292929)}
+/* Interactive chrome keeps a dark floor on hover, including when the art
+   tint is transparent. Never fall back to the generic translucent button fill. */
+.edge-button:hover,.edge-button[aria-expanded=true],.status-chip:hover,.status-chip:focus-visible{background:linear-gradient(color-mix(in srgb,var(--art-mid) 22%,#292929),color-mix(in srgb,var(--art-mid) 22%,#292929)),#292929;color:#ededed}
 .art-card:hover,.art-card:focus-within{box-shadow:0 10px 24px #0007,0 0 24px color-mix(in srgb,var(--art-glow) 22%,transparent);outline:1px solid color-mix(in srgb,var(--art-accent) 25%,#ffffff18);z-index:2}
 .grid-scroll,.deck-row,.panel{scrollbar-color:color-mix(in srgb,var(--art-mid) 40%,#696969) transparent;scrollbar-width:thin}
 .add-tile{background:linear-gradient(120deg,color-mix(in srgb,var(--art-deep) 22%,#191919),color-mix(in srgb,var(--art-mid) 24%,#252525),color-mix(in srgb,var(--art-deep) 22%,#191919));background-size:250% 100%;border-color:var(--glass-edge)}
