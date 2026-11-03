@@ -230,3 +230,16 @@ Delete confirms removal of that Deck's index, jobs, order and visit history.
 “Also remove cached art” starts unchecked. Purging removes only exclusive,
 unprotected cache files; shared art, global Keeps, historical download protections
 and legacy storage survive. Without purging, cached files remain under normal LRU.
+
+## Owner refinement: original detail and Deck status
+
+Opening artwork loads its original file through the known-artwork image stream,
+with the thumbnail retained only as the progressive loading placeholder. Do not
+use Pixiv's resized large preview as the final Detail image. Original files keep
+the existing cache budget and bounded image-transfer queue.
+
+Deck status lives at the bottom right as an edge control. Reveal on proximity,
+keyboard focus and the browsing-controls scroll-up reveal; hide away from the
+edge and during Detail. Clicking still opens Activity. Finished remains reachable
+through the same control; routine status does not persist over the art. This
+supersedes the previous top-center status placement.

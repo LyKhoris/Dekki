@@ -15,7 +15,7 @@
 .deck-tile:hover,.deck-tile:focus-visible{box-shadow:0 18px 48px #0007,0 0 40px color-mix(in srgb,var(--art-glow) 18%,transparent)}
 .deck-lift{position:fixed;z-index:12;border-radius:16px;overflow:hidden;pointer-events:none;box-shadow:0 20px 60px #0008}
 .deck-lift img{width:100%;height:100%;object-fit:cover}
-.status-chip{position:fixed;top:22px;left:50%;translate:-50% 0;z-index:31;display:flex;align-items:center;gap:9px;min-height:34px;padding:8px 13px;border-radius:18px;font-size:11px;white-space:nowrap;max-width:calc(100% - 300px)}
+.status-chip{position:relative;display:flex;align-items:center;gap:9px;min-height:34px;padding:8px 13px;border-radius:18px;font-size:11px;white-space:nowrap;max-width:100%}
 .status-chip[hidden]{display:none}
 .state-dot{display:block;width:6px;height:6px;flex-shrink:0;border-radius:50%;background:color-mix(in srgb,var(--art-accent) 32%,#ddd);box-shadow:0 0 9px color-mix(in srgb,var(--art-glow) 30%,transparent)}
 .status-finished{color:#b5b5b5}.status-finished .state-dot{background:#999;box-shadow:none}
@@ -32,7 +32,7 @@
 .page-controls{border-radius:9px;border:1px solid #ffffff18;background:#101010a8;padding:0 5px}
 .completion-bloom .ambient{animation:completion-bloom 1.2s ease-in-out}
 @keyframes completion-bloom{0%,100%{opacity:1}40%{opacity:.6;filter:brightness(1.65)}}
-@media(max-width:650px){.status-chip{top:18px;max-width:calc(100% - 250px);padding:8px 10px;gap:6px}.auth-banner{flex-wrap:wrap;gap:8px}.zoom-tools{gap:6px}.labelled-actions .icon{font-size:10px;padding:7px 5px}.labelled-actions svg{width:15px;height:15px}}
+@media(max-width:650px){.status-chip{padding:8px 10px;gap:6px}.auth-banner{flex-wrap:wrap;gap:8px}.zoom-tools{gap:6px}.labelled-actions .icon{font-size:10px;padding:7px 5px}.labelled-actions svg{width:15px;height:15px}}
 @media(prefers-reduced-motion:reduce){:is(.edge-button,.window-controls,.browse-popover,.panel,.status-chip,.error-banner,.auth-banner,.toast,.zoom-tools,.signed-out,.deck-context-menu){backdrop-filter:none}}
 .deck-caption{inset:auto 0 0 0;align-items:flex-end;justify-content:flex-start;text-align:left;padding:16px;background:linear-gradient(to top,rgba(0,0,0,.84),rgba(0,0,0,.56) 38%,rgba(0,0,0,0) 74%);font-size:15px;font-weight:500;line-height:1.35;letter-spacing:.01em;text-shadow:0 1px 12px rgba(0,0,0,.55)}
 .viewer-close,.viewer-prev,.viewer-next{width:40px;height:40px;padding:0;color:#ededed;border-radius:12px;background:var(--glass-fill);border:1px solid var(--glass-edge);box-shadow:var(--glass-shadow);backdrop-filter:blur(10px)}

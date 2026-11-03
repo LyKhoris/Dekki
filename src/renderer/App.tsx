@@ -53,7 +53,7 @@ function App() {
   const [completion, setCompletion] = useState(false)
   const previousStatus = useRef<{ id: string; status: string } | null>(null)
   const authEpisode = useRef(false)
-  const [edges, setEdges] = useState({ back: false, window: false, browse: false, activity: false })
+  const [edges, setEdges] = useState({ back: false, window: false, browse: false, activity: false, status: false })
   const [peek, setPeek] = useState(false)
   const [paletteText, setPaletteText] = useState('')
   const [systemReduced, setSystemReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -124,7 +124,7 @@ function App() {
     void refresh()
     let peekTimer: ReturnType<typeof setTimeout> | undefined
     const reveal = () => { clearTimeout(peekTimer); setPeek(true); peekTimer = setTimeout(() => setPeek(false), 2200) }
-    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false, activity: false }) }
+    const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false, activity: false, status: false }) }
     document.addEventListener('dekki-hide', hide)
     document.addEventListener('dekki-reveal', reveal)
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -192,9 +192,9 @@ function App() {
   ]
   return <MotionConfig reducedMotion={reduced ? 'always' : 'never'} transition={{ type: 'spring', stiffness: 350, damping: 28 }}>
     <main className={[low ? 'low-effects' : '', reduced ? 'reduced-motion' : '', theme.scrolling ? 'scrolling' : '', completion ? 'completion-bloom' : ''].filter(Boolean).join(' ')} style={theme.style} onPointerMove={e => {
-      const next = { back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300, activity: !deck && e.clientY > window.innerHeight - 110 && Math.abs(e.clientX - window.innerWidth / 2) < 170 }
+      const next = { status: e.clientY > window.innerHeight - 110 && e.clientX > window.innerWidth - 230, back: e.clientY < 100 && e.clientX < 140, window: e.clientY < 80 && e.clientX > window.innerWidth - 190, browse: e.clientY > window.innerHeight - 110 && e.clientX < 300, activity: !deck && e.clientY > window.innerHeight - 110 && Math.abs(e.clientX - window.innerWidth / 2) < 170 }
       setEdges(old => Object.keys(next).every(k => next[k as keyof typeof next] === old[k as keyof typeof old]) ? old : next)
-    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false, activity: false })}>
+    }} onPointerLeave={() => setEdges({ back: false, window: false, browse: false, activity: false, status: false })}>
       <div className="ambient" aria-hidden="true" />
       <div className="window-drag" />
       <EdgeGroup edge="window" visible={edges.window} reduced={reduced}>
@@ -212,7 +212,7 @@ function App() {
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
       </> : canBrowse ? <DeckLibrary decks={browse.decks} managementId={management?.id ?? null} manage={manage} open={open} openAdd={() => signedIn ? setOverlay('search') : void signIn()} addLabel={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} reduced={reduced} />
         : <SignedOut signingIn={signingIn} signIn={() => void signIn()} openSettings={() => setOverlay('settings')} />}
-      {deck && <StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement?.deck === deck.id ? visitAnnouncement : null} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} />}
+      {deck && <EdgeGroup edge="status" visible={!selected && (edges.status || peek)} reduced={reduced}><StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement?.deck === deck.id ? visitAnnouncement : null} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} /></EdgeGroup>}
 
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>

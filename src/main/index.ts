@@ -273,10 +273,10 @@ else {
     protocol.handle('artwork', async request => {
       try {
         const u = new URL(request.url)
-        const match = /^\/(\d+)\/(thumb|full)\/(\d+)$/.exec(u.pathname)
+        const match = /^\/(\d+)\/(thumb|full|original)\/(\d+)$/.exec(u.pathname)
         if (u.hostname !== 'image' || !match || u.search || u.hash || Number(match[3]) > 10000) return new Response(null, { status: 400 })
         await ready
-        const path = await send({ type: 'image', work: match[1], kind: match[2] as 'thumb' | 'full', page: Number(match[3]) })
+        const path = await send({ type: 'image', work: match[1], kind: match[2] as 'thumb' | 'full' | 'original', page: Number(match[3]) })
         const response = await net.fetch(pathToFileURL(path).href)
         return new Response(response.body, { headers: { 'Content-Type': response.headers.get('Content-Type') || 'application/octet-stream', 'Cache-Control': 'no-store' } })
       } catch { return new Response(null, { status: 404 }) }

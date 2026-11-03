@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 
-export function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse' | 'activity'; reduced: boolean; children: ReactNode }) {
+export function EdgeGroup({ visible, hold = false, edge, reduced, children }: { visible: boolean; hold?: boolean; edge: 'back' | 'window' | 'browse' | 'activity' | 'status'; reduced: boolean; children: ReactNode }) {
   const [focused, setFocused] = useState(false)
   const shown = visible || hold || focused
-  const offset = edge === 'browse' || edge === 'activity' ? 36 : -36
+  const offset = edge === 'browse' || edge === 'activity' || edge === 'status' ? 36 : -36
   return <motion.div className={'edge-group edge-' + edge} initial={false} animate={shown ? 'shown' : 'hidden'}
     variants={{
       shown: { opacity: 1, y: 0, scale: 1, transition: reduced ? { duration: .12 } : { type: 'spring', stiffness: 420, damping: 24 } },

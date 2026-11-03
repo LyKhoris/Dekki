@@ -17,7 +17,7 @@ function PrintLayers({ work, page, image, settle }: { work: Work; page: number; 
   const full = image.status
   return <div className="zoom-layers">
     {thumb !== 'error' && <img key={'thumb:' + attempt} className={'zoom-thumb' + (thumb === 'ready' ? ' ready' : '')} src={art(work.id, 'thumb', page)} alt="" draggable={false} decoding="async" onLoad={() => setThumb('ready')} onError={() => setThumb('error')} />}
-    {full !== 'error' && <img key={image.identity} className={'zoom-full' + (full === 'loaded' ? ' ready' : '')} src={art(work.id, 'full', page)} alt="" draggable={false} decoding="async" onLoad={() => settle(image.identity, 'loaded')} onError={() => settle(image.identity, 'error')} />}
+    {full !== 'error' && <img key={image.identity} className={'zoom-full' + (full === 'loaded' ? ' ready' : '')} src={art(work.id, 'original', page)} alt="" draggable={false} decoding="async" onLoad={() => settle(image.identity, 'loaded')} onError={() => settle(image.identity, 'error')} />}
     {thumb !== 'ready' && full !== 'loaded' && <span className="zoom-pulse" aria-hidden="true" />}
     {thumb === 'error' && full !== 'loaded' && <div className="zoom-missing" role="group" aria-label={work.title + ' unavailable'}>
       <p>Artwork unavailable</p>
@@ -161,7 +161,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
             {shownTags.map((tag, index) => <li key={index + ':' + tag} className="zoom-tag" title={tag}>{tag}</li>)}
             {tagFit !== null && work.tags.length > tagFit && <li className="zoom-more" title={work.tags.length - tagFit + ' more tags'} aria-label={work.tags.length - tagFit + ' more tags'}>+{work.tags.length - tagFit}</li>}
           </ul>}
-          {image.status === 'error' && <p className="zoom-note" role="status">Full-resolution art could not load. <button onClick={() => session.retryImage()}>Retry</button></p>}
+          {image.status === 'error' && <p className="zoom-note" role="status">Original artwork could not load. <button onClick={() => session.retryImage()}>Retry</button></p>}
         </div>
       </motion.div>
       <div className="zoom-tools" style={{ top: Math.round((window.innerHeight + height) / 2 + 14) }}>
