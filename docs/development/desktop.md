@@ -33,6 +33,14 @@ arm64 job uses `macos-15`; x64 uses `macos-15-intel`, as listed in
 Building on another OS/CPU would not establish runtime compatibility. Pushes affecting the desktop
 implementation or workflow, and manual dispatch, run those native builds. Consult GitHub for the latest job/artifact results.
 
+Manual dispatch defaults to Actions artifacts. If artifact storage is unavailable,
+enable `upload_preview_assets` to attach the native packages directly to the
+existing `v<package version>` draft prerelease instead. Its target must be the
+full SHA of the dispatched commit, and the package version must be a preview.
+The upload fails for a published release, a different target or existing asset
+names; it never creates, publishes or overwrites a release. The native jobs have
+`contents: write` for this step, with `GH_TOKEN` supplied only to the upload step.
+
 Electron 45 supports Windows 10+, macOS 13 Ventura+, and supported modern Linux
 distributions, per its [platform README](https://github.com/electron/electron#platform-support).
 The initial Linux build baseline in CI is Ubuntu 24.04 x64. These are dependency

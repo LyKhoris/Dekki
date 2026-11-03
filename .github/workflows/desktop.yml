@@ -1,10 +1,17 @@
 name: Desktop packages
 on:
   workflow_dispatch:
+    inputs:
+      upload_preview_assets:
+        description: Upload native packages to the matching existing draft prerelease
+        type: boolean
+        default: false
   push:
     paths: ['src/**', 'scripts/**', 'tests/**', 'package*.json', 'electron.vite.config.ts', '.github/workflows/desktop.yml']
 jobs:
   build:
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +35,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -40,6 +49,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.upload_preview_assets) }}
         with:
           name: dekki-${{ matrix.os }}-${{ strategy.job-index }}
           path: |
@@ -47,3 +57,8 @@ jobs:
             release/*.deb
             release/*.exe
             release/*.dmg
+      - name: Upload packages to existing draft preview
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_preview_assets }}
+        run: node scripts/upload-preview-assets.cjs
+        env:
+          GH_TOKEN: ${{ github.token }}
