@@ -51,17 +51,17 @@ behavior; this does not perform login or install/uninstall journeys.
 ### Installing, launching and replacing packages
 
 Artifacts are written into `release/`. On a Linux Wayland desktop, use
-`chmod +x release/Dekki-0.1.0.AppImage`, then
-`./release/Dekki-0.1.0.AppImage`. A system without FUSE can extract with
-`./release/Dekki-0.1.0.AppImage --appimage-extract`, then launch
+`chmod +x release/Dekki-0.1.0-preview.1.AppImage`, then
+`./release/Dekki-0.1.0-preview.1.AppImage`. A system without FUSE can extract with
+`./release/Dekki-0.1.0-preview.1.AppImage --appimage-extract`, then launch
 `./squashfs-root/AppRun`. For the distro-native package, install with
-`sudo apt install ./release/dekki_0.1.0_amd64.deb` on Debian/Ubuntu and launch
+`sudo apt install ./release/dekki_0.1.0-preview.1_amd64.deb` on Debian/Ubuntu and launch
 Dekki from the desktop menu. For an unpacked build, run
 `./release/linux-unpacked/dekki`; direct launches also require native Wayland.
 Use a normal desktop session with its credential service and Chromium sandbox
 available. These commands do not certify a distro installation.
 
-On Windows, run `Dekki Setup 0.1.0.exe`, choose the installation location, and
+On Windows, run `Dekki Setup 0.1.0-preview.1.exe`, choose the installation location, and
 launch Dekki from the Start menu. On macOS, open the architecture-matching DMG,
 copy Dekki to Applications, and launch it there. Unsigned artifacts may encounter
 OS trust restrictions; signing/notarization requires the owner's release identity.
@@ -101,8 +101,9 @@ Vite/electron-vite and TypeScript implement the settled UI stack.
   The host validates arguments and the sending top-level frame. The renderer
   cannot choose SQL, filesystem paths, network destinations or external URLs.
 - Artwork uses a known-ID protocol. The host streams cache bytes separately
-  from control messages. Only thumbnail/full variants are renderer-addressable.
-  Original files are obtained internally for explicit download/save actions.
+  from control messages. Thumbnail, full and original variants are
+  renderer-addressable for known artwork only. Detail requests originals;
+  explicit saving also obtains original bytes.
 - OS credential protection uses asynchronous
   [safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
 Linux v10/unknown ciphertext formats fail closed on both storage and restoration; asynchronous protection is
@@ -159,11 +160,12 @@ No live pagination/date-boundary observation has been made for this rebuild.
 
 Image jobs persist independently of crawl checkpoints. Network transfers have
 three concurrent slots; sharp uses one worker and a small native cache. Thumbnails
-fit within 480×960, detail images within 2560×2560, preserving aspect. Original
-downloads preserve bytes. Compressed source files and input pixels have safety
-bounds. Detail is a progressively loaded display variant; the save action
-obtains the original. Palettes are computed from cached thumbnails once and
-stored with Works. Renderer artwork residency covers the visible grid and
+fit within 480×960, preserving aspect; the retained full display variant is bounded
+to 2560×2560. Detail progressively loads the original file after a thumbnail
+placeholder. Original transfers preserve bytes and have a 256 MiB source limit;
+transformed images have compressed-source and input-pixel safety bounds. The save
+action also obtains original bytes. Palettes are computed from cached thumbnails
+once and stored with Works. Renderer artwork residency covers the visible grid and
 overscan, not the entire Deck.
 
 The evictable image budget defaults to 2 GiB. Global Keep and existing explicit
