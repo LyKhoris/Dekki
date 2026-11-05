@@ -9,7 +9,7 @@ utility-process backend, SQLite library, protected Pixiv login flow, resumable
 date-window crawler, virtualized masonry, Keep/Custom order, progressive detail
 and original-file saving. It uses fresh storage and sign-in.
 
-[0.1.0-preview.1](docs/releases/0.1.0-preview.1.md) is the first unsigned early
+[0.1.0-preview.2](docs/releases/0.1.0-preview.2.md) is the current unsigned early
 preview. Native installation, recovery and performance verification remain open.
 
 ## Run from source

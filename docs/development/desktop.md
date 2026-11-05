@@ -70,17 +70,17 @@ behavior; this does not perform login or install/uninstall journeys.
 ### Installing, launching and replacing packages
 
 Artifacts are written into `release/`. On a Linux Wayland desktop, use
-`chmod +x release/Dekki-0.1.0-preview.1.AppImage`, then
-`./release/Dekki-0.1.0-preview.1.AppImage`. A system without FUSE can extract with
-`./release/Dekki-0.1.0-preview.1.AppImage --appimage-extract`, then launch
+`chmod +x release/Dekki-0.1.0-preview.2.AppImage`, then
+`./release/Dekki-0.1.0-preview.2.AppImage`. A system without FUSE can extract with
+`./release/Dekki-0.1.0-preview.2.AppImage --appimage-extract`, then launch
 `./squashfs-root/AppRun`. For the distro-native package, install with
-`sudo apt install ./release/dekki_0.1.0-preview.1_amd64.deb` on Debian/Ubuntu and launch
+`sudo apt install ./release/dekki_0.1.0-preview.2_amd64.deb` on Debian/Ubuntu and launch
 Dekki from the desktop menu. For an unpacked build, run
 `./release/linux-unpacked/dekki`; direct launches also require native Wayland.
 Use a normal desktop session with its credential service and Chromium sandbox
 available. These commands do not certify a distro installation.
 
-On Windows, run `Dekki Setup 0.1.0-preview.1.exe`, choose the installation location, and
+On Windows, run `Dekki Setup 0.1.0-preview.2.exe`, choose the installation location, and
 launch Dekki from the Start menu. On macOS, open the architecture-matching DMG,
 copy Dekki to Applications, and launch it there. Unsigned artifacts may encounter
 OS trust restrictions; signing/notarization requires the owner's release identity.
