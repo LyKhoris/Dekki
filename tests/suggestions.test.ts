@@ -35,6 +35,47 @@ test('suggest command returns actual illustration plus manga totals, zero and de
   ])
 })
 
+test('multiword translation lookup is one autocomplete phrase and returns canonical tags', async () => {
+  const words: string[] = []
+  const api = new Pixiv(async () => null, () => {}, {
+    fetch: async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/auth/token') return Response.json({ access_token: 'fake-access', refresh_token: 'fake-refresh', expires_in: 3600 })
+      words.push(url.searchParams.get('word')!)
+      assert.equal(new Headers(init?.headers).get('Accept-Language'), 'en-US')
+      return Response.json({ tags: [{ name: '異世界拷問姫', translated_name: 'Torture Princess' }] })
+    },
+    sleep: async () => {},
+  })
+  await api.authorize('fake-code', 'fake-verifier')
+  assert.deepEqual(await command({ op: 'suggest', text: '  torture  princess  ', counts: false }, { api }), [{ tag: '異世界拷問姫', translation: 'Torture Princess', count: null }])
+  assert.deepEqual(await command({ op: 'suggest', text: 'torture princess', counts: false }, { api }), [{ tag: '異世界拷問姫', translation: 'Torture Princess', count: null }])
+  assert.deepEqual(words, ['torture_princess'])
+})
+
+test('English suggestion labels survive count enrichment and missing translations stay optional', async () => {
+  const api = new Pixiv(async () => null, () => {}, {
+    fetch: async input => {
+      const url = new URL(String(input))
+      if (url.pathname === '/auth/token') return Response.json({ access_token: 'fake-access', refresh_token: 'fake-refresh', expires_in: 3600 })
+      if (url.pathname === '/v2/search/autocomplete') return Response.json({ tags: [
+        { name: '黒髪', translated_name: 'black hair' },
+        { name: 'original', translated_name: 'original' },
+        { name: 'unknown', translated_name: null },
+      ] })
+      return Response.json({ body: { illust: { total: 7 }, manga: { total: 3 } } })
+    },
+    sleep: async () => {},
+  })
+  await api.authorize('fake-code', 'fake-verifier')
+  const names = await command({ op: 'suggest', text: 'black hair', counts: false }, { api })
+  assert.deepEqual(names, [
+    { tag: 'original', count: null }, { tag: 'unknown', count: null },
+    { tag: '黒髪', translation: 'black hair', count: null },
+  ])
+  assert.deepEqual(await command({ op: 'suggest', text: 'black hair' }, { api }), names.map(s => ({ ...s, count: 10 })))
+})
+
 test('settled suggestions have a six-candidate request bound, count every candidate, and reuse cached real totals', async () => {
   const tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
   const totals = Object.fromEntries(tags.map(tag => [tag, { illust: { total: 2 }, manga: { total: 1 } }]))

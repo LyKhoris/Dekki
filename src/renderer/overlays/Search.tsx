@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon'
 const modifier = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 
 type Option =
-  | { id: string; kind: 'tag'; tag: string; count: number | null }
+  | { id: string; kind: 'tag'; tag: string; count: number | null; translation?: string }
   | { id: string; kind: 'typed'; tag: string }
   | { id: string; kind: 'deck'; deck: Deck }
   | { id: string; kind: 'recent'; tags: string[]; label: string }
@@ -84,12 +84,12 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
     if (combination.length === tags.length && combination.every(t => tags.includes(t))) return false
     return !query || recent.toLocaleLowerCase().includes(lower)
   })
-  const tagOptions: Option[] = []
+  const tagOptions: Extract<Option, { kind: 'tag' }>[] = []
   const seen = new Set<string>()
   for (const suggestion of suggestions) {
     if (tags.includes(suggestion.tag) || seen.has(suggestion.tag)) continue
     seen.add(suggestion.tag)
-    tagOptions.push({ id: key('tag', suggestion.tag), kind: 'tag', tag: suggestion.tag, count: suggestion.count })
+    tagOptions.push({ id: key('tag', suggestion.tag), kind: 'tag', ...suggestion })
   }
   const typedOption: Option | null = query && !/\s/.test(query) && !tags.includes(query) && !suggestions.some(s => s.tag === query)
     ? { id: 'typed', kind: 'typed', tag: query }
@@ -126,7 +126,11 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
 
   const addTyped = () => {
     if (!query) { setStatus('Type a tag first, then press Enter to add it.'); return }
-    if (/\s/.test(query)) { setStatus('Dekki tags can’t contain spaces. Pick a suggestion, or add one word at a time.'); return }
+    if (/\s/.test(query)) {
+      if (tagOptions.length === 1) add(tagOptions[0].tag)
+      else setStatus(phase !== 'idle' ? 'Looking up this tag. Choose a match below when it appears.' : tagOptions.length ? 'Choose a matching tag below to add this phrase as one tag.' : 'No matching Pixiv tags found. Try another name for this tag.')
+      return
+    }
     add(query)
   }
 
@@ -167,7 +171,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
       const className = ['suggestion', selected ? 'is-active' : ''].filter(Boolean).join(' ')
       return <button type="button" role="option" id={option.id} key={option.id} aria-selected={selected} tabIndex={-1} disabled={busy}
         className={className} onMouseEnter={() => setActiveId(option.id)} onMouseDown={e => e.preventDefault()} onClick={() => activate(option)}>
-        <span className="suggestion-name">{option.kind === 'deck' ? option.deck.name : option.kind === 'recent' ? option.label : option.tag}</span>
+        <span className="suggestion-name">{option.kind === 'deck' ? option.deck.name : option.kind === 'recent' ? option.label : option.tag}{option.kind === 'tag' && option.translation && <span className="suggestion-translation" lang="en">{option.translation}</span>}</span>
         {option.kind === 'tag'
           ? <span className={'suggestion-count' + (option.count === null ? ' is-unknown' : '')} title={option.count === null ? undefined : 'Pixiv’s public illustration and manga total. Restricted artwork may differ.'}>
             {option.count === null
@@ -218,7 +222,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
           aria-activedescendant={active >= 0 ? options[active].id : undefined} aria-describedby="tag-entry-help" />
       </div>
       <div className="search-submit">
-        <p id="tag-entry-help" className="search-hint">One Deck is one tag combination.<span><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> add · <kbd>{modifier}</kbd><kbd>↵</kbd> build</span></p>
+        <p id="tag-entry-help" className="search-hint">Search a name, then choose a tag. Spaces stay in your search.<span><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> add · <kbd>{modifier}</kbd><kbd>↵</kbd> build</span></p>
         <button type="button" onClick={() => void build()} disabled={busy || !tags.length} className="primary">
           {busy ? 'Starting…' : 'Build Deck'}<kbd aria-hidden="true">{modifier}↵</kbd>
         </button>
@@ -230,6 +234,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
         ? <p className="suggestion-status" role="status">{status}</p>
         : <span className="visually-hidden" role="status" aria-live="polite">{phase === 'counts' ? 'Counting artwork totals.' : ''}</span>}
     {!failure && !status && phase === 'tags' && !suggestions.length && <p className="suggestion-status" role="status">Looking up Pixiv tags…</p>}
+    {!failure && !status && !suggestionError && phase === 'idle' && /\s/.test(query) && !tagOptions.length && <p className="suggestion-status" role="status">No matching Pixiv tags found. Try another name for this tag.</p>}
     {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
 
     <div id="search-options" role="listbox" aria-label="Search suggestions" aria-busy={phase !== 'idle' || busy}>

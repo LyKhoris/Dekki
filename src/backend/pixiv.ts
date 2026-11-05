@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { callback } from '../shared/contract'
+import type { Suggestion } from '../shared/contract'
 
 // Public mobile protocol identifiers, not user credentials.
 // Protocol references: docs/development/auth.md (gallery-dl, checked 2026-10-21).
@@ -23,7 +24,7 @@ export class Pixiv {
   private restoring?: { generation: number; result: Promise<boolean> }
   private blockedUntil = 0
   private suggestionGeneration = 0
-  private suggestions = new Map<string, { names: string[]; expires: number }>()
+  private suggestions = new Map<string, { names: Omit<Suggestion, 'count'>[]; expires: number }>()
   private counts = new Map<string, { count: number | null; expires: number }>()
   session = 'Signed out'
   constructor(private vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null>, private changed: () => void, private io: ExternalIO = externalIO, private backoff?: { read: () => number; write: (until: number) => void }) {}
@@ -122,7 +123,7 @@ export class Pixiv {
     let response: Response
     try {
       response = await this.io.fetch((web ? 'https://www.pixiv.net' : 'https://app-api.pixiv.net') + path + '?' + new URLSearchParams(params), {
-        headers: web ? { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.pixiv.net/' } : { Authorization: 'Bearer ' + this.access, 'User-Agent': userAgent, 'App-OS': 'ios', 'App-OS-Version': '16.7.2', 'App-Version': '7.19.1' },
+        headers: web ? { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.pixiv.net/' } : { Authorization: 'Bearer ' + this.access, 'User-Agent': userAgent, 'Accept-Language': 'en-US', 'App-OS': 'ios', 'App-OS-Version': '16.7.2', 'App-Version': '7.19.1' },
         signal: AbortSignal.timeout(25_000)
       })
     } catch { throw new RemoteError('offline', 'Network unavailable. Indexing will retry automatically.') }
@@ -166,26 +167,37 @@ export class Pixiv {
     const valid = () => generation === this.suggestionGeneration
     // A settled query gets at most six aggregate summaries, never artwork pagination.
     // Superseded work is checked both before and after the shared request queue.
-    if (!text.trim()) return []
+    const lookup = text.trim().replace(/\s+/gu, '_')
+    if (!lookup) return []
     await this.io.sleep(300)
     if (!valid()) return []
-    const previous = this.suggestions.get(text)
+    const previous = this.suggestions.get(lookup)
     let names = previous && previous.expires > Date.now() ? previous.names : undefined
     if (!names) {
-      const data = await this.call('/v2/search/autocomplete', { word: text, merge_plain_keyword_results: 'true' }, valid)
+      // Pixiv's autocomplete uses underscores to look up multiword translations.
+      // Only this lookup changes; selected tags keep their canonical identity.
+      const data = await this.call('/v2/search/autocomplete', { word: lookup, merge_plain_keyword_results: 'true' }, valid)
       if (!valid() || !Array.isArray(data.tags)) return []
-      const candidates = [...new Set<string>(data.tags.filter((t: any) => typeof t.name === 'string' && t.name.trim()).map((t: any) => t.name))]
+      const candidates: Omit<Suggestion, 'count'>[] = []
+      const seen = new Set<string>()
+      for (const item of data.tags) {
+        if (typeof item?.name !== 'string' || !item.name.trim() || seen.has(item.name)) continue
+        seen.add(item.name)
+        const translation = typeof item.translated_name === 'string' ? item.translated_name.trim() : ''
+        candidates.push({ tag: item.name, ...(translation && translation !== item.name ? { translation } : {}) })
+      }
       // Preserve an exact/plain candidate if Pixiv supplies it, then retain mobile
       // relevance for the remaining slots. Counts determine the final display order.
-      const exact = candidates.find(tag => tag === text)
-      names = exact ? [exact, ...candidates.filter(tag => tag !== exact)].slice(0, 6) : candidates.slice(0, 6)
-      this.suggestions.delete(text)
-      this.suggestions.set(text, { names, expires: Date.now() + 60_000 })
+      const exact = candidates.find(candidate => candidate.tag === lookup)
+      names = exact ? [exact, ...candidates.filter(candidate => candidate !== exact)].slice(0, 6) : candidates.slice(0, 6)
+      this.suggestions.delete(lookup)
+      this.suggestions.set(lookup, { names, expires: Date.now() + 60_000 })
       while (this.suggestions.size > 32) this.suggestions.delete(this.suggestions.keys().next().value!)
     }
-    const results: { tag: string; count: number | null }[] = []
+    const results: Suggestion[] = []
     let sourceUnavailable = false
-    for (const tag of names) {
+    for (const candidate of names) {
+      const { tag } = candidate
       if (!valid()) return []
       const cached = this.counts.get(tag)
       let count = cached && cached.expires > Date.now() ? cached.count : null
@@ -209,7 +221,7 @@ export class Pixiv {
         this.counts.set(tag, { count, expires: Date.now() + (count === null ? 60_000 : 15 * 60_000) })
         while (this.counts.size > 256) this.counts.delete(this.counts.keys().next().value!)
       }
-      results.push({ tag, count })
+      results.push({ ...candidate, count })
     }
     return valid() ? results.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)) : []
   }

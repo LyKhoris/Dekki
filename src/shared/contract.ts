@@ -28,7 +28,7 @@ export interface Snapshot {
   revision: number; decks: Deck[]; preferences: Preferences; recents: string[]; session: string
 }
 export interface WorkPage { revision: number; total: number; offset: number; works: Work[] }
-export interface Suggestion { tag: string; count: number | null }
+export interface Suggestion { tag: string; count: number | null; translation?: string }
 export type Change = { revision: number } | { error: string } | { loginError: string }
 
 // Public mobile protocol identifier, not user credentials. Shared because the

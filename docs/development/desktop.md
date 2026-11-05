@@ -128,8 +128,12 @@ respects XDG_CACHE_HOME. Legacy namespaces are never opened or removed. A
 single-instance lock prevents competing database writers.
 
 Deck query identity sorts and deduplicates exact Unicode tag strings without
-case folding or Unicode normalization. Individual tags cannot contain whitespace:
-Pixiv uses whitespace as an AND separator. Metadata and memberships are shared
+case folding or Unicode normalization. Search input accepts multiword English
+translations as one lookup phrase, using underscores for mobile autocomplete.
+Suggestions retain Pixiv's original tag and show its English translation when
+available. Selecting a suggestion adds the canonical original tag, not separate
+words from its translation. Canonical tags sent to artwork search cannot contain
+whitespace: Pixiv uses whitespace as an AND separator. Metadata and memberships are shared
 by string Pixiv IDs. Page metadata, membership and cursor commit together.
 Keep is global. Custom positions are per Deck; new arrivals append. Entering a
 Deck advances the previous-visit cutoff once; NEW compares membership first-seen
