@@ -4,10 +4,16 @@
 .settings-panel>header h1{font-size:22px;font-weight:550;letter-spacing:-.035em}
 .settings-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:8px;margin-right:-5px}
 .settings-panel>header>.icon svg{width:18px;height:18px}
-.settings-panel :is(button,input,select):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
+.settings-panel :is(button,input,select,summary):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
 .settings-section{padding:0 0 14px}
 .settings-section+.settings-section{padding-top:16px;border-top:1px solid #ffffff0c}
 .settings-section>h2{font-size:11px;line-height:1.5;font-weight:500;color:#8f8f8f;text-transform:none;letter-spacing:.01em;margin:0 0 4px}
+.advanced-settings>summary{display:flex;align-items:center;gap:10px;min-height:36px;cursor:pointer;list-style:none;border-radius:4px;font-size:13px;font-weight:450;color:#bcbcbc}
+.advanced-settings>summary::-webkit-details-marker{display:none}
+.advanced-settings>summary::before{content:"";width:6px;height:6px;flex-shrink:0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
+.advanced-settings[open]>summary::before{transform:rotate(45deg)}
+.advanced-settings>summary:hover{color:#ededed}
+.advanced-settings[open]>summary{margin-bottom:4px}
 /* Label and description stack on the left; every control keeps one right edge. */
 .setting-row{display:grid;grid-template-columns:minmax(0,1fr) var(--control-width);gap:28px;align-items:center;min-height:58px;padding:9px 0}
 .setting-copy>label,.setting-label{display:block;font-size:13px;font-weight:450;line-height:1.5;color:#ededed}

@@ -77,13 +77,13 @@ export function Settings({ state, run }: { state: Snapshot; run: Run }) {
         <div className="setting-control"><input id="reduced-motion" className="setting-switch" type="checkbox" role="switch" checked={shown.reducedMotion} onChange={e => preference({ reducedMotion: e.target.checked })} /></div>
       </div>
     </section>
-    <section className="settings-section" aria-labelledby="storage-heading">
-      <h2 id="storage-heading">Storage</h2>
+    <details className="settings-section advanced-settings">
+      <summary>Advanced settings</summary>
       <div className="setting-row">
-        <div className="setting-copy"><label htmlFor="cache-size">Image cache</label><p>Older cached images are cleared to stay within this limit.</p></div>
+        <div className="setting-copy"><label htmlFor="cache-size">Image cache</label><p>How much space to use for saved images. Older images are cleared automatically.</p></div>
         <div className="setting-control"><div className="unit-input"><input id="cache-size" type="number" inputMode="decimal" min=".1" max="1024" step=".1" value={cacheInput} onChange={e => setCacheInput(e.target.value)} onBlur={commitCache} onKeyDown={e => { if (!e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && e.key === 'Enter') e.currentTarget.blur() }} /><span>GiB</span></div></div>
       </div>
       <p className="storage-note">Available cached images can be browsed offline. Kept artwork is protected from cache eviction, even above this limit. Uncached images still need a connection.</p>
-    </section>
+    </details>
   </div>
 }
