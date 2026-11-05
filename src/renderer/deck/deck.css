@@ -2,6 +2,11 @@
    Imported by Grid.tsx. Selectors are scoped one level deeper than the shared
    base rules so these win regardless of stylesheet injection order. */
 
+/* Keep the right artwork margin equal to every other gap, even on platforms
+   with space-reserving scrollbars. The scroll container retains native input. */
+main .grid-scroll { scrollbar-width: none; }
+.grid-scroll::-webkit-scrollbar { display: none; }
+
 /* The whole card is draggable into a new Custom position; the cursor says so
    without adding a handle or any always-on chrome. */
 .grid-scroll .art-card { cursor: grab; }

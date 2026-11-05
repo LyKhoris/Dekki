@@ -8,10 +8,8 @@ import { Overlay } from '../components/Overlay'
 import type { Run } from '../types'
 import './deck.css'
 
-// The outer frame is wider than the column gap so the art edge lines up with
-// the floating controls and never reads as clipped by the window.
-const GUTTER = 20
-const GAP = 16
+// One spacing value for the window edges and both axes between cards.
+const SPACING = 16
 
 interface Positioned { work: Work; index: number; x: number; y: number; width: number; height: number; capped: boolean }
 
@@ -40,11 +38,11 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
   const total = browse.total
   const focused = browse.focused.index
   const heights = useRef(new Map<number, number>())
-  const columns = Math.max(2, Math.floor(viewport.width / 250))
-  const cardWidth = (viewport.width - GUTTER * 2 - GAP * (columns - 1)) / columns
-  const estimate = Math.ceil(PAGE / columns) * (cardWidth * 1.25 + GAP)
+  const columns = Math.max(1, Math.floor((viewport.width - SPACING) / (250 + SPACING)))
+  const cardWidth = (viewport.width - SPACING * (columns + 1)) / columns
+  const estimate = Math.ceil(PAGE / columns) * (cardWidth * 1.25 + SPACING)
   const blockTop = (n: number) => {
-    let top = GUTTER + n * estimate
+    let top = SPACING + n * estimate
     for (const [key, value] of heights.current) if (key < n) top += value - estimate
     return top
   }
@@ -114,8 +112,8 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
       const height = Math.max(40, Math.min(natural, cap))
       // Mark the work only when the cap actually shrank it: the marker explains
       // the letterboxing instead of claiming a fixed ratio is "tall".
-      positioned.push({ work, index: n * PAGE + local, x: GUTTER + column * (cardWidth + GAP), y: top + columnHeights[column], width: cardWidth, height, capped: natural > cap })
-      columnHeights[column] += height + GAP
+      positioned.push({ work, index: n * PAGE + local, x: SPACING + column * (cardWidth + SPACING), y: top + columnHeights[column], width: cardWidth, height, capped: natural > cap })
+      columnHeights[column] += height + SPACING
     })
     heights.current.set(n, Math.max(...columnHeights))
   }
@@ -202,7 +200,7 @@ export function Grid({ deck, browse, session, run, open, reduced, completion, en
       {browse.queryError && <div className="error-banner" role="alert"><span>{browse.queryError}</span><button onClick={() => session.retry()}>Try again</button></div>}
       {!browse.queryError && !Object.keys(pages).length && <div className="empty" role="status"><p>Loading works…</p></div>}
       {!browse.queryError && Object.keys(pages).length > 0 && total === 0 && <div className="empty" role="status"><p>{deck.count === 0 ? 'No works indexed yet.' : 'No works match these filters.'}</p><small>{deck.count === 0 ? 'Open Activity to check collection progress.' : 'Change the R-18 or Keep filter to see more.'}</small></div>}
-      <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks) + GUTTER - GAP) }}>
+      <div className="masonry" style={{ height: Math.max(viewport.height, blockTop(blocks)) }}>
         {positioned.filter(p => p.y + p.height > viewport.scroll - viewport.height && p.y < viewport.scroll + viewport.height * 2).map(({ work, index, x, y, width, height, capped }) => {
           const deal = dealing && entrance.current.has(work.id)
           const arrival = revisedWindow && !dealing && work.isNew && !resident.current.has(work.id) && !arrivals.current.has(work.id) && y + height > viewport.scroll && y < viewport.scroll + viewport.height
