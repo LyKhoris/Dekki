@@ -30,16 +30,27 @@ The desktop workflow runs these on native OS/CPU runners and fails before
 installation if Node's platform/architecture differs from the target. The macOS
 arm64 job uses `macos-15`; x64 uses `macos-15-intel`, as listed in
 [GitHub's runner table](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job).
-Building on another OS/CPU would not establish runtime compatibility. Pushes affecting the desktop
-implementation or workflow, and manual dispatch, run those native builds. Consult GitHub for the latest job/artifact results.
+Building on another OS/CPU would not establish runtime compatibility. The Checks
+workflow runs command checks, strict TypeScript checking and the production build
+on Linux for relevant main pushes and pull requests. Superseded checks are canceled.
+Native package builds are explicit manual dispatches of Desktop packages; all four
+targets still run their command checks before packaging. Consult GitHub for the
+latest results. Linux checks alone do not certify Windows or macOS packages.
 
-Manual dispatch defaults to Actions artifacts. If artifact storage is unavailable,
-enable `upload_preview_assets` to attach the native packages directly to the
-existing `v<package version>` draft prerelease instead. Its target must be the
+No workflow uploads installers to Actions artifact storage. A manual package run
+without `upload_preview_assets` only verifies builds; its installers are discarded
+with the runners. To retain installers for distribution, enable
+`upload_preview_assets` to attach packages directly to the existing
+`v<package version>` draft prerelease. Its target must be the
 full SHA of the dispatched commit, and the package version must be a preview.
 The upload fails for a published release, a different target or existing asset
 names; it never creates, publishes or overwrites a release. The native jobs have
 `contents: write` for this step, with `GH_TOKEN` supplied only to the upload step.
+Package runs for the same ref are serialized rather than interrupted during asset
+uploads. Checks have a 15-minute timeout and native package jobs a 30-minute timeout.
+Dependency caches remain enabled for npm; they have a separate cache allowance and
+do not hold installers. Historical Actions installer copies were removed after
+the owner authorized cleanup; published Release assets and run logs are retained.
 
 Electron 45 supports Windows 10+, macOS 13 Ventura+, and supported modern Linux
 distributions, per its [platform README](https://github.com/electron/electron#platform-support).

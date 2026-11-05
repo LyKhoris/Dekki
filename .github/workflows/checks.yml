@@ -1,0 +1,27 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'scripts/**', 'tests/**', 'package*.json', 'tsconfig.json', 'electron.vite.config.ts', '.github/workflows/**']
+  pull_request:
+    paths: ['src/**', 'scripts/**', 'tests/**', 'package*.json', 'tsconfig.json', 'electron.vite.config.ts', '.github/workflows/**']
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run check:commands
+      - run: npm run build
