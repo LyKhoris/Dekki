@@ -115,10 +115,16 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, options: Modal
   const latest = useRef(options)
   latest.current = options
   const active = options.active ?? true
+  // Child autoFocus runs during commit before this surface's layout effect.
+  // Capture the trigger during activation render so it cannot become a field
+  // inside the dialog that is about to mount.
+  const activation = useRef<{ active: boolean; prior: HTMLElement | null }>({ active: false, prior: null })
+  if (active && !activation.current.active) activation.current.prior = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  activation.current.active = active
   useLayoutEffect(() => {
     const node = ref.current
     if (!active || !node) return
-    const owner: Owner = { node, options: () => latest.current, prior: document.activeElement instanceof HTMLElement ? document.activeElement : null }
+    const owner: Owner = { node, options: () => latest.current, prior: activation.current.prior }
     if (!owners.length) observe()
     owners.push(owner)
     isolate()
@@ -130,8 +136,14 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, options: Modal
       if (!owners.length) stopObserving()
       if (wasActive) {
         const restoration = latest.current.restoreFocus
-        if (restoration !== false) focus(restoration ? restoration() : owner.prior)
-        if (owners.length) recover()
+        const next = activeOwner()
+        // Finish React's removal commit before restoring. Focus dispatched from
+        // a layout cleanup can miss the trigger's React focus/reveal handlers.
+        queueMicrotask(() => {
+          if (activeOwner() !== next) return
+          if (restoration !== false) focus(restoration ? restoration() : owner.prior)
+          if (next) recover()
+        })
       }
     }
   }, [active, ref])
