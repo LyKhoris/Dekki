@@ -1,11 +1,13 @@
 import { defaults, operations, type Bridge, type CommandFor, type Operation, type Request, type Result, type Snapshot } from '../shared/contract'
 import type { createBrowseSession } from './browse'
+import type { VisitAnnouncement } from './types'
 
 interface LibraryState {
   snapshot: Snapshot
   loaded: boolean
   status: 'loading' | 'ready' | 'error'
   error: string
+  visitAnnouncement: VisitAnnouncement | null
 }
 type ReadComplete = (snapshot: Snapshot | undefined) => void
 function isKeep(request: { op: Operation }): request is Request<'keep'> { return request.op === 'keep' }
@@ -18,15 +20,17 @@ interface Connection {
   unsubscribe: () => void
 }
 
-// Owns acceptance, command refresh policy and event invalidation. Browse remains
-// the sole owner of paging/selection; callers never publish snapshots themselves.
+// Owns acceptance, command refresh policy, event invalidation and Deck visits.
+// Browse remains the sole owner of paging/selection; callers express opening
+// intent without publishing snapshots or coordinating completed visit counts.
 export function createLibrarySynchronization(bridge: Bridge, browse: ReturnType<typeof createBrowseSession>) {
   let state: LibraryState = {
     snapshot: { revision: 0, decks: [], preferences: defaults, recents: [], session: 'Starting library…' },
-    loaded: false, status: 'loading', error: ''
+    loaded: false, status: 'loading', error: '', visitAnnouncement: null
   }
   const listeners = new Set<() => void>()
   let connection: Connection | null = null
+  let opening: object | null = null
   const notify = () => { for (const listener of listeners) listener() }
   const update = (patch: Partial<LibraryState>) => { state = { ...state, ...patch }; notify() }
 
@@ -42,7 +46,7 @@ export function createLibrarySynchronization(bridge: Bridge, browse: ReturnType<
         if (connection !== active) return
         // Install presentation state before reconcile notifies browse subscribers.
         // Either subscriber then observes this same accepted library snapshot.
-        state = { snapshot, loaded: true, status: 'ready', error: '' }
+        state = { ...state, snapshot, loaded: true, status: 'ready', error: '' }
         browse.reconcile(snapshot)
         notify()
         accepted = snapshot
@@ -73,14 +77,41 @@ export function createLibrarySynchronization(bridge: Bridge, browse: ReturnType<
     })
   }
 
-  const command = async <K extends Operation>(request: CommandFor<K>): Promise<Result<K>> => {
+  const execute = async <K extends Operation>(request: CommandFor<K>) => {
     const active = connection
     const result = await bridge.command(request)
+    let snapshot: Snapshot | undefined
     if (active && connection === active) {
       if (isKeep(request)) browse.confirmKeep(request.work, request.value)
-      if (operations[request.op].refresh) await refresh()
+      if (operations[request.op].refresh) snapshot = await refresh()
     }
-    return result
+    return { result, snapshot }
+  }
+
+  const command = async <K extends Operation>(request: CommandFor<K>): Promise<Result<K>> => (await execute(request)).result
+
+  const open = async (id: string) => {
+    const active = connection
+    const intent = {}
+    opening = intent
+    update({ visitAnnouncement: null })
+    // Browsing starts immediately. Only the snapshot read after the completed
+    // view command owns this visit's count; the Home tile describes the last one.
+    browse.open(id)
+    try {
+      const { snapshot } = await execute({ op: 'view', deck: id })
+      if (connection !== active || opening !== intent || browse.getState().deck?.id !== id) return
+      const visited = snapshot?.decks.find(deck => deck.id === id)
+      if (visited) update({ visitAnnouncement: { deck: id, count: visited.newCount } })
+    } catch (error) {
+      if (connection === active && opening === intent && browse.getState().deck?.id === id) throw error
+    }
+  }
+
+  const home = () => {
+    opening = null
+    update({ visitAnnouncement: null })
+    browse.home()
   }
 
   return {
@@ -88,6 +119,8 @@ export function createLibrarySynchronization(bridge: Bridge, browse: ReturnType<
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     refresh,
     command,
+    open,
+    home,
     dismissError: () => update({ error: '' }),
     connect(report: { error: (message: string) => void; loginError: (message: string) => void }) {
       const active: Connection = { pending: [], current: [], reading: false, dirty: false, unsubscribe: () => {} }
@@ -104,7 +137,7 @@ export function createLibrarySynchronization(bridge: Bridge, browse: ReturnType<
       return () => {
         active.unsubscribe()
         clearTimeout(active.timer)
-        if (connection === active) connection = null
+        if (connection === active) { connection = null; opening = null; state = { ...state, visitAnnouncement: null } }
         for (const complete of [...active.current, ...active.pending]) complete(undefined)
         active.current = []; active.pending = []
       }

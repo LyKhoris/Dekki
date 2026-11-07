@@ -21,14 +21,14 @@ import { Activity } from './overlays/Activity'
 import { Help, COMMAND_KEYS } from './overlays/Help'
 import { Palette, type Command } from './overlays/Palette'
 import { AuthPrompt, LoginErrorPrompt, SearchSignedOut } from './overlays/Prompts'
-import type { Run, VisitAnnouncement } from './types'
+import type { Run } from './types'
 
 function App() {
   const session = useMemo(() => createBrowseSession({
     page: request => window.dekki.command({ op: 'works', ...request })
   }), [])
   const library = useMemo(() => createLibrarySynchronization(window.dekki, session), [session])
-  const { snapshot: state, loaded, status: libraryStatus, error: libraryError } = useSyncExternalStore(library.subscribe, library.getState, library.getState)
+  const { snapshot: state, loaded, status: libraryStatus, error: libraryError, visitAnnouncement } = useSyncExternalStore(library.subscribe, library.getState, library.getState)
   const refresh = library.refresh
   const browse = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const selected = browse.selection
@@ -46,8 +46,6 @@ function App() {
   const [dismissedDeckFailure, setDismissedDeckFailure] = useState('')
   const [toast, setToast] = useState('')
   const [entryRect, setEntryRect] = useState<DOMRect | null>(null)
-  const [visitAnnouncement, setVisitAnnouncement] = useState<VisitAnnouncement | null>(null)
-  const openSequence = useRef(0)
   const [completion, setCompletion] = useState(false)
   const previousStatus = useRef<{ id: string; status: string } | null>(null)
   const authEpisode = useRef(false)
@@ -92,21 +90,9 @@ function App() {
   const closeViewer = useCallback(() => { session.closeDetail(); setDetailRect(null) }, [session])
   const open = useCallback((id: string) => {
     setEntryRect(document.querySelector<HTMLElement>(`[data-deck="${id}"]`)?.getBoundingClientRect() || null)
-    const opening = ++openSequence.current
-    setVisitAnnouncement(null)
-    setOverlay(null); session.open(id); setDetailRect(null); setPeek(false)
-    // The view command advances the visit cutoff. Its completed snapshot owns
-    // this opening's count; the tile snapshot still describes the previous visit.
-    void (async () => {
-      try {
-        await window.dekki.command({ op: 'view', deck: id })
-        const next = await refresh()
-        if (opening !== openSequence.current || session.getState().deck?.id !== id) return
-        const visited = next?.decks.find(item => item.id === id)
-        if (visited) setVisitAnnouncement({ deck: id, count: visited.newCount })
-      } catch (e) { setError(String(e instanceof Error ? e.message : e)) }
-    })()
-  }, [refresh, session])
+    setOverlay(null); setDetailRect(null); setPeek(false)
+    void library.open(id).catch(e => setError(String(e instanceof Error ? e.message : e)))
+  }, [library])
   useEffect(() => {
     const disconnect = library.connect({ error: setError, loginError: message => { setLoginError(message); setOverlay('login-error') } })
     let peekTimer: ReturnType<typeof setTimeout> | undefined
@@ -148,16 +134,16 @@ function App() {
       if (e.key === '/') { e.preventDefault(); if (signedIn) setOverlay('search'); return }
       if (e.key === '?') { e.preventDefault(); setOverlay('help'); return }
       if (selected) return
-      if (e.key === 'Escape' || e.key === 'H') session.home()
+      if (e.key === 'Escape' || e.key === 'H') library.home()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [overlay, selected, session, signedIn, management])
+  }, [overlay, selected, library, signedIn, management])
   const filter = (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => { if (deck) void run({ op: 'filters', deck: deck.id, sort: deck.sort, adult: deck.adult, kept: deck.kept, ...value }) }
   const actionWork = selected?.work || browse.focusedWork
   const commands: Command[] = [
     { id: 'new', group: 'Navigation', label: 'Build a new Deck', keywords: 'search tags create add', shortcut: COMMAND_KEYS.search, unavailable: signedIn ? undefined : 'Sign in through Settings first', action: () => setOverlay('search') },
-    { id: 'home', group: 'Navigation', label: 'Go Home', keywords: 'library back', shortcut: COMMAND_KEYS.home, action: () => { setOverlay(null); session.home() } },
+    { id: 'home', group: 'Navigation', label: 'Go Home', keywords: 'library back', shortcut: COMMAND_KEYS.home, action: () => { setOverlay(null); library.home() } },
     { id: 'settings', group: 'Navigation', label: 'Settings & Pixiv sign-in', keywords: 'preferences account login cache effects', action: () => setOverlay('settings') },
     { id: 'activity', group: 'Navigation', label: 'Activity', keywords: 'indexing progress pause resume retry status', action: () => setOverlay('activity') },
     { id: 'help', group: 'Navigation', label: 'Keyboard shortcuts', keywords: 'help keys guide', shortcut: COMMAND_KEYS.help, action: () => setOverlay('help') },
@@ -182,7 +168,7 @@ function App() {
         <div className="window-controls">{(['minimize', 'maximize', 'close'] as const).map(action => <button key={action} className="icon" aria-label={action + ' window'} onClick={() => void run({ op: 'window', action })}><Icon name={action} /></button>)}</div>
       </EdgeGroup>
       {!selected && <EdgeGroup edge={deck ? 'back' : 'browse'} visible={deck ? edges.back || peek : edges.browse} reduced={reduced}>
-        {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { session.home(); setPeek(false) }}><Icon name="back" /></button>
+        {deck ? <button className="icon edge-button" aria-label="Go Home" onClick={() => { library.home(); setPeek(false) }}><Icon name="back" /></button>
           : <button className="icon edge-button" aria-label="Settings" onClick={() => setOverlay('settings')}><Icon name="settings" /></button>}
       </EdgeGroup>}
       {!selected && !deck && browse.decks.length > 0 && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}>
@@ -193,7 +179,7 @@ function App() {
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
       </> : canBrowse ? <DeckLibrary decks={browse.decks} managementId={management?.id ?? null} manage={manage} open={open} openAdd={() => signedIn ? setOverlay('search') : void signIn()} addLabel={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} reduced={reduced} />
         : <SignedOut signingIn={signingIn} signIn={() => void signIn()} openSettings={() => setOverlay('settings')} />}
-      {deck && <EdgeGroup edge="status" visible={!selected && (edges.status || peek)} reduced={reduced}><StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement?.deck === deck.id ? visitAnnouncement : null} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} /></EdgeGroup>}
+      {deck && <EdgeGroup edge="status" visible={!selected && (edges.status || peek)} reduced={reduced}><StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} /></EdgeGroup>}
 
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
