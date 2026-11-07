@@ -4,10 +4,10 @@ import type { Crawler } from './crawler'
 import type { Images } from './images'
 import {
   createDispatcher, type LibraryOperation, type OperationHandlers,
-  type Request, type Result, type Suggestion
+  type Request, type Result, type Change
 } from '../shared/contract'
 
-export interface CommandServices { store: Store; api: Pixiv; crawler: Crawler; images: Images; changed: () => void }
+export interface CommandServices { store: Store; api: Pixiv; crawler: Crawler; images: Images; changed: () => void; emit?: (event: Change) => void }
 
 function handlers(services: CommandServices): OperationHandlers<CommandServices, LibraryOperation> {
   const { store, api, crawler, images, changed } = services
@@ -15,7 +15,7 @@ function handlers(services: CommandServices): OperationHandlers<CommandServices,
     snapshot: async () => ({ revision: store.revision, decks: store.decks(), preferences: store.preferences(), recents: store.recents(), session: api.session }),
     preferences: async c => { store.setPreferences(c.value); await images.evict().finally(changed); return null },
     search: async c => ({ deck: await crawler.first(c.tags) }),
-    suggest: async c => api.suggest(c.text, c.counts),
+    suggest: async c => api.suggest(c.request, c.text, services.emit),
     works: async c => {
       if (c.revision !== undefined && c.revision !== store.revision) throw Error('STALE_REVISION')
       return store.works(c.deck, c.offset, c.limit, c.anchor)
@@ -52,9 +52,9 @@ export function createLibraryAdapter(services: CommandServices) {
   return <K extends LibraryOperation>(request: Request<K>): Promise<Result<K>> => dispatch(request, services)
 }
 
-export function command(c: Extract<Request<LibraryOperation>, { op: 'suggest' }>, services: Pick<CommandServices, 'api'>): Promise<Suggestion[]>
+export function command(c: Extract<Request<LibraryOperation>, { op: 'suggest' }>, services: Pick<CommandServices, 'api' | 'emit'>): Promise<null>
 export function command(c: Request<LibraryOperation>, services: CommandServices): Promise<unknown>
-export async function command(c: Request<LibraryOperation>, services: CommandServices | Pick<CommandServices, 'api'>): Promise<unknown> {
+export async function command(c: Request<LibraryOperation>, services: CommandServices | Pick<CommandServices, 'api' | 'emit'>): Promise<unknown> {
   if (!('store' in services) && c.op !== 'suggest') throw Error('Backend services unavailable')
   return createLibraryAdapter(services as CommandServices)(c)
 }

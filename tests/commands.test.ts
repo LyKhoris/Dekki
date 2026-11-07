@@ -26,7 +26,7 @@ function memory() {
     pin: () => { calls.push('pin') },
     cover: () => { calls.push('cover') },
   }
-  const api = { session: 'Signed in', suggest: async () => { calls.push('suggest'); return suggestions } }
+  const api = { session: 'Signed in', suggest: async () => { calls.push('suggest'); return null } }
   const crawler = {
     first: async () => { calls.push('first'); return 'deck-1' },
     wake: () => { calls.push('wake') },
@@ -57,7 +57,7 @@ test('the in-memory adapter routes every declared library operation and returns 
   assert.deepEqual(await app.adapter({ op: 'snapshot' }), app.snapshot)
   assert.equal(await app.adapter({ op: 'preferences', value: defaults }), null)
   assert.deepEqual(await app.adapter({ op: 'search', tags: ['example'] }), { deck: 'deck-1' })
-  assert.deepEqual(await app.adapter({ op: 'suggest', text: 'exa', counts: false }), app.suggestions)
+  assert.deepEqual(await app.adapter({ op: 'suggest', request: 'test', text: 'exa' }), null)
   assert.deepEqual(await app.adapter({ op: 'works', deck: '1', offset: 0, limit: 60 }), app.page)
   assert.equal(await app.adapter({ op: 'rename-deck', deck: '1', name: 'Renamed' }), null)
   assert.equal(await app.adapter({ op: 'pin-deck', deck: '1', value: true }), null)
@@ -97,7 +97,7 @@ test('the in-memory adapter propagates each library operation failure', async ()
   const adapter = createLibraryAdapter(services)
   const requests: Request<LibraryOperation>[] = [
     { op: 'snapshot' }, { op: 'preferences', value: defaults }, { op: 'search', tags: ['example'] },
-    { op: 'suggest', text: 'example' }, { op: 'works', deck: '1', offset: 0, limit: 20 },
+    { op: 'suggest', request: 'test', text: 'example' }, { op: 'works', deck: '1', offset: 0, limit: 20 },
     { op: 'view', deck: '1' }, { op: 'filters', deck: '1', sort: 'popular', adult: false, kept: false },
     { op: 'keep', work: '1', value: true }, { op: 'reorder', deck: '1', work: '1', before: null },
     { op: 'job', deck: '1', action: 'pause' }, { op: 'download', deck: '1', action: 'start' },
@@ -111,5 +111,5 @@ test('the in-memory adapter propagates each library operation failure', async ()
 test('the public command seam delegates to the declared dispatcher', async () => {
   const app = memory()
   assert.deepEqual(await command({ op: 'search', tags: ['example'] }, app.services) as { deck: string }, { deck: 'deck-1' })
-  assert.deepEqual(await command({ op: 'suggest', text: 'exa' }, { api: { suggest: async () => app.suggestions } as unknown as Pixiv }), app.suggestions)
+  assert.deepEqual(await command({ op: 'suggest', request: 'test', text: 'exa' }, { api: { suggest: async () => null } as unknown as Pixiv }), null)
 })
