@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AnimatePresence, MotionConfig } from 'motion/react'
-import type { Deck, Operation, Request, Snapshot } from '../shared/contract'
-import { defaults, operations } from '../shared/contract'
+import type { Deck } from '../shared/contract'
 import { DeckManagement, type DeckMenuTarget } from './DeckManagement'
 import { createBrowseSession } from './browse'
+import { createLibrarySynchronization } from './library'
 import { useArtworkTheme } from './theme'
 import { statusOf } from './status'
 import { ArtworkImage } from './components/ArtworkImage'
@@ -23,15 +23,13 @@ import { Palette, type Command } from './overlays/Palette'
 import { AuthPrompt, LoginErrorPrompt, SearchSignedOut } from './overlays/Prompts'
 import type { Run, VisitAnnouncement } from './types'
 
-const initial: Snapshot = { revision: 0, decks: [], preferences: defaults, recents: [], session: 'Starting library…' }
-function isKeep(request: { op: Operation }): request is Request<'keep'> { return request.op === 'keep' }
-
 function App() {
-  const [state, setState] = useState<Snapshot>(initial)
-  const [libraryStatus, setLibraryStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const session = useMemo(() => createBrowseSession({
     page: request => window.dekki.command({ op: 'works', ...request })
   }), [])
+  const library = useMemo(() => createLibrarySynchronization(window.dekki, session), [session])
+  const { snapshot: state, loaded, status: libraryStatus, error: libraryError } = useSyncExternalStore(library.subscribe, library.getState, library.getState)
+  const refresh = library.refresh
   const browse = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const selected = browse.selection
   const [detailRect, setDetailRect] = useState<DOMRect | null>(null)
@@ -73,26 +71,15 @@ function App() {
   const authRequired = browse.decks.some(d => d.failure === 'auth')
   const deckFailure = deck?.reason && (deck.failure || deck.state === 'error' || deck.state === 'needs-login') ? JSON.stringify([deck.id, deck.state, deck.reason]) : ''
   const deckError = deckFailure && deckFailure !== dismissedDeckFailure ? deck!.reason : ''
-  const visibleError = error || deckError
-  const dismissError = () => { if (error) setError(''); else setDismissedDeckFailure(deckFailure) }
-  const refresh = useCallback(async () => {
-    try {
-      const next = await window.dekki.command({ op: 'snapshot' })
-      session.reconcile(next)
-      setState(next)
-      setLibraryStatus('ready')
-      return next
-    } catch (e) { setLibraryStatus('error'); setError(String(e instanceof Error ? e.message : e)) }
-  }, [session])
+  const visibleError = error || libraryError || deckError
+  const dismissError = () => { if (error) setError(''); else if (libraryError) library.dismissError(); else setDismissedDeckFailure(deckFailure) }
   const run = useCallback<Run>(async command => {
     try {
-      const result = await window.dekki.command(command)
-      if (isKeep(command)) session.confirmKeep(command.work, command.value)
-      if (operations[command.op].refresh) await refresh()
+      const result = await library.command(command)
       if (command.op === 'copy') setToast('Link copied')
       return result
     } catch (e) { setError(String(e instanceof Error ? e.message : e)); return null }
-  }, [refresh, session])
+  }, [library])
   const [signingIn, setSigningIn] = useState(false)
   const loginPending = useRef(false)
   const signIn = useCallback(async (browser = false) => {
@@ -121,20 +108,14 @@ function App() {
     })()
   }, [refresh, session])
   useEffect(() => {
-    void refresh()
+    const disconnect = library.connect({ error: setError, loginError: message => { setLoginError(message); setOverlay('login-error') } })
     let peekTimer: ReturnType<typeof setTimeout> | undefined
     const reveal = () => { clearTimeout(peekTimer); setPeek(true); peekTimer = setTimeout(() => setPeek(false), 2200) }
     const hide = () => { clearTimeout(peekTimer); setPeek(false); setEdges({ back: false, window: false, browse: false, activity: false, status: false }) }
     document.addEventListener('dekki-hide', hide)
     document.addEventListener('dekki-reveal', reveal)
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const unsubscribe = window.dekki.subscribe(event => {
-      if ('loginError' in event) { setLoginError(event.loginError); setOverlay('login-error'); return }
-      if ('error' in event) { setError(event.error); return }
-      if (!timer) timer = setTimeout(() => { timer = undefined; void refresh() }, 750)
-    })
-    return () => { unsubscribe(); clearTimeout(timer); clearTimeout(peekTimer); document.removeEventListener('dekki-reveal', reveal); document.removeEventListener('dekki-hide', hide) }
-  }, [refresh])
+    return () => { disconnect(); clearTimeout(peekTimer); document.removeEventListener('dekki-reveal', reveal); document.removeEventListener('dekki-hide', hide) }
+  }, [library])
   // Deck failures belong to the affected view and disappear on recovery. Keep
   // operation failures separate so a snapshot cannot erase a failed native save.
   useEffect(() => { setDismissedDeckFailure('') }, [deckFailure])
@@ -207,7 +188,7 @@ function App() {
       {!selected && !deck && browse.decks.length > 0 && <EdgeGroup edge="activity" visible={edges.activity} reduced={reduced}>
         <button className="edge-button" onClick={() => setOverlay('activity')}><span className="state-dot" aria-hidden="true" />Activity</button>
       </EdgeGroup>}
-      {libraryStatus !== 'ready' && state === initial ? <div className="empty" role="status"><p>{libraryStatus === 'loading' ? 'Starting library…' : 'Could not load your library.'}</p>{libraryStatus === 'error' && <><p>Your saved data has not been changed.</p><button onClick={() => { setLibraryStatus('loading'); setError(''); void refresh() }}>Try again</button></>}</div> : deck ? <>
+      {!loaded ? <div className="empty" role="status"><p>{libraryStatus === 'loading' ? 'Starting library…' : 'Could not load your library.'}</p>{libraryStatus === 'error' && <><p>Your saved data has not been changed.</p><button onClick={() => { void refresh() }}>Try again</button></>}</div> : deck ? <>
         <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} reduced={reduced} completion={completion} entryRect={entryRect} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
       </> : canBrowse ? <DeckLibrary decks={browse.decks} managementId={management?.id ?? null} manage={manage} open={open} openAdd={() => signedIn ? setOverlay('search') : void signIn()} addLabel={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} reduced={reduced} />
@@ -218,15 +199,15 @@ function App() {
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
         {overlay === 'auth' && <AuthPrompt signIn={() => { setOverlay(null); void signIn() }} browseOffline={closeOverlay} />}
         {overlay === 'login-error' && <LoginErrorPrompt message={loginError} retry={() => { setOverlay(null); void signIn() }} close={closeOverlay} />}
-        {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} run={run} open={open} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
+        {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} command={library.command} open={open} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
         {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void signIn()} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <Help />}
         {overlay === 'palette' && <Palette text={paletteText} setText={setPaletteText} commands={commands} />}
       </Overlay>}</AnimatePresence>
-      {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} changed={refresh} report={setError} image={id => <ArtworkImage id={id} retry={false} />} />}
+      {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} command={library.command} report={setError} image={id => <ArtworkImage id={id} retry={false} />} />}
       {authRequired && overlay !== 'auth' && overlay !== 'activity' && <div className="auth-banner" role="status"><span>Sign in to resume collecting. Indexed works and available cached images remain browsable.</span><button disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in'}</button><button onClick={() => setOverlay('activity')}>Activity</button></div>}
-      {visibleError && !(authRequired && !error) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{libraryStatus === 'error' && state !== initial && <button onClick={() => { setError(''); void refresh() }}>Retry library</button>}{!error && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
+      {visibleError && !(authRequired && !error && !libraryError) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{libraryStatus === 'error' && loaded && <button onClick={() => { void refresh() }}>Retry library</button>}{!error && !libraryError && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
       {toast && <div className="toast" role="status">{toast}</div>}
     </main>
   </MotionConfig>

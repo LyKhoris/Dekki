@@ -233,6 +233,36 @@ artwork anchor. Geometry estimates for unvisited blocks are refined as they are
 browsed. The viewer follows the current filtered order, ignores superseded
 navigation responses and keys progressive images by work/page.
 
+### Library snapshot synchronization
+
+Transport inspection for #71: preload commands use `ipcRenderer.invoke`; the
+host correlates utility-process replies by request ID with a 180-second timeout.
+The utility's asynchronous message handlers can overlap while commands await
+network, image or vault work, so requests do not establish global command
+completion order. A snapshot captures Decks, preferences, recents and session
+synchronously in one utility-process turn. There is no observed response-order
+defect behind this change.
+
+Library change notifications are coalesced for 100 ms in the utility, then
+forwarded by the host through the preload subscription. They are invalidations,
+not snapshots or replayable acknowledgements. The in-memory revision advances
+for many storage writes and coalesced changes, but session/recents can change
+before that notification and the revision resets on process restart. It is not
+a complete ordering token for accepted snapshots.
+
+The renderer synchronization owner therefore accepts serialized snapshot reads
+without rejecting equal revisions. Startup, retry and successful commands use
+that same publication path; the operation contract remains the authority for
+command refresh policy. Requests arriving during a read wait for a subsequent
+read, so a command cannot be satisfied by a snapshot begun before it completed.
+Background revision notifications coalesce for 750 ms without extending the
+deadline on each event. A notification during a read still schedules a later
+read. Presentation and browse reconciliation receive the same accepted snapshot;
+the browse session retains ownership of pages, selection and identity anchors.
+Read failures retain the accepted snapshot and report a separate retryable
+library error. Retiring the subscription cancels timers and prevents pending
+reads from publishing into the retired view; durable commands are not replayed.
+
 ## Authorization protocol
 
 Protocol identifiers and flow were rechecked against primary implementation
