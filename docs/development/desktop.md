@@ -327,7 +327,8 @@ external checks are accounted for.
 Viewer, Overlay and Deck management use `components/modalFocus.ts` for active-dialog precedence,
 focus entry/containment, sibling isolation and trigger restoration. Descendant
 dialogs take precedence over their parent; other dialogs follow activation order.
-The owner remains active through Viewer's interruptible close motion. Viewer
+The owner remains active through Viewer's interruptible close motion, then releases
+isolation as presence retires so the grid can focus its return card. Viewer
 keeps Work/page keys and delegates its final grid return to BrowseSession.
 Triggers are captured before child autofocus and restored after the removal
 commit, unless another dialog has since taken ownership. Deck management supplies
@@ -336,6 +337,12 @@ focus when cover choices disappear or become disabled. Its menu policy enters
 menuitems, cycles vertically with Home/End support and dismisses on Tab, while
 management dialogs retain normal forward/reverse Tab containment. Switching from
 the menu to a dialog renews entry without restoring focus through the Home tile.
+
+The focused renderer check is `node scripts/check-modal-focus.cjs 19347` from
+Home. After opening a populated Deck, add `--viewer` to check that closing Detail
+restores focus to the displayed Work and releases background isolation. Both
+modes require a focused, visible native window and an existing real library;
+they never sign in or seed storage.
 
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve

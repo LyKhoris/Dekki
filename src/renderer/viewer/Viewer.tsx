@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { motion } from 'motion/react'
+import { motion, useIsPresent } from 'motion/react'
 import type { BrowseImageDemand, BrowseState, BrowseSession } from '../browse'
 import { art } from '../components/ArtworkImage'
 import { Actions } from '../components/Actions'
@@ -28,6 +28,7 @@ function PrintLayers({ work, page, image, settle }: { work: Work; page: number; 
 }
 
 export function Viewer({ browse, session, rect, run, close, reduced, low }: { browse: BrowseState; session: BrowseSession; rect: DOMRect; run: Run; close: () => void; reduced: boolean; low: boolean }) {
+  const present = useIsPresent()
   const selection = browse.selection!
   const work = selection.work
   const page = selection.page
@@ -70,6 +71,9 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
   }, [session])
   const turnPage = useCallback((delta: number) => { resume(); session.detailPage(delta) }, [resume, session])
   useModalFocus(surface, {
+    // The manual close animation has settled when presence ends. Release
+    // isolation before Grid applies its pending return focus.
+    active: present,
     initialFocus: () => card.current,
     restoreFocus: false,
     onEscape: exit,

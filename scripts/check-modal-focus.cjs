@@ -1,6 +1,7 @@
 // Focused real-renderer journey. Start Dekki with a loopback development CDP port:
 // npm run dev -- --remoteDebuggingPort 19347
-// node scripts/check-modal-focus.cjs [port]
+// node scripts/check-modal-focus.cjs [port] [--viewer]
+// --viewer requires an already-open, populated Deck and checks return focus.
 // Keep the native Dekki window focused and visible while this runs.
 // Uses the existing library; never signs in, seeds storage or invokes artwork actions.
 const assert = require('node:assert/strict')
@@ -43,6 +44,18 @@ async function main() {
     await delay(50)
   }
   try {
+    if (process.argv.includes('--viewer')) {
+      assert(await read('!!document.querySelector(".grid-scroll .art-open") && !document.querySelector("[role=dialog]")'), 'Begin on a populated Deck with no open dialog')
+      await click('.art-open')
+      await wait('!!document.querySelector(".viewer .zoom-full")', 'The selected artwork opens in Viewer')
+      const work = await read('new URL(document.querySelector(".zoom-full").src).pathname.split("/")[1]')
+      await key('Escape')
+      await wait('!document.querySelector(".viewer")', 'Viewer close finishes')
+      await wait(`document.activeElement?.dataset.work === ${JSON.stringify(work)}`, 'Closing Viewer restores focus to its displayed artwork')
+      assert.equal(await read('document.querySelectorAll("[inert]").length'), 0, 'Viewer releases background isolation')
+      console.log('PASS: closing Viewer restores focus to the displayed artwork and releases isolation')
+      return
+    }
     assert.equal(await read('document.querySelectorAll("[role=dialog]").length'), 0, 'Begin on settled Home or Deck with no open dialog')
     // Home edge controls reveal on focus. Reach Settings through real Tab
     // navigation before resolving its live pointer position.
@@ -72,7 +85,7 @@ async function main() {
     await key('Escape')
     await wait('!document.querySelector("[role=dialog]")', 'Replacement palette closes')
     console.log('PASS: real Settings entry, Tab/reverse Tab, Escape/restoration and global palette shortcut')
-    console.log('UNVERIFIED: Viewer and nested artwork actions need a manually populated library and exploration')
+    console.log('Viewer return focus: run --viewer from an open populated Deck; nested artwork actions are not covered by this mode')
   } finally { socket.close() }
 }
 main().catch(reason => { console.error(reason.message); process.exitCode = 1 })
