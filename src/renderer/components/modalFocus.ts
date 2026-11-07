@@ -8,7 +8,7 @@ interface ModalOptions {
   // dialogs restore their captured trigger, or resolve a surviving replacement.
   restoreFocus?: false | Landing
   onEscape: () => void
-  navigation?: 'cycle'
+  navigation?: 'cycle' | 'menu'
   onKeyDown?: (event: KeyboardEvent) => void
 }
 interface Owner {
@@ -22,7 +22,7 @@ const isolated = new Map<HTMLElement, boolean>()
 let observer: MutationObserver | null = null
 
 const usable = (element: HTMLElement) => element.isConnected && !element.matches(':disabled') && !element.closest('[inert], [hidden], [aria-hidden="true"]') && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden'
-const focusables = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],summary,[tabindex]')).filter(element => element.tabIndex >= 0 && usable(element))
+const focusables = (node: HTMLElement, menu = false) => Array.from(node.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],summary,[tabindex]')).filter(element => (menu ? element.matches('[role="menuitem"]') : element.tabIndex >= 0) && usable(element))
 const activeOwner = () => {
   // Descendants win even when React mounts their layout effects before their
   // parent. Unrelated surfaces retain most-recent-activation precedence.
@@ -34,7 +34,8 @@ const focus = (element: HTMLElement | null | undefined) => {
   return document.activeElement === element
 }
 const enter = (owner: Owner) => {
-  const initial = owner.options().initialFocus?.() ?? owner.node.querySelector<HTMLElement>('[data-initial-focus]')
+  const options = owner.options()
+  const initial = options.initialFocus?.() ?? owner.node.querySelector<HTMLElement>('[data-initial-focus]') ?? (options.navigation === 'menu' ? focusables(owner.node, true)[0] : null)
   if (!initial || !owner.node.contains(initial) || !focus(initial)) focus(owner.node)
 }
 const recover = () => {
@@ -69,6 +70,14 @@ function keydown(event: KeyboardEvent) {
     return
   }
   if (event.key === 'Tab') {
+    // Context menus dismiss on Tab, including while an operation's busy guard
+    // declines dismissal. Dialogs instead contain forward/reverse traversal.
+    if (options.navigation === 'menu') {
+      event.preventDefault()
+      event.stopPropagation()
+      options.onEscape()
+      return
+    }
     const items = focusables(owner.node), index = items.indexOf(document.activeElement as HTMLElement)
     if (!items.length) { event.preventDefault(); focus(owner.node) }
     else if (index < 0 || event.shiftKey && index === 0 || !event.shiftKey && index === items.length - 1) {
@@ -79,6 +88,17 @@ function keydown(event: KeyboardEvent) {
   }
   const typing = event.target instanceof HTMLElement && (event.target.matches('input, textarea, select') || event.target.isContentEditable)
   if (typing || event.ctrlKey || event.metaKey || event.altKey) return
+  if (options.navigation === 'menu') {
+    const direction = ['ArrowDown', 'j'].includes(event.key) ? 1 : ['ArrowUp', 'k'].includes(event.key) ? -1 : 0
+    if (direction || ['Home', 'End', 'g', 'G'].includes(event.key)) {
+      const items = focusables(owner.node, true), index = items.indexOf(document.activeElement as HTMLElement)
+      const next = ['Home', 'g'].includes(event.key) ? 0 : ['End', 'G'].includes(event.key) ? items.length - 1 : (index + direction + items.length) % items.length
+      event.preventDefault()
+      event.stopPropagation()
+      focus(items[next])
+    }
+    return
+  }
   if (options.navigation === 'cycle') {
     const direction: Record<string, number> = { ArrowDown: 1, j: 1, ArrowRight: 1, l: 1, ArrowUp: -1, k: -1, ArrowLeft: -1, h: -1 }
     if (event.key in direction) {
@@ -115,6 +135,7 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, options: Modal
   const latest = useRef(options)
   latest.current = options
   const active = options.active ?? true
+  const menu = options.navigation === 'menu'
   // Child autoFocus runs during commit before this surface's layout effect.
   // Capture the trigger during activation render so it cannot become a field
   // inside the dialog that is about to mount.
@@ -146,5 +167,5 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, options: Modal
         })
       }
     }
-  }, [active, ref])
+  }, [active, ref, menu])
 }

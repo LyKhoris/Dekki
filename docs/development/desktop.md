@@ -324,14 +324,18 @@ external checks are accounted for.
 
 ## Live UI iteration
 
-Viewer and Overlay use `components/modalFocus.ts` for active-dialog precedence,
+Viewer, Overlay and Deck management use `components/modalFocus.ts` for active-dialog precedence,
 focus entry/containment, sibling isolation and trigger restoration. Descendant
 dialogs take precedence over their parent; other dialogs follow activation order.
 The owner remains active through Viewer's interruptible close motion. Viewer
 keeps Work/page keys and delegates its final grid return to BrowseSession.
 Triggers are captured before child autofocus and restored after the removal
-commit, unless another dialog has since taken ownership. Deck management remains
-on its existing menu/dialog path until its focus-ownership follow-up.
+commit, unless another dialog has since taken ownership. Deck management supplies
+its busy dismissal guard and surviving Home tile landing; the owner recovers
+focus when cover choices disappear or become disabled. Its menu policy enters
+menuitems, cycles vertically with Home/End support and dismisses on Tab, while
+management dialogs retain normal forward/reverse Tab containment. Switching from
+the menu to a dialog renews entry without restoring focus through the Home tile.
 
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve

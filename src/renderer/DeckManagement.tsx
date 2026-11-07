@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Bridge, Deck, WorkPage } from '../shared/contract'
 import { Icon } from './components/Icon'
+import { useModalFocus } from './components/modalFocus'
 
 export interface DeckMenuTarget { id: string; x: number; y: number; trigger: HTMLButtonElement }
 type Mode = 'menu' | 'rename' | 'delete' | 'cover'
 const pageSize = 12
-const focusable = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLElement>('button,input,[tabindex="0"]')).filter(item => !item.matches(':disabled') && item.getClientRects().length > 0)
 
 // The menu is invoked from a tile; the dialogs stay on Home and restore the
 // tile's focus, or its neighbor/add tile when deletion removes the trigger.
@@ -23,28 +23,25 @@ export function DeckManagement({ deck, target, close, command, report, image }: 
   const [offset, setOffset] = useState(0)
   const [retry, setRetry] = useState(0)
   const node = useRef<HTMLDivElement>(null)
-  const lastFocus = useRef<HTMLElement | null>(null)
+  const [tileIndex] = useState(() => Array.from(document.querySelectorAll('.deck-row > button')).indexOf(target.trigger))
   const [position, setPosition] = useState({ left: target.x, top: target.y })
-  // Resolve the landing tile at close time: deletion removes the trigger, so
-  // focus moves to its neighbour or the add tile instead of leaving the body.
-  useEffect(() => {
-    const trigger = target.trigger
-    return () => {
-      const tiles = Array.from(document.querySelectorAll<HTMLButtonElement>('.deck-row > button'))
-      const index = tiles.indexOf(trigger)
-      const landing = trigger.isConnected ? trigger : tiles[index + 1] ?? tiles[index - 1] ?? tiles.at(-1) ?? document.querySelector<HTMLElement>('.home button')
-      landing?.focus({ preventScroll: true })
-    }
-  }, [target])
   const dismiss = useCallback(() => { if (!busy) close() }, [busy, close])
+  useModalFocus(node, {
+    navigation: mode === 'menu' ? 'menu' : 'cycle',
+    onEscape: dismiss,
+    // Resolve after the removal commit. Preserve the tile's old position so a
+    // deleted trigger returns to its next neighbour, previous tile or add tile.
+    restoreFocus: () => {
+      const tiles = Array.from(document.querySelectorAll<HTMLButtonElement>('.deck-row > button'))
+      return target.trigger.isConnected ? target.trigger : tiles[Math.max(0, Math.min(tileIndex, tiles.length - 1))] ?? document.querySelector<HTMLElement>('.home button')
+    }
+  })
   useLayoutEffect(() => {
     const panel = node.current!
     if (mode === 'menu') {
       const rect = panel.getBoundingClientRect()
       setPosition({ left: Math.max(8, Math.min(target.x, window.innerWidth - rect.width - 8)), top: Math.max(8, Math.min(target.y, window.innerHeight - rect.height - 8)) })
     }
-    const initial = panel.querySelector<HTMLElement>('[data-initial-focus]') || focusable(panel)[0]
-    initial?.focus({ preventScroll: true })
     if (mode === 'rename') panel.querySelector('input')?.select()
   }, [mode, target])
   useEffect(() => {
@@ -62,14 +59,6 @@ export function DeckManagement({ deck, target, close, command, report, image }: 
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [mode, deck.id, deck.adult, offset, retry, command])
-  // A page replacement or busy state can remove/disable the focused choice.
-  // Keep focus inside the dialog instead of letting the browser return to body.
-  useLayoutEffect(() => {
-    const prior = lastFocus.current, panel = node.current
-    if (!prior || !panel || (prior.isConnected && !prior.matches(':disabled') && prior.getClientRects().length)) return
-    const fallback = panel.querySelector<HTMLElement>('.automatic-cover:not(:disabled)') || focusable(panel)[0] || panel
-    fallback.focus({ preventScroll: true })
-  })
   const changingPage = loading || !!page && page.offset !== offset
   const act = async (operation: () => Promise<unknown>) => {
     if (busy) return
@@ -78,34 +67,9 @@ export function DeckManagement({ deck, target, close, command, report, image }: 
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save this change. Try again.') }
     finally { setBusy(false) }
   }
-  const key = (event: React.KeyboardEvent) => {
-    event.stopPropagation()
-    if (event.key === 'Escape') { event.preventDefault(); dismiss(); return }
-    const items = focusable(node.current!), index = items.indexOf(document.activeElement as HTMLElement)
-    if (mode === 'menu') {
-      const direction = ['ArrowDown', 'j'].includes(event.key) ? 1 : ['ArrowUp', 'k'].includes(event.key) ? -1 : 0
-      if (direction || ['Home', 'End', 'g', 'G'].includes(event.key)) {
-        event.preventDefault()
-        const next = ['Home', 'g'].includes(event.key) ? 0 : ['End', 'G'].includes(event.key) ? items.length - 1 : (index + direction + items.length) % items.length
-        items[next]?.focus()
-      }
-      if (event.key === 'Tab') { event.preventDefault(); dismiss() }
-    } else if (!(event.target instanceof HTMLInputElement)) {
-      const direction: Record<string, number> = { ArrowDown: 1, j: 1, ArrowRight: 1, l: 1, ArrowUp: -1, k: -1, ArrowLeft: -1, h: -1 }
-      if (event.key in direction && items.length) {
-        event.preventDefault(); items[(index + direction[event.key] + items.length) % items.length]?.focus()
-      }
-    }
-    if (mode !== 'menu' && event.key === 'Tab') {
-      if (!items.length) { event.preventDefault(); node.current?.focus(); return }
-      if (index < 0) { event.preventDefault(); (event.shiftKey ? items.at(-1) : items[0])?.focus(); return }
-      if (event.shiftKey && index <= 0) { event.preventDefault(); items.at(-1)?.focus() }
-      else if (!event.shiftKey && index === items.length - 1) { event.preventDefault(); items[0]?.focus() }
-    }
-  }
   const choose = (work: string | null) => void act(() => command({ op: 'cover-deck', deck: deck.id, work }))
   const title = mode === 'rename' ? 'Rename Deck' : mode === 'delete' ? 'Delete Deck?' : 'Choose cover'
-  return <div className={mode === 'menu' ? 'deck-menu-layer' : 'overlay deck-management-overlay'} onPointerDown={event => { if (event.target === event.currentTarget) dismiss() }} onContextMenu={event => event.preventDefault()} onKeyDown={key} onFocusCapture={event => { lastFocus.current = event.target as HTMLElement }}>
+  return <div className={mode === 'menu' ? 'deck-menu-layer' : 'overlay deck-management-overlay'} onPointerDown={event => { if (event.target === event.currentTarget) dismiss() }} onContextMenu={event => event.preventDefault()}>
     {mode === 'menu' ? <div ref={node} tabIndex={-1} role="menu" aria-label={'Manage ' + deck.name} className="deck-context-menu" style={position} aria-busy={busy}>
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => { setMode('rename'); setError('') }}>Rename…</button>
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => void act(() => command({ op: 'pin-deck', deck: deck.id, value: !deck.pinned }))}>{deck.pinned ? 'Unpin' : 'Pin'}</button>
