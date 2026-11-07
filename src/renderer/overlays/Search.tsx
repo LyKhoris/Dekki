@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Deck, Snapshot } from '../../shared/contract'
-import type { Run } from '../types'
+import type { Bridge, Deck, Snapshot } from '../../shared/contract'
 import { Icon } from '../components/Icon'
 import { useSuggestions } from '../suggestions'
 
@@ -26,8 +25,9 @@ function plainly(error: unknown) {
   return message || 'The Deck could not be opened. Your tags are still here; try again.'
 }
 
-// First-page failures stay in Search so retry preserves the selected tags.
-export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
+// Building reports its own failure in place; synchronized commands still own
+// successful library refresh without hiding this overlay's first-page errors.
+export function Search({ state, decks, command, open }: { state: Snapshot; decks: Deck[]; command: Bridge['command']; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -105,7 +105,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
     if (!tags.length || busy) return
     setBusy(true); setFailure(''); setStatus('Requesting the first page from Pixiv…')
     try {
-      const result = await window.dekki.command({ op: 'search', tags })
+      const result = await command({ op: 'search', tags })
       setStatus('')
       if (result?.deck) open(result.deck)
     } catch (error) {
