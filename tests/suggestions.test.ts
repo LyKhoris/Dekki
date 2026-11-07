@@ -168,23 +168,13 @@ test('one suggestion lifecycle publishes usable names before slow totals finish'
   const pending = new Promise<Response>(resolve => { release = resolve })
   const { api } = harness(['a', 'b'], {}, async () => (await pending).clone())
   await api.authorize('fake-code', 'fake-verifier')
-  const events: SuggestionState[] = []
-  let namesReady!: () => void
-  const names = new Promise<void>(resolve => { namesReady = resolve })
-  let finished!: () => void
-  const done = new Promise<void>(resolve => { finished = resolve })
-  const emit = (event: Change) => {
-    if (!('suggestions' in event)) return
-    events.push(event.suggestions)
-    if (event.suggestions.phase === 'counts') namesReady()
-    if (event.suggestions.phase === 'idle') finished()
-  }
-  assert.equal(await command({ op: 'suggest', request: 'progressive', text: 'example' }, { api, emit }), null)
-  await names
-  assert.deepEqual(events.at(-1)?.results, [{ tag: 'a', count: null }, { tag: 'b', count: null }])
+  const search = lifecycle(api).start('example')
+  assert.equal(await search.accepted, null)
+  await search.names
+  assert.deepEqual(search.events.at(-1)?.results, [{ tag: 'a', count: null }, { tag: 'b', count: null }])
   release(Response.json({ body: { illust: { total: 2 }, manga: { total: 1 } } }))
-  await done
-  assert.deepEqual(events.at(-1)?.results, [{ tag: 'a', count: 3 }, { tag: 'b', count: 3 }])
+  await search.done
+  assert.deepEqual(search.events.at(-1)?.results, [{ tag: 'a', count: 3 }, { tag: 'b', count: 3 }])
 })
 
 test('rapid typing shares one backend debounce and obsolete close cannot cancel the reopened owner', async () => {
