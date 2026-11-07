@@ -263,6 +263,17 @@ Read failures retain the accepted snapshot and report a separate retryable
 library error. Retiring the subscription cancels timers and prevents pending
 reads from publishing into the retired view; durable commands are not replayed.
 
+Deck opening also belongs to this owner. It starts the existing browse session
+immediately, then uses the declared `view` command's refresh to obtain the
+completed visit's new-arrival count. The Home tile snapshot cannot supply that
+announcement. A newer opening, Home navigation or connection retirement revokes
+the earlier opening's presentation ownership without canceling its legitimate
+durable visit work. Completion never opens a Deck again, and an announcement
+requires that Deck still be active after reconciliation. Filters, deleted-Deck
+handling, paging and selection remain with the browse session; App retains DOM
+measurement and transition geometry. No transport revision ordering guarantee
+beyond those above is assumed.
+
 ## Authorization protocol
 
 Protocol identifiers and flow were rechecked against primary implementation
