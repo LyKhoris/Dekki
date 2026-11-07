@@ -29,7 +29,8 @@ export interface Snapshot {
 }
 export interface WorkPage { revision: number; total: number; offset: number; works: Work[] }
 export interface Suggestion { tag: string; count: number | null; translation?: string }
-export type Change = { revision: number } | { error: string } | { loginError: string }
+export interface SuggestionState { request: string; phase: 'tags' | 'counts' | 'idle'; results: Suggestion[]; error?: string }
+export type Change = { revision: number } | { error: string } | { loginError: string } | { suggestions: SuggestionState }
 
 // Public mobile protocol identifier, not user credentials. Shared because the
 // host accepts the same callback the library sends to Pixiv.
@@ -41,7 +42,7 @@ export interface LibraryOperations {
   snapshot: { request: { op: 'snapshot' }; result: Snapshot }
   preferences: { request: { op: 'preferences'; value: Preferences }; result: null }
   search: { request: { op: 'search'; tags: string[] }; result: { deck: string } }
-  suggest: { request: { op: 'suggest'; text: string; counts?: boolean }; result: Suggestion[] }
+  suggest: { request: { op: 'suggest'; request: string; text: string | null }; result: null }
   works: { request: { op: 'works'; deck: string; offset: number; limit: number; revision?: number; anchor?: string }; result: WorkPage }
   'delete-deck': { request: { op: 'delete-deck'; deck: string; purge: boolean }; result: { deleted: true; cacheError: string | null } }
   'cover-works': { request: { op: 'cover-works'; deck: string; offset: number; limit: number; revision?: number }; result: WorkPage }
@@ -107,7 +108,7 @@ export const operations: { [K in Operation]: OperationDefinition } = {
   },
   suggest: {
     owner: 'library', requiresReady: true, refresh: false,
-    validate: c => valid(typeof c.text === 'string' && c.text.length <= 200 && (c.counts === undefined || typeof c.counts === 'boolean'), 'Invalid search')
+    validate: c => valid(typeof c.request === 'string' && !!c.request.trim() && c.request.length <= 100 && (c.text === null || (typeof c.text === 'string' && c.text.length <= 200)), 'Invalid search')
   },
   works: {
     owner: 'library', requiresReady: true, refresh: false,
@@ -200,6 +201,14 @@ const vaultOps: VaultOperation[] = ['read', 'write', 'delete']
 function validateChange(value: unknown) {
   internal(!!value && typeof value === 'object')
   const change = value as Record<string, unknown>
+  if ('suggestions' in change) {
+    const state = change.suggestions as SuggestionState
+    internal(!!state && typeof state === 'object' && typeof state.request === 'string' && !!state.request.trim() && state.request.length <= 100 &&
+      ['tags', 'counts', 'idle'].includes(state.phase) && (state.error === undefined || typeof state.error === 'string') &&
+      Array.isArray(state.results) && state.results.length <= 6 && state.results.every(s => !!s && typeof s.tag === 'string' && !!s.tag.trim() &&
+        (s.count === null || (Number.isSafeInteger(s.count) && s.count >= 0)) && (s.translation === undefined || typeof s.translation === 'string')))
+    return
+  }
   internal(('revision' in change && Number.isInteger(change.revision)) ||
     ('error' in change && typeof change.error === 'string') ||
     ('loginError' in change && typeof change.loginError === 'string'))
