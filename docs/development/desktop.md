@@ -313,6 +313,15 @@ external checks are accounted for.
 
 ## Live UI iteration
 
+Viewer and Overlay use `components/modalFocus.ts` for active-dialog precedence,
+focus entry/containment, sibling isolation and trigger restoration. Descendant
+dialogs take precedence over their parent; other dialogs follow activation order.
+The owner remains active through Viewer's interruptible close motion. Viewer
+keeps Work/page keys and delegates its final grid return to BrowseSession.
+Triggers are captured before child autofocus and restored after the removal
+commit, unless another dialog has since taken ownership. Deck management remains
+on its existing menu/dialog path until its focus-ownership follow-up.
+
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve
 the open view. Changes to main/preload/backend need an Electron restart.
