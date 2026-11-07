@@ -8,7 +8,16 @@ import { Store } from '../src/backend/store'
 import { Pixiv } from '../src/backend/pixiv'
 import { Crawler } from '../src/backend/crawler'
 import { Images } from '../src/backend/images'
-import type { Snapshot } from '../src/shared/contract'
+import type { Change, Snapshot, SuggestionState } from '../src/shared/contract'
+
+// Observe the same progressive desktop events that Search consumes.
+function suggest(api: Pixiv) {
+  let finish!: (state: SuggestionState) => void
+  const done = new Promise<SuggestionState>(resolve => { finish = resolve })
+  const emit = (event: Change) => { if ('suggestions' in event && event.suggestions.phase === 'idle') finish(event.suggestions) }
+  void command({ op: 'suggest', request: 'first-deck-check', text: 'example' }, { api, emit })
+  return done
+}
 
 // Approved command/query seam: real storage/crawler, fake HTTP and vault only.
 async function library(response: () => Response, vault: (op: 'read' | 'write' | 'delete', value?: string) => Promise<string | null> = async () => null, token?: (init?: RequestInit) => Promise<Response>) {
@@ -156,11 +165,11 @@ test('a search during startup shares the saved-credential exchange instead of ro
   })
   const startup = api.restore()
   await started
-  const searching = command({ op: 'suggest', text: 'example', counts: false }, { api })
+  const searching = suggest(api)
   await new Promise(resolve => setImmediate(resolve))
   complete(Response.json({ access_token: 'restored', refresh_token: 'rotated', expires_in: 3600 }))
   await startup
-  assert.deepEqual(await searching, [{ tag: 'example', count: null }])
+  assert.deepEqual((await searching).results, [{ tag: 'example', count: null }])
   assert.equal(exchanges, 1)
 })
 
@@ -176,14 +185,14 @@ test('temporary token server failures preserve saved credentials and the shared 
       return Response.json({ access_token: 'restored', refresh_token: 'rotated', expires_in: 3600 })
     }, sleep: async () => {},
   }, { read: () => deadline, write: until => { deadline = until } })
-  const search = () => command({ op: 'suggest', text: 'example', counts: false }, { api })
-  await assert.rejects(search(), error => (error as any).kind === 'offline')
-  await assert.rejects(search(), error => (error as any).kind === 'throttle')
+  const search = () => suggest(api)
+  assert.match((await search()).error!, /Pixiv tags aren’t available/)
+  assert.match((await search()).error!, /Pixiv tags aren’t available/)
   await assert.rejects(api.restore(), error => (error as any).kind === 'throttle')
   assert.equal(requests, 2)
   assert.equal(deadline, Date.now() + 120000)
   t.mock.timers.tick(120001)
-  assert.deepEqual(await search(), [])
+  assert.deepEqual((await search()).results, [])
   assert.equal(api.session, 'Signed in'); assert.equal(deleted, false)
 })
 

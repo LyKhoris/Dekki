@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { callback } from '../shared/contract'
-import type { Suggestion } from '../shared/contract'
+import type { Change, Suggestion, SuggestionState } from '../shared/contract'
 
 // Public mobile protocol identifiers, not user credentials.
 // Protocol references: docs/development/auth.md (gallery-dl, checked 2026-10-21).
@@ -24,6 +24,7 @@ export class Pixiv {
   private restoring?: { generation: number; result: Promise<boolean> }
   private blockedUntil = 0
   private suggestionGeneration = 0
+  private suggestionRequest: string | undefined
   private suggestions = new Map<string, { names: Omit<Suggestion, 'count'>[]; expires: number }>()
   private counts = new Map<string, { count: number | null; expires: number }>()
   session = 'Signed out'
@@ -162,8 +163,25 @@ export class Pixiv {
     if (!data.illusts.length && next !== null) throw new RemoteError('protocol', 'Pixiv returned an empty page with more results. Please try again. Your library is safe.')
     return { works: data.illusts, next }
   }
-  async suggest(text: string, counts = true) {
+  async suggest(request: string, text: string | null, emit: (event: Change) => void = () => {}) {
+    // Cancellation is scoped to its owner: delayed close/clear cleanup cannot
+    // invalidate a later query (including one from a reopened Search).
+    if (text === null) {
+      if (this.suggestionRequest === request) { this.suggestionGeneration++; this.suggestionRequest = undefined }
+      return null
+    }
+    this.suggestionRequest = request
     const generation = ++this.suggestionGeneration
+    const publish = (phase: SuggestionState['phase'], results: Suggestion[], error?: string) => {
+      if (generation === this.suggestionGeneration) emit({ suggestions: { request, phase, results, ...(error ? { error } : {}) } })
+    }
+    publish('tags', [])
+    void this.suggestionResults(text, generation, results => publish('counts', results))
+      .then(results => publish('idle', results))
+      .catch(() => publish('idle', [], 'Pixiv tags aren’t available right now. Your saved Decks are still available. You can also type a tag you know and press Enter to add it.'))
+    return null
+  }
+  private async suggestionResults(text: string, generation: number, namesReady: (results: Suggestion[]) => void) {
     const valid = () => generation === this.suggestionGeneration
     // A settled query gets at most six aggregate summaries, never artwork pagination.
     // Superseded work is checked both before and after the shared request queue.
@@ -194,6 +212,12 @@ export class Pixiv {
       this.suggestions.set(lookup, { names, expires: Date.now() + 60_000 })
       while (this.suggestions.size > 32) this.suggestions.delete(this.suggestions.keys().next().value!)
     }
+    const order = (results: Suggestion[]) => results.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
+    const early = names.map(candidate => {
+      const cached = this.counts.get(candidate.tag)
+      return { ...candidate, count: cached && cached.expires > Date.now() ? cached.count : null }
+    })
+    namesReady(order(early))
     const results: Suggestion[] = []
     let sourceUnavailable = false
     for (const candidate of names) {
@@ -201,7 +225,7 @@ export class Pixiv {
       if (!valid()) return []
       const cached = this.counts.get(tag)
       let count = cached && cached.expires > Date.now() ? cached.count : null
-      if (counts && (!cached || cached.expires <= Date.now()) && !sourceUnavailable) {
+      if ((!cached || cached.expires <= Date.now()) && !sourceUnavailable) {
         try {
           // Pixiv's own search overview exposes separate illustration and manga
           // totals. Ignore novels/collections and never infer totals from samples.
@@ -223,6 +247,6 @@ export class Pixiv {
       }
       results.push({ ...candidate, count })
     }
-    return valid() ? results.sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0)) : []
+    return valid() ? order(results) : []
   }
 }
