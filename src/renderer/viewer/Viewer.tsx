@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { motion } from 'motion/react'
+import { motion, useIsPresent } from 'motion/react'
 import type { BrowseImageDemand, BrowseState, BrowseSession } from '../browse'
 import { art } from '../components/ArtworkImage'
 import { Actions } from '../components/Actions'
 import { Overlay } from '../components/Overlay'
+import { useModalFocus } from '../components/modalFocus'
 import { Icon } from '../components/Icon'
 import type { Work } from '../../shared/contract'
 import type { Run } from '../types'
@@ -27,6 +28,7 @@ function PrintLayers({ work, page, image, settle }: { work: Work; page: number; 
 }
 
 export function Viewer({ browse, session, rect, run, close, reduced, low }: { browse: BrowseState; session: BrowseSession; rect: DOMRect; run: Run; close: () => void; reduced: boolean; low: boolean }) {
+  const present = useIsPresent()
   const selection = browse.selection!
   const work = selection.work
   const page = selection.page
@@ -47,6 +49,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
   const [menu, setMenu] = useState(false)
   const closeMenu = useCallback(() => setMenu(false), [])
   const resume = useCallback(() => { leaving.current = false; setExiting(false) }, [])
+  const surface = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLDivElement>(null)
   const ratio = work.width / Math.max(1, work.height)
   // Fixed print gutters: the plates and the tool row sit in the margin, never on
@@ -67,26 +70,21 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
     session.navigate(delta)
   }, [session])
   const turnPage = useCallback((delta: number) => { resume(); session.detailPage(delta) }, [resume, session])
-  useEffect(() => { card.current?.focus() }, [])
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || menu || e.ctrlKey || e.metaKey || e.altKey || (e.target instanceof Element && e.target.closest('.panel, input, textarea, select, [contenteditable="true"]'))) return
-      if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k', 'Escape'].includes(e.key)) e.preventDefault()
-      if (['ArrowRight', 'l'].includes(e.key)) navigate(1)
-      if (['ArrowLeft', 'h'].includes(e.key)) navigate(-1)
-      if (['ArrowDown', 'j'].includes(e.key)) turnPage(1)
-      if (['ArrowUp', 'k'].includes(e.key)) turnPage(-1)
-      if (e.key === 'Escape') exit()
-      if (e.key === 'Tab') {
-        const buttons = Array.from(card.current!.closest('.viewer')!.querySelectorAll<HTMLElement>('button:not(:disabled)'))
-        const i = buttons.indexOf(document.activeElement as HTMLElement)
-        if (e.shiftKey && i <= 0) { e.preventDefault(); buttons.at(-1)?.focus() }
-        else if (!e.shiftKey && i === buttons.length - 1) { e.preventDefault(); buttons[0]?.focus() }
-      }
+  useModalFocus(surface, {
+    // The manual close animation has settled when presence ends. Release
+    // isolation before Grid applies its pending return focus.
+    active: present,
+    initialFocus: () => card.current,
+    restoreFocus: false,
+    onEscape: exit,
+    onKeyDown: event => {
+      if (['ArrowRight', 'l', 'ArrowLeft', 'h', 'ArrowDown', 'j', 'ArrowUp', 'k'].includes(event.key)) event.preventDefault()
+      if (['ArrowRight', 'l'].includes(event.key)) navigate(1)
+      if (['ArrowLeft', 'h'].includes(event.key)) navigate(-1)
+      if (['ArrowDown', 'j'].includes(event.key)) turnPage(1)
+      if (['ArrowUp', 'k'].includes(event.key)) turnPage(-1)
     }
-    window.addEventListener('keydown', listener)
-    return () => window.removeEventListener('keydown', listener)
-  }, [navigate, turnPage, exit, menu])
+  })
 
   // Two rows of tags, then a count. The measurement runs before paint, so the
   // full list never flashes; the counter holds one slot of the second row.
@@ -131,7 +129,7 @@ export function Viewer({ browse, session, rect, run, close, reduced, low }: { br
   const destination = anchor && anchor.top > -anchor.height && anchor.top < window.innerHeight ? anchor : null
   const from = { x: original.x + original.width / 2 - window.innerWidth / 2, y: original.y + original.height / 2 - window.innerHeight / 2, scale: original.width / width }
   const to = destination ? { x: destination.x + destination.width / 2 - window.innerWidth / 2, y: destination.y + destination.height / 2 - window.innerHeight / 2, scale: destination.width / width, opacity: 1 } : { x: 0, y: 0, scale: .98, opacity: 0 }
-  return <motion.div className={'viewer' + (exiting ? ' exiting' : '')} data-frame="print" role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.83)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
+  return <motion.div ref={surface} tabIndex={-1} className={'viewer' + (exiting ? ' exiting' : '')} data-frame="print" role="dialog" aria-modal="true" aria-label={work.title} initial={{ backgroundColor: 'rgba(0,0,0,0)' }} animate={{ backgroundColor: exiting ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,.83)' }} onMouseDown={e => { if (e.target === e.currentTarget) exit() }}>
     {!low && !reduced && <>
       {pass.outgoing && pass.outgoing.work.id !== work.id && <motion.div key={pass.outgoing.work.id} className="zoom-ambient" aria-hidden="true" style={{ backgroundImage: `url("${art(pass.outgoing.work.id)}")` }} initial={false} animate={{ opacity: 0 }} transition={{ duration: .18 }} />}
       <motion.div key={work.id} className="zoom-ambient" aria-hidden="true" style={{ backgroundImage: `url("${art(work.id)}")` }} initial={{ opacity: 0 }} animate={{ opacity: .42 }} transition={{ duration: .22 }} />

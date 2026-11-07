@@ -141,6 +141,16 @@ single-instance lock prevents competing database writers.
 Deck query identity sorts and deduplicates exact Unicode tag strings without
 case folding or Unicode normalization. Search input accepts multiword English
 translations as one lookup phrase, using underscores for mobile autocomplete.
+The Pixiv module owns the complete suggestion lifecycle behind the existing
+`suggest` command and change events. One request identifier starts a query;
+`text: null` cancels only that identifier. It publishes names before enriching
+counts, suppresses superseded events and queued requests, and applies one 300 ms
+backend debounce. Search subscribes to its current request and presents results;
+it has no second debounce, counts request or blank-text invalidation protocol.
+The shared request queue still applies account pacing/backoff. Names are cached
+for one minute (32 queries), totals for fifteen minutes and unavailable totals
+for one minute (256 tags); each settled query enriches at most six candidates.
+
 Suggestions retain Pixiv's original tag and show its English translation when
 available. Selecting a suggestion adds the canonical original tag, not separate
 words from its translation. Canonical tags sent to artwork search cannot contain
@@ -223,6 +233,47 @@ artwork anchor. Geometry estimates for unvisited blocks are refined as they are
 browsed. The viewer follows the current filtered order, ignores superseded
 navigation responses and keys progressive images by work/page.
 
+### Library snapshot synchronization
+
+Transport inspection for #71: preload commands use `ipcRenderer.invoke`; the
+host correlates utility-process replies by request ID with a 180-second timeout.
+The utility's asynchronous message handlers can overlap while commands await
+network, image or vault work, so requests do not establish global command
+completion order. A snapshot captures Decks, preferences, recents and session
+synchronously in one utility-process turn. There is no observed response-order
+defect behind this change.
+
+Library change notifications are coalesced for 100 ms in the utility, then
+forwarded by the host through the preload subscription. They are invalidations,
+not snapshots or replayable acknowledgements. The in-memory revision advances
+for many storage writes and coalesced changes, but session/recents can change
+before that notification and the revision resets on process restart. It is not
+a complete ordering token for accepted snapshots.
+
+The renderer synchronization owner therefore accepts serialized snapshot reads
+without rejecting equal revisions. Startup, retry and successful commands use
+that same publication path; the operation contract remains the authority for
+command refresh policy. Requests arriving during a read wait for a subsequent
+read, so a command cannot be satisfied by a snapshot begun before it completed.
+Background revision notifications coalesce for 750 ms without extending the
+deadline on each event. A notification during a read still schedules a later
+read. Presentation and browse reconciliation receive the same accepted snapshot;
+the browse session retains ownership of pages, selection and identity anchors.
+Read failures retain the accepted snapshot and report a separate retryable
+library error. Retiring the subscription cancels timers and prevents pending
+reads from publishing into the retired view; durable commands are not replayed.
+
+Deck opening also belongs to this owner. It starts the existing browse session
+immediately, then uses the declared `view` command's refresh to obtain the
+completed visit's new-arrival count. The Home tile snapshot cannot supply that
+announcement. A newer opening, Home navigation or connection retirement revokes
+the earlier opening's presentation ownership without canceling its legitimate
+durable visit work. Completion never opens a Deck again, and an announcement
+requires that Deck still be active after reconciliation. Filters, deleted-Deck
+handling, paging and selection remain with the browse session; App retains DOM
+measurement and transition geometry. No transport revision ordering guarantee
+beyond those above is assumed.
+
 ## Authorization protocol
 
 Protocol identifiers and flow were rechecked against primary implementation
@@ -272,6 +323,26 @@ spec’s validation policy; release delivery remains open until the applicable
 external checks are accounted for.
 
 ## Live UI iteration
+
+Viewer, Overlay and Deck management use `components/modalFocus.ts` for active-dialog precedence,
+focus entry/containment, sibling isolation and trigger restoration. Descendant
+dialogs take precedence over their parent; other dialogs follow activation order.
+The owner remains active through Viewer's interruptible close motion, then releases
+isolation as presence retires so the grid can focus its return card. Viewer
+keeps Work/page keys and delegates its final grid return to BrowseSession.
+Triggers are captured before child autofocus and restored after the removal
+commit, unless another dialog has since taken ownership. Deck management supplies
+its busy dismissal guard and surviving Home tile landing; the owner recovers
+focus when cover choices disappear or become disabled. Its menu policy enters
+menuitems, cycles vertically with Home/End support and dismisses on Tab, while
+management dialogs retain normal forward/reverse Tab containment. Switching from
+the menu to a dialog renews entry without restoring focus through the Home tile.
+
+The focused renderer check is `node scripts/check-modal-focus.cjs 19347` from
+Home. After opening a populated Deck, add `--viewer` to check that closing Detail
+restores focus to the displayed Work and releases background isolation. Both
+modes require a focused, visible native window and an existing real library;
+they never sign in or seed storage.
 
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve
