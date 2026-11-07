@@ -141,6 +141,16 @@ single-instance lock prevents competing database writers.
 Deck query identity sorts and deduplicates exact Unicode tag strings without
 case folding or Unicode normalization. Search input accepts multiword English
 translations as one lookup phrase, using underscores for mobile autocomplete.
+The Pixiv module owns the complete suggestion lifecycle behind the existing
+`suggest` command and change events. One request identifier starts a query;
+`text: null` cancels only that identifier. It publishes names before enriching
+counts, suppresses superseded events and queued requests, and applies one 300 ms
+backend debounce. Search subscribes to its current request and presents results;
+it has no second debounce, counts request or blank-text invalidation protocol.
+The shared request queue still applies account pacing/backoff. Names are cached
+for one minute (32 queries), totals for fifteen minutes and unavailable totals
+for one minute (256 tags); each settled query enriches at most six candidates.
+
 Suggestions retain Pixiv's original tag and show its English translation when
 available. Selecting a suggestion adds the canonical original tag, not separate
 words from its translation. Canonical tags sent to artwork search cannot contain

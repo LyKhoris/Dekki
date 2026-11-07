@@ -66,7 +66,7 @@ port.on('message', async (event: { data: unknown }) => {
       crawler.lifecycle.logout()
       changed()
     } else if (m.type === 'image') result = await imageRequest({ work: m.work, page: m.page, kind: m.kind }, { images })
-    else result = await command(m.command, { store, api, crawler, images, changed })
+    else result = await command(m.command, { store, api, crawler, images, changed, emit: event => { if (!closing) port.postMessage({ type: 'event', event }) } })
     port.postMessage({ type: 'reply', id: m.id, result })
   } catch (error) {
     // Never serialize upstream payloads, token responses or private parameters.

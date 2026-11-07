@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Deck, Snapshot, Suggestion } from '../../shared/contract'
+import type { Deck, Snapshot } from '../../shared/contract'
 import type { Run } from '../types'
 import { Icon } from '../components/Icon'
+import { useSuggestions } from '../suggestions'
 
 const modifier = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 
@@ -25,52 +26,19 @@ function plainly(error: unknown) {
   return message || 'The Deck could not be opened. Your tags are still here; try again.'
 }
 
-// `run` stays in the signature because every overlay accepts it, but building
-// reports its own failure in place: the App banner cannot say whether a Deck
-// was saved, and a first-page failure is this overlay's to explain.
+// First-page failures stay in Search so retry preserves the selected tags.
 export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [phase, setPhase] = useState<'idle' | 'tags' | 'counts'>('idle')
-  const [suggestionError, setSuggestionError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [failure, setFailure] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const sequence = useRef(0)
+  const { results: suggestions, phase, error: suggestionError } = useSuggestions(text, attempt)
 
-  useEffect(() => {
-    const current = ++sequence.current
-    const query = text.trim()
-    setSuggestions([])
-    setActiveId(null)
-    setSuggestionError('')
-    if (!query) { setPhase('idle'); return }
-    setPhase('tags')
-    const timer = setTimeout(() => {
-      void (async () => {
-        const names = await window.dekki.command({ op: 'suggest', text: query, counts: false })
-        if (sequence.current !== current) return
-        setSuggestions(names)
-        // Names land first so the list is usable; totals then sort it.
-        if (names.some(s => s.count === null)) {
-          setPhase('counts')
-          const counted = await window.dekki.command({ op: 'suggest', text: query, counts: true })
-          if (sequence.current === current) setSuggestions(counted)
-        }
-      })().catch(() => {
-        if (sequence.current === current) setSuggestionError('Pixiv tags aren’t available right now. Your saved Decks are still available. You can also type a tag you know and press Enter to add it.')
-      }).finally(() => { if (sequence.current === current) setPhase('idle') })
-    }, 300)
-    return () => {
-      clearTimeout(timer); sequence.current++
-      // Invalidate queued aggregate lookups even when input is cleared or closed.
-      void window.dekki.command({ op: 'suggest', text: '', counts: false }).catch(() => {})
-    }
-  }, [text, attempt])
+  useEffect(() => { setActiveId(null) }, [text, attempt])
 
   const query = text.trim()
   const lower = query.toLocaleLowerCase()
@@ -111,9 +79,8 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
       input.current?.focus()
       return
     }
-    sequence.current++
-    setSuggestions([]); setActiveId(null)
-    setTags(old => [...old, tag]); setText(''); setStatus(''); setFailure(''); setSuggestionError('')
+    setActiveId(null)
+    setTags(old => [...old, tag]); setText(''); setStatus(''); setFailure('')
     input.current?.focus()
   }
 
@@ -136,7 +103,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
 
   const build = async () => {
     if (!tags.length || busy) return
-    setBusy(true); setFailure(''); setSuggestionError(''); setStatus('Requesting the first page from Pixiv…')
+    setBusy(true); setFailure(''); setStatus('Requesting the first page from Pixiv…')
     try {
       const result = await window.dekki.command({ op: 'search', tags })
       setStatus('')
@@ -150,7 +117,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
     if (option.kind === 'tag' || option.kind === 'typed') add(option.tag)
     else if (option.kind === 'deck') open(option.deck.id)
     else {
-      setSuggestions([]); setActiveId(null); setTags(option.tags); setText(''); setStatus(''); setFailure('')
+      setActiveId(null); setTags(option.tags); setText(''); setStatus(''); setFailure('')
       input.current?.focus()
     }
   }
@@ -200,7 +167,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
         </span>)}
         <input ref={input} autoFocus data-initial-focus value={text} disabled={busy} autoComplete="off" spellCheck={false}
           onChange={e => {
-            sequence.current++; setSuggestions([]); setActiveId(null); setText(e.target.value); setStatus(''); setFailure('')
+            setActiveId(null); setText(e.target.value); setStatus(''); setFailure('')
           }}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
