@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Deck, WorkPage } from '../shared/contract'
+import type { Bridge, Deck, WorkPage } from '../shared/contract'
 import { Icon } from './components/Icon'
 
 export interface DeckMenuTarget { id: string; x: number; y: number; trigger: HTMLButtonElement }
@@ -9,8 +9,8 @@ const focusable = (node: HTMLElement) => Array.from(node.querySelectorAll<HTMLEl
 
 // The menu is invoked from a tile; the dialogs stay on Home and restore the
 // tile's focus, or its neighbor/add tile when deletion removes the trigger.
-export function DeckManagement({ deck, target, close, changed, report, image }: {
-  deck: Deck; target: DeckMenuTarget; close: () => void; changed: () => Promise<unknown>
+export function DeckManagement({ deck, target, close, command, report, image }: {
+  deck: Deck; target: DeckMenuTarget; close: () => void; command: Bridge['command']
   report: (message: string) => void; image: (id: string) => React.ReactNode
 }) {
   const [mode, setMode] = useState<Mode>('menu')
@@ -53,7 +53,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
     setLoading(true); setError('')
     // Each chooser page is an independent view of current members. Pinning later
     // pages to the first revision makes unrelated background updates reset it.
-    void window.dekki.command({ op: 'cover-works', deck: deck.id, offset, limit: pageSize }).then(value => {
+    void command({ op: 'cover-works', deck: deck.id, offset, limit: pageSize }).then(value => {
       if (current) setPage(value)
     }).catch(reason => {
       if (!current) return
@@ -61,7 +61,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
     })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [mode, deck.id, deck.adult, offset, retry])
+  }, [mode, deck.id, deck.adult, offset, retry, command])
   // A page replacement or busy state can remove/disable the focused choice.
   // Keep focus inside the dialog instead of letting the browser return to body.
   useLayoutEffect(() => {
@@ -74,7 +74,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
   const act = async (operation: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true); setError('')
-    try { await operation(); await changed(); close() }
+    try { await operation(); close() }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save this change. Try again.') }
     finally { setBusy(false) }
   }
@@ -103,19 +103,19 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
       else if (!event.shiftKey && index === items.length - 1) { event.preventDefault(); items[0]?.focus() }
     }
   }
-  const choose = (work: string | null) => void act(() => window.dekki.command({ op: 'cover-deck', deck: deck.id, work }))
+  const choose = (work: string | null) => void act(() => command({ op: 'cover-deck', deck: deck.id, work }))
   const title = mode === 'rename' ? 'Rename Deck' : mode === 'delete' ? 'Delete Deck?' : 'Choose cover'
   return <div className={mode === 'menu' ? 'deck-menu-layer' : 'overlay deck-management-overlay'} onPointerDown={event => { if (event.target === event.currentTarget) dismiss() }} onContextMenu={event => event.preventDefault()} onKeyDown={key} onFocusCapture={event => { lastFocus.current = event.target as HTMLElement }}>
     {mode === 'menu' ? <div ref={node} tabIndex={-1} role="menu" aria-label={'Manage ' + deck.name} className="deck-context-menu" style={position} aria-busy={busy}>
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => { setMode('rename'); setError('') }}>Rename…</button>
-      <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => void act(() => window.dekki.command({ op: 'pin-deck', deck: deck.id, value: !deck.pinned }))}>{deck.pinned ? 'Unpin' : 'Pin'}</button>
+      <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => void act(() => command({ op: 'pin-deck', deck: deck.id, value: !deck.pinned }))}>{deck.pinned ? 'Unpin' : 'Pin'}</button>
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => { setMode('cover'); setError('') }}>Choose cover…</button>
       <div role="separator" />
       <button role="menuitem" tabIndex={-1} disabled={busy} onClick={() => { setMode('delete'); setError('') }}>Delete…</button>
       {error && <p className="management-error" role="alert">{error}</p>}
     </div> : <div ref={node} tabIndex={-1} className={'panel deck-management-panel ' + (mode === 'cover' ? 'cover-panel' : '')} role="dialog" aria-modal="true" aria-label={title + ' — ' + deck.name} aria-busy={busy}>
       <header><h1>{title}</h1><button className="icon" disabled={busy} onClick={dismiss} aria-label={'Close ' + title}><Icon name="close" /></button></header>
-      {mode === 'rename' && <form onSubmit={event => { event.preventDefault(); void act(() => window.dekki.command({ op: 'rename-deck', deck: deck.id, name })) }}>
+      {mode === 'rename' && <form onSubmit={event => { event.preventDefault(); void act(() => command({ op: 'rename-deck', deck: deck.id, name })) }}>
         <label htmlFor="deck-name">Deck name</label>
         <input id="deck-name" data-initial-focus value={name} maxLength={200} required disabled={busy} autoComplete="off" spellCheck={false} onChange={event => setName(event.target.value)} />
         <div className="button-row"><button type="button" disabled={busy} onClick={dismiss}>Cancel</button><button className="primary" disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save name'}</button></div>
@@ -126,7 +126,7 @@ export function DeckManagement({ deck, target, close, changed, report, image }: 
         <label className="purge-option"><input type="checkbox" checked={purge} disabled={busy} onChange={event => setPurge(event.target.checked)} />Also remove cached art</label>
         <p className="management-note">Shared images, Kept art and protected downloads are preserved. With this off, cached images stay until normal cache cleanup removes them.</p>
         <div className="button-row"><button data-initial-focus disabled={busy} onClick={dismiss}>Cancel</button><button className="danger" disabled={busy} onClick={() => void act(async () => {
-          const result = await window.dekki.command({ op: 'delete-deck', deck: deck.id, purge })
+          const result = await command({ op: 'delete-deck', deck: deck.id, purge })
           if (result.cacheError) report(result.cacheError)
         })}>{busy ? 'Deleting…' : 'Delete Deck'}</button></div>
       </>}

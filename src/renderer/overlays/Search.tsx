@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Deck, Snapshot, Suggestion } from '../../shared/contract'
-import type { Run } from '../types'
+import type { Bridge, Deck, Snapshot, Suggestion } from '../../shared/contract'
 import { Icon } from '../components/Icon'
 
 const modifier = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl'
@@ -25,10 +24,9 @@ function plainly(error: unknown) {
   return message || 'The Deck could not be opened. Your tags are still here; try again.'
 }
 
-// `run` stays in the signature because every overlay accepts it, but building
-// reports its own failure in place: the App banner cannot say whether a Deck
-// was saved, and a first-page failure is this overlay's to explain.
-export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[]; run: Run; open: (id: string) => void }) {
+// Building reports its own failure in place; synchronized commands still own
+// successful library refresh without hiding this overlay's first-page errors.
+export function Search({ state, decks, command, open }: { state: Snapshot; decks: Deck[]; command: Bridge['command']; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [suggestions, setSuggestions] = useState<Suggestion[]>([])
@@ -138,7 +136,7 @@ export function Search({ state, decks, open }: { state: Snapshot; decks: Deck[];
     if (!tags.length || busy) return
     setBusy(true); setFailure(''); setSuggestionError(''); setStatus('Requesting the first page from Pixiv…')
     try {
-      const result = await window.dekki.command({ op: 'search', tags })
+      const result = await command({ op: 'search', tags })
       setStatus('')
       if (result?.deck) open(result.deck)
     } catch (error) {
