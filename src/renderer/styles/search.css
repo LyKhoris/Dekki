@@ -1,5 +1,7 @@
 /* New Deck alone is a fixed portrait editor. Generic panels keep their layout. */
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.new-deck-overlay{padding:20px}
+.new-deck-content{height:100%;min-height:0}
 .panel.new-deck-panel{
   position:relative;
   width:min(360px,calc(100dvw - 40px),calc((100dvh - 40px)*var(--new-deck-ratio)));
@@ -11,6 +13,10 @@
   border-radius:16px;
   background:#1b1b1b;
   backdrop-filter:none;
+  transform-origin:top left;
+  /* Global reduced-motion material fades must not turn a geometry snap into
+     a CSS transform transition after the active travel is canceled. */
+  transition-property:none;
 }
 .panel.new-deck-panel>header{position:absolute;top:10px;right:10px;margin:0;z-index:1}
 .new-deck-panel .search,.new-deck-panel .search>form{height:100%;min-height:0;display:flex;flex-direction:column;min-width:0}

@@ -63,6 +63,8 @@ app.whenReady().then(async () => {
   await wait('!!document.querySelector(".add-tile")', 'Home add tile')
   await click('.add-tile')
   await wait('document.activeElement?.getAttribute("role") === "combobox"', 'immediate tag input focus')
+  // Focus is available during travel; settled geometry is a separate observation.
+  await wait('Math.abs(document.querySelector("[role=dialog]").getBoundingClientRect().width - 360) < .1', 'portrait travel settles')
   const blank = await read(`(()=>{const panel=document.querySelector('[role=dialog]'),r=panel.getBoundingClientRect();return {name:panel.getAttribute('aria-label'),text:panel.innerText,placeholder:panel.querySelector('input').placeholder,width:r.width,height:r.height,x:r.x,y:r.y,source:document.querySelector('.add-tile').offsetWidth/document.querySelector('.add-tile').offsetHeight}})()`)
   assert.equal(blank.name, 'New Deck')
   assert.equal(blank.text.trim(), '', 'Blank editor contains no heading, help, history or action')

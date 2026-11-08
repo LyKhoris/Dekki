@@ -5,6 +5,9 @@
 > Motion/Vite is the UI direction. Expressive, energetic, interruptible motion
 > with springs/overshoot supersedes the former restrained/no-overshoot brief.
 > The dark-only minimal Home is recorded in `docs/design/ui-ux.md`.
+> [New Deck spec #82](https://github.com/LyKhoris/Dekki/issues/82) refines creation:
+> the add tile becomes a blank portrait editor, with restrained non-bouncy travel
+> and no existing-Deck/recent-search rows. Other surfaces retain their motion direction.
 > See [the desktop release specification](https://github.com/LyKhoris/Dekki/issues/32)
 > for first-release scope and defaults; broader ideas below do not automatically
 > become rebuild requirements.
@@ -84,8 +87,10 @@ to anything that reads as "better sorting."
   Deck; deleting the old one is cheap because a mistyped tag is caught in
   seconds.
 - **Tag entry:** live **autocomplete** against Pixiv, showing **each tag's
-  artwork count** and **sorted by most works first**, combined with **recent
-  searches** and **existing Decks**. Offline fallback: recents + existing Decks.
+  artwork count** and **sorted by most works first**. Under #82, New Deck is a
+  fixed-proportion blank portrait editor with confirmed AND chips and a compact
+  public total/Create Deck area. Existing Deck navigation stays in Home and the
+  command palette; hiding recents here does not delete stored history.
 - **Zero-result tags are reported plainly** — no empty Deck is saved.
 - **Novels are out of scope.** Image-centric only: illustrations and manga.
 - Filters: **Date range · R-18 · AI-generated · Type · Min bookmarks ·

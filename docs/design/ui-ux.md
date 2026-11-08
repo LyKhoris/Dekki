@@ -27,9 +27,9 @@ earlier "library-first grid with a slim persistent search field" reading of
 - No wordmark, library label, Deck count, sort control, "New deck" control,
   status line, shortcut hints, theme toggle, connection status, or persistent
   window controls.
-- No search field. Search becomes an invoked surface (`⌘K` / `/`), not a
-  persistent element. The exact first-run / empty-library affordance is still
-  open because it must not add Home chrome in the normal case.
+- No search field. `/` and the add card invoke New Deck; `⌘K` opens the command
+  palette. The empty library uses the existing add card and first-Deck prompt,
+  without adding chrome to populated Home.
 - Decks sit in a single row, centred horizontally **and vertically**. The row is
   the only content.
 - Deck tiles are rounded (16 px), softly shadowed, with a faint edge highlight
@@ -45,13 +45,43 @@ earlier "library-first grid with a slim persistent search field" reading of
 - The background is a low-saturation wash blended from the visible Deck cover
   palettes. It is deliberately stronger than the first pass, so the Home reads
   as the colour of the library, not a flat neutral.
-- The last card in the row is a **skeleton add card**, not a Deck. It has a
-  quiet shimmer, a faint plus at rest, and a "New deck" label on hover.
-  Clicking it opens the **add-Deck overlay**.
-- The add-Deck overlay is the only search entry point: a search field over a
-  dimmed Home, with existing Decks, recents, and Pixiv tag suggestions from the
-  real controller. `⌘K` remains the command palette; `/` and the add card open
-  this overlay; `Esc` closes it.
+- The last card is the existing **add card**, not a Deck: a quiet static frame,
+  plus and New Deck label. Its resting appearance and responsive/empty geometry
+  are retained by [New Deck spec #82](https://github.com/LyKhoris/Dekki/issues/82).
+- Clicking it, pressing `/`, or choosing New Deck in the palette expands that
+  tile into the creation editor described below. `⌘K` remains the palette.
+
+### New Deck — accepted #82 refinement
+
+- One mostly opaque dark portrait card, approximately 360 CSS pixels wide,
+  centered and constrained proportionally to both viewport dimensions. Its
+  aspect comes from the actual Home tile, including responsive and empty variants.
+- The tile travels to center in roughly one third of a second, without bounce,
+  overshoot or flip. Home stays stationary, dim and inert, with the source slot
+  reserved; there is no duplicate visible tile or extra background blur. Source
+  entry from Deck/detail or an offscreen shelf brings Home's add tile into view first.
+- Focus and ordinary typing are immediate, independent of travel. Selected
+  removable AND chips sit above “Search tags…”, suggestions occupy a bounded
+  scrolling middle region, and the compact public total/Create Deck area appears
+  at the bottom only after selection. The card never grows with its contents.
+- No visible heading, expanded plus, recent/existing-Deck rows, group headings,
+  tutorial copy, preview artwork or temporary cover. Keep canonical suggestions,
+  translations, truthful counts and concise actionable errors. Stored history
+  and command-palette Deck navigation remain intact.
+- Button and keyboard activation share eligibility: confirmed tags, no unresolved
+  input, no current submission/composition, and no known-zero total. Unavailable
+  counts are not zero. Enter confirms input before it can create a Deck.
+- Escape, outside click and Close reverse toward the source slot, including
+  interruptions and rapid reopen. Release isolation and restore source focus on
+  return completion; unsubmitted drafts reopen blank. Generic dialogs retain
+  their separate focus and motion behavior.
+- Submission outlives dismissal, but dismissal immediately revokes that
+  presentation's right to navigate, even during return. Only success while still
+  open enters the returned Deck directly, without a return-to-shelf interlude.
+  Older outcomes cannot alter a newer editor; background failure is non-blocking.
+- Live system and explicit reduced motion omit translation/scale and safely
+  settle active travel. Low effects remains separate. This restrained transition
+  is a scoped exception to the expressive motion used elsewhere.
 
 Rejected: the Shelf/Grid/Rows variants with a library header, tile metadata,
 and persistent search. They were the first preview; the critique was "too much
@@ -133,9 +163,6 @@ page affordances and exact motion tuning remain open to live critique.
 - Alt text for Home? No labels are visible; accessibility names still required.
 - Deck: density and card material; exact spring feel remains under live critique.
 - Zoom: framed vs edge-to-edge, scrim metadata, page affordance.
-- What the empty library shows when there is no art to centre.
-- How search is invoked and how a first Deck is started without persistent
-  chrome.
 - Motion budget: what changes vs what is preserved.
 - Icon set beyond window controls.
 

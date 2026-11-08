@@ -411,6 +411,17 @@ it opens no listener and blocks network traffic. Optional `blank`, `draft`,
 events do not establish native IME compatibility; offscreen software-rendered
 captures do not establish native-platform, motion or hardware performance.
 
+The focused shelf/editor motion journey uses that same built application and
+controlled bridge: `node_modules/.bin/electron scripts/check-new-deck-motion.cjs`.
+It observes source/center/return bounds and captures, immediate typing, stationary
+isolated Home, click/slash/palette entry from Home/Deck/detail, offscreen sources,
+rapid reversal/reopen, empty/responsive resize, live system/explicit reduced motion
+and sign-in gating. Its unique `/tmp/opencode/dekki-82-85-motion-*` directory holds
+screenshots, opening geometry and public bridge commands. All artwork in this
+journey is a local controlled protocol response, not a real library or network
+request. These are bounded renderer observations, not an installed native journey,
+OS/IME/accessibility acceptance, compositor-smoothness or Intel UHD certification.
+
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve
 the open view. Changes to main/preload/backend need an Electron restart.
