@@ -197,11 +197,15 @@ controls or sidebar.
 Suggestions must retrieve actual per-tag illustration/manga artwork totals and
 show them beside each tag, ordered top-to-bottom from most artwork to least.
 Known zero is distinct from an unavailable count; genuinely unknown totals sort
-after known totals with deterministic ties. The mobile autocomplete supplies names; bounded overview queries obtain public
-illustration-plus-manga totals. Names appear first while totals load, then the
+after known totals with deterministic ties. Mobile autocomplete supplies names;
+bounded illustration and manga summaries obtain public totals using Pixiv's
+normal broader tag matching (two media requests for each of at most six tags,
+without pagination). The exact-tag overview source is superseded; see
+[matching observations](../development/pixiv-search.md). Names appear first while totals load, then the
 counted list sorts by descending total; repeat queries use cached counts. Restricted
-artwork may differ from these public totals. Clearing/closing search invalidates
-queued lookups. Release evidence is tracked by #25. Count retrieval must be bounded, debounced,
+artwork and local Deck filters may differ from these public per-tag totals. Clearing/closing search invalidates
+queued lookups. Matching correction evidence is tracked by #75, with the earlier
+count work on #25. Count retrieval must be bounded, debounced,
 cached/canceled or stale-ignored and share the API pacing policy, without crawling
 suggested tags or substituting local indexed membership for Pixiv totals.
 
