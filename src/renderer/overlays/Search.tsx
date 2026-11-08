@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Bridge, Deck, Snapshot } from '../../shared/contract'
+import type { Deck, Snapshot } from '../../shared/contract'
 import { Icon } from '../components/Icon'
 import { useSuggestions } from '../suggestions'
 import { useTagCount } from '../tag-count'
@@ -26,9 +26,9 @@ function plainly(error: unknown) {
   return message || 'The Deck could not be opened. Your tags are still here; try again.'
 }
 
-// Building reports its own failure in place; synchronized commands still own
-// successful library refresh without hiding this overlay's first-page errors.
-export function Search({ state, decks, command, open }: { state: Snapshot; decks: Deck[]; command: Bridge['command']; open: (id: string) => void }) {
+// App owns the submitted command beyond this editor's lifetime. Only a failure
+// still owned by this presentation returns text; other outcomes retire silently.
+export function Search({ state, decks, submit, open }: { state: Snapshot; decks: Deck[]; submit: (tags: string[]) => Promise<string | null>; open: (id: string) => void }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -36,6 +36,7 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [failure, setFailure] = useState('')
+  const submitting = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const { results: suggestions, phase, error: suggestionError } = useSuggestions(text, attempt)
   const total = useTagCount(tags)
@@ -104,18 +105,18 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
   }
 
   const build = async () => {
-    if (!tags.length || busy) return
+    if (!tags.length || submitting.current) return
+    submitting.current = true
     setBusy(true); setFailure(''); setStatus('Requesting the first page from Pixiv…')
-    try {
-      const result = await command({ op: 'search', tags })
-      setStatus('')
-      if (result?.deck) open(result.deck)
-    } catch (error) {
-      setStatus(''); setFailure(plainly(error))
-    } finally { setBusy(false) }
+    const error = await submit(tags)
+    if (error !== null) {
+      setStatus(''); setFailure(plainly(error)); setBusy(false)
+      submitting.current = false
+    }
   }
 
   const activate = (option: Option) => {
+    if (busy) return
     if (option.kind === 'tag' || option.kind === 'typed') add(option.tag)
     else if (option.kind === 'deck') open(option.deck.id)
     else {
@@ -199,7 +200,7 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
       <div className="search-submit">
         <p id="tag-entry-help" className="search-hint">Search a name, then choose a tag. Spaces stay in your search.<span><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> add · <kbd>{modifier}</kbd><kbd>↵</kbd> build</span></p>
         <button type="button" onClick={() => void build()} disabled={busy || !tags.length} className="primary">
-          {busy ? 'Starting…' : 'Build Deck'}<kbd aria-hidden="true">{modifier}↵</kbd>
+          {busy ? 'Creating…' : <>Build Deck<kbd aria-hidden="true">{modifier}↵</kbd></>}
         </button>
       </div>
     </form>
@@ -210,7 +211,7 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
         : <span className="visually-hidden" role="status" aria-live="polite">{phase === 'counts' ? 'Counting artwork totals.' : ''}</span>}
     {!failure && !status && phase === 'tags' && !suggestions.length && <p className="suggestion-status" role="status">Looking up Pixiv tags…</p>}
     {!failure && !status && !suggestionError && phase === 'idle' && /\s/.test(query) && !tagOptions.length && <p className="suggestion-status" role="status">No matching Pixiv tags found. Try another name for this tag.</p>}
-    {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
+    {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" disabled={busy} onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
 
     <div id="search-options" role="listbox" aria-label="Search suggestions" aria-describedby={tagOptions.length ? 'public-count-help' : undefined} aria-busy={phase !== 'idle' || busy}>
       {group((tagOptions.length || phase !== 'idle') ? 'Pixiv tags' : 'Add this tag', pixivOptions)}
