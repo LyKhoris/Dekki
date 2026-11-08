@@ -27,6 +27,23 @@ discard sample artwork and never follow pagination. Both totals must be valid.
 They remain public per-tag totals, irrespective of selected AND tags, account
 restrictions, or the Deck's SFW/Keep filters.
 
+The New Deck confirmed-selection preview (#78) uses those same two aggregates
+with all confirmed tags joined by Pixiv's space/AND operator. It counts the
+intersection, not the sum of individual suggestion totals. A single selected
+tag reuses its suggestion total when cached. Selection keys sort and deduplicate
+canonical tags without case folding or Unicode normalization. Draft text is not
+part of the preview until confirmed. Adding, removing or replacing tags starts
+a new request; clearing tags or closing Search cancels its owner only. Late
+responses are ignored and do not populate the count cache. The preview never
+creates a Deck or changes indexing state. Loading, unavailable and true zero
+are distinct; Build Deck does not wait for or depend on the public count.
+
+Preview counts share suggestion caching (15 minutes for known totals, one minute
+for unavailable totals, 256 entries), one 300 ms network debounce and account
+pacing/backoff. Each uncached settled selection needs at most two summary
+requests, with no pagination. The visible public-total note is intentional:
+these anonymous counts do not promise an exact final account-visible Deck size.
+
 A focused authenticated mobile API observation compared
 `partial_match_for_tags` with `exact_match_for_tags`. Partial matching included
 website broader first-page Works 151816234 (`レゼ(チェンソーマン)`), 151815359

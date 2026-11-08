@@ -1,5 +1,5 @@
 import { Store } from './store'
-import { Pixiv, RemoteError } from './pixiv'
+import { Pixiv, RemoteError, CanceledRequest } from './pixiv'
 import { DeckLifecycle, type CrawlWork } from './lifecycle'
 
 // The crawler is a request loop only: it asks the lifecycle for eligible work,
@@ -38,13 +38,17 @@ export class Crawler {
     let work: CrawlWork | null = null
     try {
       // Once selected, finish one Deck before moving to the next.
+      if (this.api.foregroundBusy) return
       work = this.lifecycle.next()
       if (!work) return
-      const page = await this.api.search(work.tags, work.start, work.end, work.offset)
+      const current = work
+      const page = await this.api.search(work.tags, work.start, work.end, work.offset, {
+        background: true, valid: () => !this.stopped && this.lifecycle.canCollect(current),
+      })
       if (this.stopped) return
       await this.lifecycle.complete(work, page.works, page.next)
     } catch (error) {
-      if (work && !this.stopped) {
+      if (work && !this.stopped && !(error instanceof CanceledRequest)) {
         const e = error instanceof RemoteError ? error : new RemoteError('protocol', 'Indexing stopped after an unexpected response. Progress is preserved.')
         this.lifecycle.fail(work, e)
       }

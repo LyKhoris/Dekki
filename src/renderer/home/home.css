@@ -108,33 +108,47 @@
   text-wrap:balance;
 }
 
-/* Unfinished Decks carry a quiet marker. Shape, not only brightness, tells the
-   states apart: filled+breathing = collecting, hollow = paused, ringed = held
-   back by rate limits. The accessible name still spells the state out. */
+/* Both collapsed and expanded badges keep equal top/right cover insets.
+   Expansion grows left/down without shifting the covers; the resulting hover
+   surface still contains the original dot target. */
 .home .tile-status{
+  position:absolute;
   top:14px;
   right:14px;
   bottom:auto;
-  width:18px;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:0;
+  min-height:0;
+  width:auto;
+  max-width:calc(100% - 28px);
   height:18px;
-  background:#111111d9;
-  box-shadow:0 0 0 1px #ffffff24,0 2px 8px #0007;
+  padding:0;
+  border-radius:var(--control-radius);
+  overflow:hidden;
+  pointer-events:auto;
+  transition:height .18s ease;
 }
-.home .tile-status .state-dot{width:6px;height:6px}
-.home .status-collecting .state-dot{
-  background:#f2f2f2;
-  box-shadow:0 0 8px #ffffff9c;
-  animation:home-collecting 2.6s ease-in-out infinite;
+.home .tile-status .state-dot{width:6px;height:6px;flex-shrink:0;margin:0 5px;transition:margin .18s ease}
+.home .tile-status-label{
+  max-width:0;
+  overflow:hidden;
+  padding-left:0;
+  color:#ededed;
+  font:inherit;
+  white-space:nowrap;
+  opacity:0;
+  transition:max-width .18s ease,padding-left .18s ease,opacity .12s ease;
 }
-.home .status-paused .state-dot{
-  background:transparent;
-  box-shadow:inset 0 0 0 1.5px #cfcfcf;
-}
-.home .status-rate-limited .state-dot{
-  background:#e8e8e8;
-  box-shadow:0 0 0 1.5px #111111,0 0 0 3px #cfcfcf;
-}
-@keyframes home-collecting{0%,100%{opacity:1}50%{opacity:.45}}
+.home .tile-status:hover .tile-status-label,
+.home .deck-tile:focus-visible .tile-status-label{max-width:100px;padding-left:var(--edge-control-inset);opacity:1}
+.home .tile-status:hover,
+.home .deck-tile:focus-visible .tile-status{height:var(--edge-control-height)}
+.home .tile-status:hover .state-dot,
+.home .deck-tile:focus-visible .tile-status .state-dot{margin-left:var(--edge-control-gap);margin-right:var(--edge-control-inset)}
+.reduced-motion .home :is(.tile-status,.tile-status-label,.tile-status .state-dot){transition:none!important}
+@media(prefers-reduced-motion:reduce){.home :is(.tile-status,.tile-status-label,.tile-status .state-dot){transition:none!important}}
 
 /* Keyboard focus draws a light ring outside the tile with a dark separation
    layer, so it stays visible on any cover. The outline survives forced-colors. */

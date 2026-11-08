@@ -191,6 +191,28 @@ Catch-up runs before the same Deck's historical windows, then the exact saved
 historical offset resumes. Opening never clears an explicit pause, failure or
 login requirement. There is no manual Refresh UI or automatic-freshness toggle.
 
+Background collection selects one Deck and finishes its eligible windows before
+moving to the next. Other Decks wait their turn, presented as Paused rather than
+Collecting, with a queue explanation in Activity. New Deck foreground
+work (autocomplete and its totals, confirmed-tag/AND counts, and the first search
+page) temporarily holds background collection for the entire operation, including
+debounce and the gaps between count requests. Foreground requests take the next
+available paced slot, even if a background page was already waiting for that slot.
+An already-sent request is allowed to finish; background pages commit safely and
+resume at the saved offset after all current foreground work settles. Cancellation,
+failure and supersession release their own holds, not a newer search's hold.
+Explicit Pause, login recovery and persisted rate-limit deadlines are unchanged.
+Waiting for search is transient snapshot metadata, never a persisted user pause.
+The Activity summary counts only an actually running, non-yielded Deck as collecting.
+The three visible states are Collecting (gently blinking green), Paused (neutral,
+static) and Finished (solid green), shared by Home cover markers, Activity and
+the Deck chip. Home shows Finished markers too; it has no separate status-color
+or blink overrides. Queues, foreground waits, retry/backoff,
+sign-in requirements and errors retain their backend states and recovery controls
+but share the Paused label; Activity explains why and whether resumption is
+automatic. Finished requires idle, Complete coverage and current freshness.
+OS/app reduced motion disables blinking; the labels remain distinct.
+
 Coverage (Indexing/Complete/Partial), job activity and freshness are independent.
 Failed catch-up preserves prior coverage and reports stale freshness. Successful
 catch-up records last-checked time without implying historical completion;

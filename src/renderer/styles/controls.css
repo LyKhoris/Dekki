@@ -1,0 +1,21 @@
+/* Small interactive surfaces are pills; icon-only actions are circles.
+   Artwork/cover buttons retain their card geometry through their own classes.
+   Panels, dialogs and popovers deliberately keep their larger corner radii. */
+button,input:not([type=checkbox]),select{border-radius:var(--control-radius)}
+.icon{border-radius:var(--control-radius)}
+button.icon:has(>svg:only-child){aspect-ratio:1;border-radius:var(--control-circle-radius)}
+.search .chip{border-radius:var(--control-radius)}
+.unavailable{border-radius:0}
+
+/* Shared panel rhythm and focus vocabulary. Menus keep their focus ring inside
+   the row so it cannot collide with the container's outside curve. */
+.panel{padding:var(--panel-padding);border-radius:var(--panel-radius)}
+.panel>header{margin-bottom:var(--panel-header-gap)}
+.panel>header h1{font-size:var(--panel-title-size);font-weight:var(--panel-title-weight);line-height:1.3;letter-spacing:-.035em}
+.panel>header>.icon{width:32px;height:32px;padding:7px;margin:0}
+.panel>header>.icon svg{width:18px;height:18px}
+:is(.fallback,.search-empty,.search-error,.auth-banner,.error-banner,.toast){border-radius:var(--inset-panel-radius)}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-offset)}
+:is(.sort-options>button,.deck-context-menu>button,.suggestion,.palette-command):focus-visible{outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-inset);background:var(--row-selected-fill)}
+:is(.sort-options>button,.deck-context-menu>button,.suggestion,.palette-command):where(:not([aria-disabled=true]):not(:disabled):not([aria-selected=true]):not([aria-pressed=true])):hover{background:var(--row-hover-fill)}
+.sort-options>button[aria-pressed=true],.suggestion.is-active,.palette-command[aria-selected=true]{background:var(--row-selected-fill)}

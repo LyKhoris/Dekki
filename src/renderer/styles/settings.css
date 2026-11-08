@@ -1,14 +1,14 @@
 /* One quiet sheet: shared row geometry, control sizing and text hierarchy. */
-.settings-panel{--control-fill:#252525;--control-line:#383838;--control-width:152px;width:640px;padding:26px 28px 12px;border-color:#ffffff14;border-radius:22px;box-shadow:0 32px 100px #0009;outline:none}
-.settings-panel>header{margin:0 0 20px;min-height:32px}
-.settings-panel>header h1{font-size:22px;font-weight:550;letter-spacing:-.035em}
-.settings-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:8px;margin-right:-5px}
+.settings-panel{--control-fill:var(--field-fill);--control-line:var(--field-edge);--control-width:152px;width:640px;padding:var(--panel-padding);border-color:#ffffff14;border-radius:var(--panel-radius);box-shadow:0 32px 100px #0009;outline:none}
+.settings-panel>header{margin:0 0 var(--panel-header-gap);min-height:32px}
+.settings-panel>header h1{font-size:var(--panel-title-size);font-weight:var(--panel-title-weight);letter-spacing:-.035em}
+.settings-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:var(--control-circle-radius);margin:0}
 .settings-panel>header>.icon svg{width:18px;height:18px}
-.settings-panel :is(button,input,select,summary):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
+.settings-panel :is(button,input,select,summary):focus-visible{outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-offset)}
 .settings-section{padding:0 0 14px}
 .settings-section+.settings-section{padding-top:16px;border-top:1px solid #ffffff0c}
 .settings-section>h2{font-size:11px;line-height:1.5;font-weight:500;color:#8f8f8f;text-transform:none;letter-spacing:.01em;margin:0 0 4px}
-.advanced-settings>summary{display:flex;align-items:center;gap:10px;min-height:36px;cursor:pointer;list-style:none;border-radius:4px;font-size:13px;font-weight:450;color:#bcbcbc}
+.advanced-settings>summary{display:flex;align-items:center;gap:10px;min-height:36px;cursor:pointer;list-style:none;border-radius:var(--control-radius);font-size:13px;font-weight:450;color:#bcbcbc}
 .advanced-settings>summary::-webkit-details-marker{display:none}
 .advanced-settings>summary::before{content:"";width:6px;height:6px;flex-shrink:0;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg)}
 .advanced-settings[open]>summary::before{transform:rotate(45deg)}
@@ -19,9 +19,9 @@
 .setting-copy>label,.setting-label{display:block;font-size:13px;font-weight:450;line-height:1.5;color:#ededed}
 .setting-copy>p{color:#999;font-size:12px;line-height:1.55;margin:2px 0 0;max-width:320px}
 .setting-control{justify-self:end;display:flex;justify-content:flex-end;align-items:center;width:var(--control-width)}
-.setting-control select,.setting-action,.unit-input{width:100%;height:36px;border:1px solid var(--control-line);border-radius:8px;background:var(--control-fill);font-size:12px}
+.setting-control select,.setting-action,.unit-input{width:100%;height:var(--compact-control-height);border:var(--surface-border-width) solid var(--control-line);border-radius:var(--control-radius);background:var(--control-fill);font-size:var(--edge-control-font-size)}
 .setting-control select{appearance:none;padding:0 30px 0 11px;background-image:linear-gradient(45deg,transparent 50%,#a8a8a8 50%),linear-gradient(135deg,#a8a8a8 50%,transparent 50%);background-repeat:no-repeat;background-position:calc(100% - 15px) calc(50% - 2px),calc(100% - 10px) calc(50% - 2px);background-size:6px 6px,6px 6px;text-overflow:ellipsis}
-.setting-control select:hover,.unit-input:hover{border-color:#4a4a4a}
+.setting-control select:hover,.unit-input:hover{border-color:var(--field-hover-edge)}
 .setting-action{display:flex;align-items:center;justify-content:center;padding:0 10px;line-height:1.2}
 .setting-action:hover{background:#303030}
 .setting-action.primary{background:#ededed;border-color:#ededed;color:#141414}
@@ -31,12 +31,12 @@
 .account-row>.quiet-link{grid-column:1;grid-row:2;justify-self:start;margin-top:5px}
 .settings .quiet-link{display:inline-block;padding:0;border:0;background:none;color:#a3a3a3;font-size:11px;line-height:1.6;text-decoration:underline;text-decoration-color:#5c5c5c;text-underline-offset:3px}
 .settings .quiet-link:hover{background:none;color:#e4e4e4;text-decoration-color:#a3a3a3}
-.settings .fallback{margin:2px 0 6px;max-width:430px;padding:15px 16px;background:#1f1f1f;border-color:#ffffff12;border-radius:10px}
+.settings .fallback{margin:2px 0 6px;max-width:430px;padding:var(--space-4);background:#1f1f1f;border-color:#ffffff12;border-radius:var(--inset-panel-radius)}
 .settings .fallback>p{font-size:12px;color:#bcbcbc;line-height:1.6;max-width:360px;margin:0}
 .settings .fallback-actions{margin-top:12px}
 .settings .fallback-actions>button{height:34px;padding:0 12px;font-size:12px}
 .fallback details{margin-top:14px;font-size:12px;color:#a3a3a3}
-.fallback summary{display:flex;align-items:center;gap:9px;cursor:pointer;margin-bottom:12px;border-radius:4px;width:fit-content;color:#bcbcbc}
+.fallback summary{display:flex;align-items:center;gap:9px;cursor:pointer;margin-bottom:12px;border-radius:var(--control-radius);width:fit-content;color:#bcbcbc}
 .fallback summary::-webkit-details-marker{display:none}
 .fallback summary::before{content:"";width:6px;height:6px;margin-top:-2px;border-right:1.5px solid #8f8f8f;border-bottom:1.5px solid #8f8f8f;transform:rotate(-45deg);transition:transform .15s}
 .fallback details[open] summary::before{transform:rotate(45deg);margin-top:-4px}
@@ -56,16 +56,16 @@
 .settings input.setting-switch:hover{border-color:#4c4c4c}
 .settings input.setting-switch:checked{background:#ededed;border-color:#ededed}
 .settings input.setting-switch:checked::after{background:#252525;transform:translateX(16px)}
-.settings input.setting-switch:focus-visible{outline:2px solid #a3a3a3;outline-offset:3px;border-radius:999px}
+.settings input.setting-switch:focus-visible{outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-offset);border-radius:var(--control-radius)}
 .settings .storage-note{font-size:11px;color:#999;line-height:1.55;margin:4px 0 0;max-width:420px}
 /* Panel text selection keeps its own contrast instead of the artwork tint. */
 :is(.settings,.settings-panel,.deck-management-panel,.activity-panel) ::selection{background:#4d4d4d;color:#fff}
 /* Text entry uses its own edge for focus instead of a second, offset frame. */
-input:not([type=checkbox]):focus-visible{outline:1px solid #a3a3a3;outline-offset:-1px}
-.tag-input:focus-within{border-bottom-color:#a3a3a3}
+input:not([type=checkbox]):focus-visible{outline:var(--surface-border-width) solid var(--focus-color);outline-offset:-1px}
+.tag-input:focus-within{border-bottom-color:var(--focus-color)}
 .tag-input input:focus-visible,.settings .unit-input input:focus-visible{outline:none}
-.unit-input:focus-within{border-color:#a3a3a3}
-@media(max-width:650px){.settings-panel{--control-width:132px;padding:22px 22px 10px}.setting-row{gap:20px}}
-@media(max-width:440px){.settings-panel{--control-width:116px;padding:20px 18px 10px}.setting-row{gap:14px}.setting-copy>p{font-size:11px}}
+.unit-input:focus-within{border-color:var(--focus-color)}
+@media(max-width:650px){.settings-panel{--control-width:132px;padding:var(--panel-padding)}.setting-row{gap:20px}}
+@media(max-width:440px){.settings-panel{--control-width:116px;padding:var(--panel-padding)}.setting-row{gap:14px}.setting-copy>p{font-size:11px}}
 .login-error>p{font-size:13px;color:#bcbcbc;line-height:1.7;max-width:440px}
 .login-error>.button-row{justify-content:flex-end;margin-top:24px}

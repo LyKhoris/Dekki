@@ -80,6 +80,37 @@ Owner-directed refinement, 2026-10-21:
   Individual artwork saving remains. Existing protected cache data is preserved.
 - Failed indexing still surfaces an actionable error in the current view;
   routine background progress stays in Activity.
+- Deck status uses just **Collecting**, **Paused**, and **Finished**, consistently
+  on Home covers, in Activity and the Deck chip. Collecting blinks green gently; Finished is solid
+  green; Paused is neutral and static. Queued, search-waiting, retrying and
+  attention-required jobs share Paused, with their reason and recovery controls
+  retained in Activity. Only complete, current, idle coverage is Finished.
+  Reduced motion removes blinking without removing the text labels.
+- Hovering a Home status marker expands it leftward to reveal its status text;
+  leaving collapses it to the dot. Both states use equal 14 px top/right cover
+  insets; expansion grows left/down while keeping the original hover point
+  inside the chip.
+  Keyboard focus on the Deck tile also reveals the label. This overlay does not
+  move the covers or change the marker's shared color/blink treatment, and
+  reduced motion makes the expansion immediate.
+- Home Activity, Deck status, Sort and Filters share one edge-control geometry:
+  42 px high, pill corners, 12 px text, 13 px horizontal padding and a 9 px
+  content gap, with the same art-derived glass material. A compact Home marker
+  expands into that same full pill. Keep Home Activity bottom-center
+  and Deck status bottom-right; consistency does not move their entry points.
+- Small controls across the app use pills for text/actions and circles for
+  icon-only buttons, including Settings, Search, Activity, management, the command
+  palette and artwork/viewer controls. Larger panels, dialogs and popovers keep
+  rounded-rectangle corners. Artwork cards, cover thumbnails and their full-image
+  hit surfaces retain their existing image geometry rather than becoming pills.
+- Chrome primitives share `styles/tokens.css`: control heights/type, a spacing
+  scale, text colors, field surfaces, border width, blur, focus treatment and
+  container radii. A menu's outer radius is derived from half its row height plus
+  the menu inset and border, so its pill rows fit the outside curve. Panels use
+  that same container radius and common padding/header rhythm; smaller inset
+  panels use the derived inner radius. Menus keep focus rings inside their rows.
+  Sort rows have one shared height; the Custom drag hint lives in the footer
+  instead of making that option taller than the rest.
 
 ### Zoom — pending critique
 

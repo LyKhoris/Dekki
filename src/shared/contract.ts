@@ -17,6 +17,7 @@ export interface Deck {
   failure: DeckFailure | null; retryAt: number | null
   completeness: Completeness
   state: DeckState; reason: string | null; sort: Sort; adult: boolean; kept: boolean
+  waitingForSearch?: boolean
   lastViewed: number; newCount: number; downloadState: string; downloadError: string | null; downloaded: number; downloadTotal: number
 }
 export interface Work {
@@ -43,6 +44,7 @@ export interface LibraryOperations {
   preferences: { request: { op: 'preferences'; value: Preferences }; result: null }
   search: { request: { op: 'search'; tags: string[] }; result: { deck: string } }
   suggest: { request: { op: 'suggest'; request: string; text: string | null }; result: null }
+  'count-tags': { request: { op: 'count-tags'; request: string; tags: string[] | null }; result: { count: number | null } }
   works: { request: { op: 'works'; deck: string; offset: number; limit: number; revision?: number; anchor?: string }; result: WorkPage }
   'delete-deck': { request: { op: 'delete-deck'; deck: string; purge: boolean }; result: { deleted: true; cacheError: string | null } }
   'cover-works': { request: { op: 'cover-works'; deck: string; offset: number; limit: number; revision?: number }; result: WorkPage }
@@ -109,6 +111,13 @@ export const operations: { [K in Operation]: OperationDefinition } = {
   suggest: {
     owner: 'library', requiresReady: true, refresh: false,
     validate: c => valid(typeof c.request === 'string' && !!c.request.trim() && c.request.length <= 100 && (c.text === null || (typeof c.text === 'string' && c.text.length <= 200)), 'Invalid search')
+  },
+  'count-tags': {
+    owner: 'library', requiresReady: true, refresh: false,
+    validate: c => {
+      valid(typeof c.request === 'string' && !!c.request.trim() && c.request.length <= 100, 'Invalid artwork count request')
+      if (c.tags !== null) operations.search.validate(c)
+    }
   },
   works: {
     owner: 'library', requiresReady: true, refresh: false,

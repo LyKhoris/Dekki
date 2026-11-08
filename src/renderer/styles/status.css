@@ -1,0 +1,9 @@
+/* Shared meaning on Home, in Activity and the Deck chip. Green is status-owned, never
+   artwork-derived; waiting and recovery reasons stay neutral beneath Paused. */
+:is(.status-chip,.activity-item,.tile-status){--status-color:#8a8a8a}
+:is(.status-collecting,.status-finished){--status-color:#82d6a2}
+.status-chip .state-dot,.activity-item .activity-dot,.tile-status .state-dot{background:var(--status-color);box-shadow:none;animation:none}
+.status-collecting .state-dot,.status-collecting .activity-dot{animation:collection-blink 2s ease-in-out infinite}
+.status-paused .activity-status{color:#a8a8a8}
+:is(.status-collecting,.status-finished) .activity-status{color:#d6d6d6}
+@keyframes collection-blink{0%,100%{opacity:1}50%{opacity:.25}}

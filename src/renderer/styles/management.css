@@ -1,25 +1,26 @@
 /* Deck management is invoked on the artwork tile, never additional Home chrome. */
 .deck-menu-layer{position:fixed;inset:0;z-index:65}
-.deck-context-menu{position:absolute;min-width:204px;max-width:calc(100vw - 16px);padding:5px;background:#1b1b1b;border:1px solid #ffffff18;border-radius:12px;box-shadow:0 12px 40px #0007;outline:none}
-.deck-context-menu>button{display:block;width:100%;padding:9px 12px;text-align:left;font-size:13px;line-height:1.4;background:transparent;border:0;border-radius:7px}
-.deck-context-menu>button:hover{background:#ffffff0d}
-.deck-context-menu>button:focus-visible{background:#ffffff12;outline:1px solid #a3a3a3;outline-offset:-1px}
+.deck-context-menu{position:absolute;min-width:204px;max-width:calc(100vw - 16px);padding:var(--menu-inset);background:#1b1b1b;border:var(--surface-border-width) solid var(--glass-edge);border-radius:var(--menu-radius);box-shadow:var(--glass-shadow);outline:none}
+.deck-context-menu>button{display:block;width:100%;min-height:var(--menu-row-height);padding:10px var(--menu-row-inset);text-align:left;font-size:var(--edge-control-font-size);line-height:var(--edge-control-line-height);background:transparent;border:0;border-radius:var(--control-radius)}
+.deck-context-menu>button:hover{background:var(--row-hover-fill)}
+.deck-context-menu>button:focus-visible{background:var(--row-selected-fill);outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-inset)}
 .deck-context-menu>[role=separator]{height:1px;background:#ffffff10;margin:4px 6px}
 .deck-context-menu .management-error{max-width:none;margin:8px 6px 4px;font-size:11px}
 /* Dialogs share Settings' title scale, control height and right-aligned actions. */
 .deck-management-overlay{z-index:62}
-.deck-management-panel{width:440px;padding:26px 28px 22px;border-radius:20px;outline:none}
-.deck-management-panel>header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px;min-height:32px}
-.deck-management-panel>header h1{font-size:22px;font-weight:550;letter-spacing:-.035em}
-.deck-management-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:8px;margin-right:-6px}
+.deck-management-panel{width:440px;padding:var(--panel-padding);border-radius:var(--panel-radius);outline:none}
+.deck-management-panel>header{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);margin:0 0 var(--panel-header-gap);min-height:32px}
+.deck-management-panel>header h1{font-size:var(--panel-title-size);font-weight:var(--panel-title-weight);letter-spacing:-.035em}
+.deck-management-panel>header>.icon{width:32px;height:32px;padding:7px;color:#a3a3a3;border-radius:var(--control-circle-radius);margin:0}
 .deck-management-panel>header>.icon svg{width:18px;height:18px}
-.deck-management-panel :is(button,input):focus-visible{outline:2px solid #a3a3a3;outline-offset:3px}
+.deck-management-panel :is(button,input):focus-visible{outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-offset)}
 .deck-management-panel>p{font-size:13px;line-height:1.65;color:#ededed;overflow-wrap:anywhere}
 .deck-management-panel .management-note{font-size:11px;color:#999;line-height:1.65;margin:8px 0 0;max-width:360px}
 .deck-management-panel form>label{display:block;font-size:12px;color:#999;margin-bottom:7px}
-.deck-management-panel form>input{width:100%;height:36px;padding:0 11px;border:1px solid #383838;border-radius:8px;background:#252525;font-size:13px}
+.deck-management-panel form>input{width:100%;height:var(--compact-control-height);padding:0 11px;border:var(--surface-border-width) solid var(--field-edge);border-radius:var(--control-radius);background:var(--field-fill);font-size:13px}
+.deck-management-panel form>input:hover{border-color:var(--field-hover-edge)}
 .deck-management-panel .button-row{justify-content:flex-end;margin-top:24px}
-.deck-management-panel .button-row button{height:36px;padding:0 14px;font-size:12px;line-height:1.2;border-radius:8px}
+.deck-management-panel .button-row button{height:var(--compact-control-height);padding:0 14px;font-size:var(--edge-control-font-size);line-height:1.2;border-radius:var(--control-radius)}
 .deck-management-panel .button-row button.primary{background:#ededed;border-color:#ededed;color:#141414;font-weight:500}
 .deck-management-panel .button-row button.primary:hover{background:#fff}
 .deck-management-panel .button-row button.danger{border-color:#c99a7659;background:#2c2421;color:#e3d0bf}
@@ -30,7 +31,7 @@
 .management-error{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:14px 0 0;font-size:11px;line-height:1.5;color:#e3d0bf;max-width:360px}
 .management-error>button{flex-shrink:0;font-size:11px;padding:6px 10px}
 .cover-panel{width:600px}
-.automatic-cover{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;height:36px;margin:14px 0 16px;padding:0 12px;border:1px solid #383838;border-radius:8px;background:#252525;font-size:12px;text-align:left}
+.automatic-cover{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);width:100%;height:var(--compact-control-height);margin:14px 0 16px;padding:0 12px;border:var(--surface-border-width) solid var(--field-edge);border-radius:var(--control-radius);background:var(--field-fill);font-size:var(--edge-control-font-size);text-align:left}
 .automatic-cover svg{width:15px;height:15px;color:#ededed}
 .automatic-cover[aria-pressed=true]{border-color:#ffffff2e;background:#ffffff10}
 .cover-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;min-height:100px}
@@ -43,11 +44,11 @@
 .cover-choice>span:not(.unavailable){position:absolute;bottom:0;left:0;right:0;padding:24px 7px 7px;background:linear-gradient(transparent,#000c);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;opacity:0}
 .cover-choice:hover>span,.cover-choice:focus-visible>span{opacity:1}
 .cover-pages{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px}
-.cover-pages>button{font-size:12px;height:32px;padding:0 12px;border-radius:8px;background:#ffffff09;border:1px solid #ffffff1a}
+.cover-pages>button{font-size:12px;height:32px;padding:0 12px;border-radius:var(--control-radius);background:#ffffff09;border:1px solid #ffffff1a}
 .cover-pages>button[aria-disabled=true]{opacity:.35;cursor:default}
 .cover-pages>button[aria-disabled=true]:hover{background:#ffffff09}
 .cover-pages>span{font-size:11px;color:#999}
-@media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:22px 20px 18px}}
+@media(max-width:500px){.cover-choices{grid-template-columns:repeat(3,minmax(0,1fr))}.deck-management-panel{padding:var(--panel-padding)}}
 
 .management-error { min-width: 0; overflow-wrap: anywhere; }
 .management-error > span { min-width: 0; }

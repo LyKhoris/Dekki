@@ -35,7 +35,7 @@ export function DeckTools({ deck, visible, reduced, filter }: { deck: Deck; visi
       <AnimatePresence>{panel && <motion.div key="options" id="browse-options" role="dialog" aria-label={panel === 'sort' ? 'Sort artwork' : 'Filter artwork'} className="browse-popover"
         initial={{ opacity: 0, y: reduced ? 0 : 12, scale: reduced ? 1 : .96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: reduced ? 0 : 8, pointerEvents: 'none' }}
         onBlur={e => { if (!root.current?.contains(e.relatedTarget)) setPanel(null) }}>
-        {panel === 'sort' ? <div className="sort-options" role="group" aria-label="Sort order">{sorts.map(sort => <button key={sort} aria-pressed={deck.sort === sort} onClick={() => { filter({ sort }); close() }}><span className="sort-label">{labels[sort]}{sort === 'custom' && <small>Drag artwork to reorder</small>}</span>{deck.sort === sort && <Icon name="check" />}</button>)}</div>
+        {panel === 'sort' ? <div className="sort-options" role="group" aria-label="Sort order">{sorts.map(sort => <button key={sort} aria-pressed={deck.sort === sort} onClick={() => { filter({ sort }); close() }}><span className="sort-label">{labels[sort]}</span>{deck.sort === sort && <Icon name="check" />}</button>)}<p className="sort-note">Drag artwork to reorder in Custom.</p></div>
           : <div className="filter-options"><label><span>Include R-18</span><input type="checkbox" checked={deck.adult} onChange={e => filter({ adult: e.target.checked })} /></label><label><span>Show kept</span><input type="checkbox" checked={deck.kept} onChange={e => filter({ kept: e.target.checked })} /></label></div>}
       </motion.div>}</AnimatePresence>
       <div className="browse-triggers">

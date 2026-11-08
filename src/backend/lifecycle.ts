@@ -195,6 +195,11 @@ export class DeckLifecycle {
     else commit()
   }
 
+  canCollect(work: CrawlWork): boolean {
+    return !!this.store.db.prepare(`SELECT 1 FROM windows w JOIN decks d ON d.id=w.deck
+      WHERE w.id=? AND w.deck=? AND w.status='pending' AND d.state IN ('running','queued','backoff')`).get(work.id, work.deck)
+  }
+
   fail(work: CrawlWork, error: RemoteError) {
     const attempts = work.attempts + 1
     const retry = Math.max(error.retry, Math.min(3600_000, 2000 * 2 ** Math.min(attempts, 10)))
@@ -210,7 +215,10 @@ export class DeckLifecycle {
   }
 
   private begin(work: CrawlWork) {
-    this.store.db.prepare("UPDATE decks SET state='running',freshness=CASE WHEN ?='catchup' THEN 'checking' ELSE freshness END WHERE id=?").run(work.kind, work.deck)
+    this.store.db.transaction(() => {
+      this.store.db.prepare("UPDATE decks SET state='queued' WHERE state='running' AND id<>?").run(work.deck)
+      this.store.db.prepare("UPDATE decks SET state='running',freshness=CASE WHEN ?='catchup' THEN 'checking' ELSE freshness END WHERE id=?").run(work.kind, work.deck)
+    })()
     this.changed()
   }
 

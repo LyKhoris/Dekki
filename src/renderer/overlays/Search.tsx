@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Bridge, Deck, Snapshot } from '../../shared/contract'
 import { Icon } from '../components/Icon'
 import { useSuggestions } from '../suggestions'
+import { useTagCount } from '../tag-count'
 
 const modifier = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl'
 
@@ -37,6 +38,7 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
   const [failure, setFailure] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const { results: suggestions, phase, error: suggestionError } = useSuggestions(text, attempt)
+  const total = useTagCount(tags)
 
   useEffect(() => { setActiveId(null) }, [text, attempt])
 
@@ -188,6 +190,12 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
           role="combobox" aria-autocomplete="list" aria-expanded={options.length > 0} aria-controls="search-options"
           aria-activedescendant={active >= 0 ? options[active].id : undefined} aria-describedby="tag-entry-help" />
       </div>
+      {tags.length > 0 && <div className="selection-count" role="status" aria-live="polite" aria-atomic="true" aria-busy={total.loading}>
+        <p>{total.loading ? 'Counting matching artworks…' : total.count === null ? 'Artwork count unavailable' : <>
+          <strong>{total.count.toLocaleString()}</strong> {total.count === 1 ? 'artwork matches' : 'artworks match'} {tags.length === 1 ? 'this tag' : 'all selected tags'}
+        </>}</p>
+        <span>Public illustration and manga total. Your account’s results may differ.</span>
+      </div>}
       <div className="search-submit">
         <p id="tag-entry-help" className="search-hint">Search a name, then choose a tag. Spaces stay in your search.<span><kbd>↑</kbd><kbd>↓</kbd> choose · <kbd>Enter</kbd> add · <kbd>{modifier}</kbd><kbd>↵</kbd> build</span></p>
         <button type="button" onClick={() => void build()} disabled={busy || !tags.length} className="primary">

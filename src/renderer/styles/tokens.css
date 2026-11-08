@@ -1,0 +1,44 @@
+/* One chrome vocabulary. Pills/circles are controls; menus and panels are
+   containers. A menu's outside curve includes its row, padding and border. */
+:root{
+  --control-radius:999px;
+  --control-circle-radius:50%;
+  --edge-control-height:42px;
+  --edge-control-radius:var(--control-radius);
+  --edge-control-inset:13px;
+  --edge-control-gap:9px;
+  --edge-control-font-size:12px;
+  --edge-control-line-height:20px;
+  --surface-border-width:1px;
+  --surface-blur:10px;
+  --menu-inset:6px;
+  --menu-row-height:var(--edge-control-height);
+  --menu-row-inset:12px;
+  --menu-radius:calc(var(--menu-row-height)/2 + var(--menu-inset) + var(--surface-border-width));
+  --panel-radius:var(--menu-radius);
+  --inset-panel-radius:calc(var(--panel-radius) - 12px);
+  --panel-padding:24px;
+  --panel-header-gap:20px;
+  --panel-title-size:22px;
+  --panel-title-weight:550;
+  --compact-control-height:36px;
+  --small-control-height:30px;
+  --field-fill:#252525;
+  --field-edge:#383838;
+  --field-hover-edge:#4a4a4a;
+  --text-primary:#ededed;
+  --text-secondary:#b5b5b5;
+  --text-muted:#969696;
+  --focus-width:2px;
+  --focus-color:#c8c8c8;
+  --focus-offset:3px;
+  --focus-inset:-3px;
+  --row-hover-fill:#ffffff0b;
+  --row-selected-fill:#ffffff12;
+  --space-1:4px;
+  --space-2:8px;
+  --space-3:12px;
+  --space-4:16px;
+  --space-5:24px;
+}
+@media(max-width:650px){:root{--panel-padding:20px}}

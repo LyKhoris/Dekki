@@ -42,7 +42,7 @@ main .grid-scroll { scrollbar-width: none; }
 }
 .grid-scroll .card-hover .icon {
   padding: 7px;
-  border-radius: 8px;
+  border-radius: var(--control-circle-radius);
   color: #fff;
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / .7));
 }
@@ -70,7 +70,7 @@ main .grid-scroll { scrollbar-width: none; }
   align-items: center;
   height: 20px;
   padding: 0 7px;
-  border-radius: 6px;
+  border-radius: var(--control-radius);
   font-size: 10px;
   font-weight: 550;
   line-height: 1;
@@ -117,11 +117,9 @@ main .grid-scroll { scrollbar-width: none; }
   box-shadow: inset 0 0 0 2px rgb(255 255 255 / .18), 0 10px 26px #0007;
 }
 
-/* Deck tools: the Custom option explains the one gesture it adds. */
-.browse-tools .sort-label { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.browse-tools .sort-label small { font-size: 10px; line-height: 1.2; color: #9a9a9a; letter-spacing: .01em; }
+/* Keep every sort row at the shared height; the Custom hint is a footer. */
+.browse-tools .sort-label { display: inline-flex; align-items: center; }
 .browse-tools .browse-popover { width: 216px; }
 
-/* Status chip: keep the compact shape and read a touch larger. */
-button.status-chip { gap: 8px; padding: 8px 14px; font-size: 11px; font-weight: 500; letter-spacing: .01em; }
+/* Status geometry/type comes from the shared edge-control family. */
 button.status-chip > span { overflow: hidden; text-overflow: ellipsis; }

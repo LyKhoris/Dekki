@@ -1,7 +1,6 @@
 /* An empty signed-out Home uses the sign-in prompt; saved Decks remain accessible. */
-.signed-out{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;padding:36px;max-width:calc(100% - 40px);border-radius:22px;border:1px solid #ffffff16}
+.signed-out{display:flex;flex-direction:column;align-items:center;gap:var(--space-4);text-align:center;padding:var(--panel-padding);max-width:calc(100% - 40px);border-radius:var(--panel-radius);border:var(--surface-border-width) solid var(--glass-edge)}
 .signed-out h1{font-size:19px;font-weight:550;letter-spacing:-.02em}
 .signed-out p{max-width:330px;color:#9a9a9a;font-size:13px;line-height:1.55}
 .signed-out .primary{min-width:190px;padding:13px 22px;margin-top:4px}
 .signed-out .text-button{color:#8a8a8a}
-

@@ -100,7 +100,7 @@
   color: #ededed;
   background: rgba(255, 255, 255, .07);
   border: 1px solid rgba(255, 255, 255, .16);
-  border-radius: 9px;
+  border-radius: var(--control-radius);
 }
 .viewer[data-frame="print"] .zoom-missing button:hover { background: rgba(255, 255, 255, .13) }
 
@@ -177,7 +177,7 @@
   padding: 0 0 1px;
   border: 0;
   border-bottom: 1px solid rgba(255, 255, 255, .45);
-  border-radius: 0;
+  border-radius: var(--control-radius);
   background: none;
   font: inherit;
   color: #fff;
@@ -201,7 +201,7 @@
   display: grid;
   place-items: center;
   border: 1px solid var(--plate-edge);
-  border-radius: 12px;
+  border-radius: var(--control-circle-radius);
   background: var(--plate-fill);
   box-shadow: var(--plate-shadow);
   color: #f2f2f2;
@@ -238,7 +238,7 @@
   gap: 4px;
   padding: 5px 7px;
   border: 1px solid var(--plate-edge);
-  border-radius: 13px;
+  border-radius: var(--control-radius);
   background: rgba(16, 16, 18, .74);
   box-shadow: var(--plate-shadow);
   backdrop-filter: blur(14px) saturate(.9);
@@ -248,7 +248,7 @@
 .viewer[data-frame="print"] .zoom-tools .actions { gap: 1px }
 .viewer[data-frame="print"] .zoom-tools .icon {
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--control-radius);
   gap: 6px;
   font-size: 11px;
   color: #ededed;
@@ -274,7 +274,7 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--control-circle-radius);
   background: none;
   color: #ededed;
 }

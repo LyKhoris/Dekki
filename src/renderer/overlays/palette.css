@@ -3,9 +3,9 @@
 .palette-results { max-height: min(52vh, 480px); overflow-y: auto; margin-top: 16px; }
 .palette-group { font-size: 12px; font-weight: 500; color: var(--palette-muted, #b5b5b5); margin: 20px 10px 6px; }
 .palette-results > div:first-child .palette-group { margin-top: 0; }
-.palette-command { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 10px; border-radius: 8px; cursor: pointer; }
-.palette-command[aria-selected="true"] { background: color-mix(in srgb, var(--art-accent) 16%, #ffffff0b); box-shadow: inset 0 0 0 1px var(--palette-line); }
-.palette-command:hover:not([aria-disabled="true"]) { background: #ffffff0e; }
+.palette-command { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 10px; border-radius: var(--control-radius); cursor: pointer; }
+.palette-command[aria-selected="true"] { background: var(--row-selected-fill); box-shadow: inset 0 0 0 1px var(--palette-line); }
+.palette-command:hover:where(:not([aria-disabled="true"]):not([aria-selected="true"])) { background: var(--row-hover-fill); }
 .palette-command[aria-disabled="true"] { cursor: default; color: var(--palette-muted, #b5b5b5); }
 .palette-command-copy { min-width: 0; overflow-wrap: anywhere; }
 .palette-command-copy > span { display: block; }
