@@ -389,6 +389,17 @@ restores focus to the displayed Work and releases background isolation. Both
 modes require a focused, visible native window and an existing real library;
 they never sign in or seed storage.
 
+New Deck's submission-lifetime journey uses an isolated Electron renderer and a
+controlled `window.dekki` bridge instead of the production preload/backend:
+`npm run build`, then
+`node_modules/.bin/electron scripts/check-new-deck-lifetime.cjs` on a
+sandbox-capable Wayland desktop. It requires no listener port, user profile,
+login or network. Each run writes commands and a final capture beneath a unique
+`/tmp/opencode/dekki-82-83-lifetime-*` directory. It checks open/dismissed/replaced
+submission outcomes, retained failure state, rapid reopening and focus/navigation
+ownership. This is controlled application/bridge evidence, not installed native,
+live Pixiv, OS/IME/accessibility or visual-motion certification.
+
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve
 the open view. Changes to main/preload/backend need an Electron restart.
