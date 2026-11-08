@@ -16,6 +16,7 @@ import { DeckTools } from './deck/DeckTools'
 import { StatusChip } from './deck/StatusChip'
 import { Viewer } from './viewer/Viewer'
 import { Search } from './overlays/Search'
+import { NewDeck } from './overlays/NewDeck'
 import { Settings } from './overlays/Settings'
 import { Activity } from './overlays/Activity'
 import { Help, COMMAND_KEYS } from './overlays/Help'
@@ -35,13 +36,18 @@ function App() {
   const browse = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const selected = browse.selection
   const [detailRect, setDetailRect] = useState<DOMRect | null>(null)
-  const [presentation, setPresentation] = useState<{ kind: OverlayName; key: number } | null>(null)
+  const [presentation, setPresentation] = useState<{ kind: OverlayName; key: number; returnToAdd: boolean } | null>(null)
   const currentPresentation = useRef(presentation)
   const activeApplication = useRef(true)
   const presentationSequence = useRef(0)
   const overlay = presentation?.kind ?? null
   const setOverlay = useCallback((kind: OverlayName | null) => {
-    const next = kind ? { kind, key: ++presentationSequence.current } : null
+    const previous = currentPresentation.current
+    // Generic replacements normally retain their original trigger. A chain
+    // replacing New Deck must land on its surviving source, not a retired input.
+    // Rights may already be revoked while focus still belongs to its return.
+    const returningFromAdd = !previous && document.activeElement?.closest('[role="dialog"][aria-label="New Deck"]')
+    const next = kind ? { kind, key: ++presentationSequence.current, returnToAdd: kind !== 'search' && (previous?.kind === 'search' || !!previous?.returnToAdd || !!returningFromAdd) } : null
     // Revoke ownership in the dismiss/replace action, before presence retains
     // the old editor for exit (or React commits the new presentation).
     currentPresentation.current = next
@@ -110,6 +116,12 @@ function App() {
     setOverlay(null); setDetailRect(null); setPeek(false)
     void library.open(id).catch(e => setError(String(e instanceof Error ? e.message : e)))
   }, [library])
+  const openSearch = useCallback(() => {
+    library.home()
+    setDetailRect(null)
+    setPeek(false)
+    setOverlay('search')
+  }, [library, setOverlay])
   const submitSearch = async (tags: string[]): Promise<string | null> => {
     const origin = presentation
     if (!origin || origin.kind !== 'search' || currentPresentation.current !== origin) return null
@@ -163,18 +175,18 @@ function App() {
         return
       }
       if (typing || overlay || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
-      if (e.key === '/') { e.preventDefault(); if (signedIn) setOverlay('search'); return }
+      if (e.key === '/') { e.preventDefault(); if (signedIn) openSearch(); return }
       if (e.key === '?') { e.preventDefault(); setOverlay('help'); return }
       if (selected) return
       if (e.key === 'Escape' || e.key === 'H') library.home()
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [overlay, selected, library, signedIn, management])
+  }, [overlay, selected, library, signedIn, management, openSearch])
   const filter = (value: Partial<Pick<Deck, 'sort' | 'adult' | 'kept'>>) => { if (deck) void run({ op: 'filters', deck: deck.id, sort: deck.sort, adult: deck.adult, kept: deck.kept, ...value }) }
   const actionWork = selected?.work || browse.focusedWork
   const commands: Command[] = [
-    { id: 'new', group: 'Navigation', label: 'Build a new Deck', keywords: 'search tags create add', shortcut: COMMAND_KEYS.search, unavailable: signedIn ? undefined : 'Sign in through Settings first', action: () => setOverlay('search') },
+    { id: 'new', group: 'Navigation', label: 'Build a new Deck', keywords: 'search tags create add', shortcut: COMMAND_KEYS.search, unavailable: signedIn ? undefined : 'Sign in through Settings first', action: openSearch },
     { id: 'home', group: 'Navigation', label: 'Go Home', keywords: 'library back', shortcut: COMMAND_KEYS.home, action: () => { setOverlay(null); library.home() } },
     { id: 'settings', group: 'Navigation', label: 'Settings & Pixiv sign-in', keywords: 'preferences account login cache effects', action: () => setOverlay('settings') },
     { id: 'activity', group: 'Navigation', label: 'Activity', keywords: 'indexing progress pause resume retry status', action: () => setOverlay('activity') },
@@ -209,15 +221,18 @@ function App() {
       {!loaded ? <div className="empty" role="status"><p>{libraryStatus === 'loading' ? 'Starting library…' : 'Could not load your library.'}</p>{libraryStatus === 'error' && <><p>Your saved data has not been changed.</p><button onClick={() => { void refresh() }}>Try again</button></>}</div> : deck ? <>
         <Grid key={deck.id} deck={deck} browse={browse} session={session} run={run} reduced={reduced} completion={completion} entryRect={entryRect} open={(work, index, rect) => { setDetailRect(rect); session.openDetail(work, index) }} />
         {!selected && <DeckTools key={'tools-' + deck.id} deck={deck} visible={edges.browse || peek} reduced={reduced} filter={filter} />}
-      </> : canBrowse ? <DeckLibrary decks={browse.decks} managementId={management?.id ?? null} manage={manage} open={open} openAdd={() => signedIn ? setOverlay('search') : void signIn()} addLabel={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} reduced={reduced} />
+      </> : canBrowse ? <DeckLibrary decks={browse.decks} managementId={management?.id ?? null} manage={manage} open={open} openAdd={() => signedIn ? openSearch() : void signIn()} addLabel={signedIn ? 'Build a new Deck' : 'Sign in to build a Deck'} reduced={reduced} adding={overlay === 'search'} />
         : <SignedOut signingIn={signingIn} signIn={() => void signIn()} openSettings={() => setOverlay('settings')} />}
       {deck && <EdgeGroup edge="status" visible={!selected && (edges.status || peek)} reduced={reduced}><StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} /></EdgeGroup>}
 
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
-      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'search' && signedIn ? 'new-deck-panel' : overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
+      <NewDeck open={overlay === 'search' && signedIn} returning={!overlay && !deck} reduced={reduced} close={closeOverlay}>
+        {overlay === 'search' && signedIn && <Search key={presentation!.key} submit={submitSearch} />}
+      </NewDeck>
+      <AnimatePresence>{overlay && !(overlay === 'search' && signedIn) && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} returnFocus={presentation?.returnToAdd ? () => document.querySelector<HTMLElement>('.add-tile') : undefined} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
         {overlay === 'auth' && <AuthPrompt signIn={() => { setOverlay(null); void signIn() }} browseOffline={closeOverlay} />}
         {overlay === 'login-error' && <LoginErrorPrompt message={loginError} retry={() => { setOverlay(null); void signIn() }} close={closeOverlay} />}
-        {overlay === 'search' && (signedIn ? <Search key={presentation!.key} submit={submitSearch} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
+        {overlay === 'search' && <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />}
         {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void signIn()} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <Help />}

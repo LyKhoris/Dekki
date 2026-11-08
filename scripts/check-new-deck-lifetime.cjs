@@ -187,6 +187,7 @@ app.whenReady().then(async () => {
     assert.equal(await read('document.title'), 'Dekki', 'replaced creation cannot navigate')
     await key('Escape')
     await wait(() => read('!document.querySelector("[role=dialog]")'), 'palette closes after background success')
+    assert.equal(await read('document.activeElement?.classList.contains("add-tile")'), true, 'palette replacement returns to the source, not the retired editor input')
     console.log('PASS: replacement revokes submission ownership without closing the palette or navigating')
 
     await open()
@@ -194,7 +195,10 @@ app.whenReady().then(async () => {
     const rapid = await submit()
     await key('Escape')
     assert(await exists('[role=dialog]'), 'rapid reopening starts before the old exit unmounts')
-    await open()
+    // The shelf intentionally stays inert until return completes. Reopen with
+    // the global shortcut rather than clicking through the returning card.
+    await key('/')
+    await wait(() => read('document.activeElement?.getAttribute("role") === "combobox"'), 'rapid shortcut input focus')
     assert.equal(await read('document.querySelectorAll(".chip").length'), 0, 'rapid reopening resets the editor even during exit')
     assert.equal(await read('document.querySelector("[role=combobox]").value'), '', 'rapid reopening starts with a fresh draft')
     await select('rapid-new')
