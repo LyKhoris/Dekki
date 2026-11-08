@@ -174,7 +174,7 @@ test('a temporary failure backoff survives restart without repeating the request
     app = await library(response, directory)
     await app.startup()
     await new Promise(resolve => setTimeout(resolve, 1700))
-    assert.equal(calls, 3, 'the persisted per-window deadline still blocks the retry')
+    assert.equal(calls, 2, 'the persisted deadline blocks both startup catch-up and the history retry')
     t.mock.timers.tick(120000)
     await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
     assert.equal(calls, 4)

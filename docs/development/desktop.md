@@ -138,6 +138,12 @@ WAL. The OS cache directory contains a separate artwork folder; on Linux this
 respects XDG_CACHE_HOME. Legacy namespaces are never opened or removed. A
 single-instance lock prevents competing database writers.
 
+Migration 8 marks search coverage per Deck. Older exact-tag checkpoints are
+replaced atomically by the lifecycle with a broader full-history sweep, retaining
+memberships, curation and cache. Explicit pause/login/backoff policies survive;
+subsequent launches resume the corrected checkpoint without repeating the reset.
+See [Pixiv search matching](pixiv-search.md#existing-library-upgrade).
+
 Deck query identity sorts and deduplicates exact Unicode tag strings without
 case folding or Unicode normalization. Search input accepts multiword English
 translations as one lookup phrase, using underscores for mobile autocomplete.

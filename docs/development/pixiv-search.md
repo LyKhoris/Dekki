@@ -53,5 +53,28 @@ prove a transactionally consistent website snapshot. Existing cap splitting and
 unresolved daily-window Partial coverage remain required. Focused backend
 command/query checks use disposable SQLite and controlled HTTP/vault adapters;
 they are not live indexing evidence. Full authenticated fresh-Deck and old-Deck
-acceptance evidence belongs on the implementation tickets. Existing Deck upgrade
-and corrected checkpoint invalidation are tracked separately in #76.
+acceptance evidence belongs on the implementation tickets.
+
+## Existing-library upgrade
+
+Ticket [#76](https://github.com/LyKhoris/Dekki/issues/76) adds schema migration 8
+and a durable per-Deck search version. Existing exact-tag coverage is version 1;
+new Decks and upgraded coverage use version 2. On startup, the Deck lifecycle
+atomically replaces version 1 pending, done, split and unresolved windows with
+a full-history checkpoint at offset zero and advances the marker. A crash before
+that transaction commits leaves the upgrade pending; after commit, restarts use
+the saved corrected checkpoint without repeating the reset.
+
+Memberships, first-seen timestamps, Custom positions, Keeps, Deck identity/name,
+pin/cover, filters, visits, preferences and cached artwork stay in place. New
+members append using the existing policy. Explicit pauses, login recovery and
+temporary-failure deadlines remain in effect, including the account-wide throttle.
+Old Finished/Partial claims become Indexing until corrected history is exhausted;
+new saturated daily windows still make coverage Partial. Completed corrected
+history becomes Finished in Activity (the backend calls this Complete).
+
+Focused command/query regressions open a frozen version 7 library with real
+disposable SQLite, controlled HTTP/vault/time and existing cached bytes. They
+cover retained curation, historical re-enumeration, interrupted restart, pauses,
+login recovery, backoff and idempotence. These checks establish upgrade behavior;
+the owner's live same-account comparison remains separate acceptance evidence.
