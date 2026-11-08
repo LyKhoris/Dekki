@@ -7,11 +7,13 @@ const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { controlledRendererJourney } = require('./controlled-renderer-journey.cjs')
+const { controlledDeck } = require('./controlled-deck.cjs')
 const journey = controlledRendererJourney({ artifactPrefix: '/tmp/opencode/dekki-82-84-', profileDirectory: '', allowedSchemes: ['file', 'data'], poll: { interval: 30, attempts: 100 }, inputDelay: 40 })
 const { artifacts: profile, send, read, wait, click, key } = journey
 const mode = process.argv[2] || 'all'
 let window, failed = false
 let commands = []
+const unexpectedCommands = []
 let snapshot = { revision: 1, decks: [], recents: ['Stored-history'], session: 'Signed in', preferences: { cacheGiB: 2, effects: 'full', reducedMotion: false, defaultSort: 'popular' } }
 let count = 17, pendingSearch
 let suggestions = [{ tag: '初音ミク', translation: 'Hatsune Miku', count: 1200 }]
@@ -25,7 +27,9 @@ ipcMain.handle('journey-command', async (_, command) => {
     return null
   }
   if (command.op === 'search') return new Promise((resolve, reject) => { pendingSearch = { resolve, reject } })
-  return null
+  if (command.op === 'view') return null
+  unexpectedCommands.push(command)
+  throw Error('Unexpected journey command: ' + command.op)
 })
 app.whenReady().then(async () => {
   console.log('Artifacts: ' + profile)
@@ -162,13 +166,14 @@ app.whenReady().then(async () => {
   await wait('document.querySelector(".search-submit button").innerText === "Creating…"','Ctrl+Enter retry')
   assert.equal(commands.filter(c=>c.op==='search').length,3,'All valid activation routes submit')
   console.log('PASS submit: stable pending card, disabled edits/repeat, useful failure, retained selection and button/Enter/Ctrl+Enter retry')
-  const saved = { id:'11111111-1111-4111-8111-111111111111', name:'Controlled AND Deck', tags:commands.filter(c=>c.op==='search')[2].tags, count:0, cover:null, palette:null, pinned:false,coverOverride:null,freshness:'current',lastChecked:null,failure:null,retryAt:null,completeness:'Complete',state:'idle',reason:null,sort:'popular',adult:false,kept:false,lastViewed:0,newCount:0,downloadState:'idle',downloadError:null,downloaded:0,downloadTotal:0 }
+  const saved = controlledDeck('11111111-1111-4111-8111-111111111111', { name: 'Controlled AND Deck', tags: commands.filter(c=>c.op==='search')[2].tags, lastChecked: null })
   snapshot = { ...snapshot,revision:2,decks:[saved] }
   pendingSearch.resolve({deck:saved.id})
   await wait('document.title === "Controlled AND Deck — Dekki" && !document.querySelector("[role=dialog]")','success opens returned Deck directly')
   await key('Escape')
   await wait('!!document.querySelector(".add-tile")','Home after controlled success')
-  assert.deepEqual(snapshot.recents,['Stored-history'],'Creation UI does not delete stored history')
+  // Durable history retention is covered by lifecycle.test.ts through the real
+  // command/query interface; this controlled snapshot cannot prove persistence.
   for (const [width,height] of [[1000,800],[700,650]]) {
     window.setContentSize(width,height); await delay(200)
     await click('.add-tile')
@@ -187,7 +192,8 @@ app.whenReady().then(async () => {
   await wait('document.activeElement?.matches("[role=dialog][aria-label=Settings]")','generic Settings initial focus')
   assert.equal(await read('document.querySelector("[role=dialog] h1").innerText'),'Settings','Generic dialog keeps visible heading')
   await key('Escape'); await wait('!document.querySelector("[role=dialog]")','generic Settings dismissal')
-  console.log('PASS integration: direct controlled success, unchanged history, populated/responsive source proportions, blank reopening, contained/restored focus and generic Settings')
+  assert.deepEqual(unexpectedCommands, [], 'Creation and dialog navigation issue only the explicitly supported public commands')
+  console.log('PASS integration: direct controlled success, expected public commands, populated/responsive source proportions, blank reopening, contained/restored focus and generic Settings')
   console.log('Artifacts: ' + profile)
 }).catch(error => { console.error('FAIL: ' + error.stack); failed = true }).finally(() => {
   writeFileSync(join(profile, 'commands.json'), JSON.stringify(commands, null, 2))

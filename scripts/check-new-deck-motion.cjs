@@ -6,12 +6,12 @@ const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { controlledRendererJourney } = require('./controlled-renderer-journey.cjs')
+const { controlledDeck } = require('./controlled-deck.cjs')
 const commands = [], errors = []
 const journey = controlledRendererJourney({ artifactPrefix: '/tmp/opencode/dekki-82-85-motion-', allowedSchemes: ['file', 'data', 'devtools', 'artwork'], onBlockedRequest: url => errors.push(url) })
 const { artifacts, send, read, wait, key, click } = journey
 protocol.registerSchemesAsPrivileged([{scheme:'artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}])
-const deck = id => ({ id, name: 'Deck '+id, tags: ['tag-'+id], count: 0, cover: null, palette: null, pinned: false, coverOverride: null, freshness: 'current', lastChecked: 1, failure: null, retryAt: null, completeness: 'Complete', state: 'idle', reason: null, sort: 'popular', adult: false, kept: false, lastViewed: 0, newCount: 0, downloadState: 'idle', downloadError: null, downloaded: 0, downloadTotal: 0 })
-let snapshot = {revision:1,decks:[deck('1')],recents:[],session:'Signed in',preferences:{cacheGiB:2,effects:'full',reducedMotion:false,defaultSort:'popular'}}
+let snapshot = {revision:1,decks:[controlledDeck('1')],recents:[],session:'Signed in',preferences:{cacheGiB:2,effects:'full',reducedMotion:false,defaultSort:'popular'}}
 let window, failed = false
 let works = [], imageRequests = 0
 ipcMain.handle('journey-command', (_,c)=>{
@@ -99,7 +99,7 @@ app.whenReady().then(async()=>{
   assert.equal(await read('document.activeElement?.classList.contains("add-tile")'),true,'Palette during return restores the surviving source')
   assert.equal(await read('document.querySelectorAll("[inert]").length'),0)
   console.log('PASS interruption: slash from Deck, rapid reversal/reopen, palette replacement during return and surviving source focus')
-  snapshot.decks=Array.from({length:12},(_,i)=>deck(String(i+1)));snapshot.revision++
+  snapshot.decks=Array.from({length:12},(_,i)=>controlledDeck(String(i+1)));snapshot.revision++
   await window.reload()
   await wait('document.querySelectorAll("[data-deck]").length===12','populated controlled shelf')
   await delay(700)
@@ -225,7 +225,7 @@ app.whenReady().then(async()=>{
   assert.equal(await read('document.querySelector("main").classList.contains("low-effects")'),false,'Reduced motion stays separate from low effects')
   assert.deepEqual(errors,[])
   console.log('PASS reduced motion: system/explicit changes settle open/return, immediate no-travel entry, retained focus/draft, no extra artwork work')
-  snapshot.session='Signed out';snapshot.decks=[deck('1')];snapshot.revision++
+  snapshot.session='Signed out';snapshot.decks=[controlledDeck('1')];snapshot.revision++
   await window.reload()
   await wait('!!document.querySelector(".add-tile")','signed-out retained library')
   await delay(600)

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
 
 type Landing = () => HTMLElement | null
 interface ModalOptions {
@@ -18,6 +18,7 @@ interface Owner {
 }
 
 const owners: Owner[] = []
+const surfaceListeners = new Set<() => void>()
 const isolated = new Map<HTMLElement, boolean>()
 let observer: MutationObserver | null = null
 
@@ -28,6 +29,14 @@ const activeOwner = () => {
   // parent. Unrelated surfaces retain most-recent-activation precedence.
   return owners.filter(owner => owner.node.isConnected).reduce<Owner | undefined>((top, owner) => top && owner.node.contains(top.node) ? top : owner, undefined)
 }
+const surface = () => activeOwner()?.node ?? null
+const subscribeSurface = (listener: () => void) => {
+  surfaceListeners.add(listener)
+  return () => { surfaceListeners.delete(listener) }
+}
+// Status announcements must follow the same active modal as focus/isolation,
+// including nested surfaces and replacements; callers need no ownership policy.
+export const useModalSurface = () => useSyncExternalStore(subscribeSurface, surface)
 const focus = (element: HTMLElement | null | undefined) => {
   if (!element || !usable(element)) return false
   element.focus({ preventScroll: true })
@@ -149,11 +158,13 @@ export function useModalFocus(ref: RefObject<HTMLElement | null>, options: Modal
     if (!owners.length) observe()
     owners.push(owner)
     isolate()
+    surfaceListeners.forEach(listener => listener())
     if (activeOwner() === owner) enter(owner)
     return () => {
       const wasActive = activeOwner() === owner
       owners.splice(owners.indexOf(owner), 1)
       isolate()
+      surfaceListeners.forEach(listener => listener())
       if (!owners.length) stopObserving()
       if (wasActive) {
         const restoration = latest.current.restoreFocus

@@ -8,6 +8,7 @@ const { join, resolve } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 
 const { controlledRendererJourney } = require('./controlled-renderer-journey.cjs')
+const { controlledDeck } = require('./controlled-deck.cjs')
 const errors = []
 const journey = controlledRendererJourney({ artifactPrefix: '/tmp/opencode/dekki-82-83-lifetime-', poll: { interval: 20, timeout: 5000 }, onBlockedRequest: url => errors.push('Unexpected network: ' + url) })
 const { artifacts, send, read, wait, key, click } = journey
@@ -33,6 +34,12 @@ app.whenReady().then(async () => {
   window = journey.createWindow()
   window.webContents.on('console-message', details => { if (details.level === 'error') errors.push(details.message) })
   const exists = selector => read(`!!document.querySelector(${JSON.stringify(selector)})`)
+  const announced = async message => {
+    const { nodes } = await send('Accessibility.getFullAXTree')
+    const byId = new Map(nodes.map(node => [node.nodeId, node]))
+    const contains = node => !node.ignored && (node.name?.value === message || (node.childIds ?? []).some(id => contains(byId.get(id))))
+    assert.ok(nodes.some(node => node.role?.value === 'status' && contains(node)), 'A live status exposes the background failure to assistive technology without leaving the current dialog')
+  }
   const open = async () => {
     await click('button[aria-label="Build a new Deck"]')
     await wait(() => read('document.activeElement?.getAttribute("role") === "combobox"'), 'new card input focus')
@@ -49,7 +56,7 @@ app.whenReady().then(async () => {
     return requests.at(-1)
   }
   const succeed = (request, id = '1') => {
-    if (!snapshot.decks.some(deck => deck.id === id)) snapshot.decks.push({ id, name: request.tags.join(' + '), tags: request.tags, count: 0, cover: null, palette: null, pinned: false, coverOverride: null, freshness: 'current', lastChecked: 1, failure: null, retryAt: null, completeness: 'Complete', state: 'idle', reason: null, sort: 'popular', adult: false, kept: false, lastViewed: 0, newCount: 0, downloadState: 'idle', downloadError: null, downloaded: 0, downloadTotal: 0 })
+    if (!snapshot.decks.some(deck => deck.id === id)) snapshot.decks.push(controlledDeck(id, { name: request.tags.join(' + '), tags: request.tags }))
     snapshot.revision++
     request.resolve({ deck: id })
   }
@@ -119,10 +126,12 @@ app.whenReady().then(async () => {
     await send('Input.insertText', { text: 'current-draft' })
     const failureBefore = await current()
     olderFailure.reject(Error('Network unavailable'))
-    await wait(() => exists('.toast[role=status]'), 'background creation failure notice')
+    await wait(() => exists('.toast'), 'background creation failure notice')
     assert.deepEqual(await current(), failureBefore, 'older failure cannot alter new editor, navigation or focus')
     const notice = await read('document.querySelector(".toast").textContent')
     assert.match(notice, /could not create Deck/i, 'background failure reports creation failure')
+    await announced(notice)
+    assert.equal(await read('!!document.querySelector(".home").closest("[inert]")'), true, 'Exposing the announcement does not release background controls')
     assert(!/tags.*still here|tags.*visible/i.test(notice), 'background notice does not claim dismissed tags remain visible')
     assert.equal(await read('document.querySelectorAll("[role=dialog]").length'), 1, 'background failure does not reopen another form')
     console.log('PASS: outside-dismissed failure gives a non-blocking notice without touching a newer draft')
@@ -155,6 +164,21 @@ app.whenReady().then(async () => {
     await wait(() => read('!document.querySelector("[role=dialog]")'), 'palette closes after background success')
     assert.equal(await read('document.activeElement?.classList.contains("add-tile")'), true, 'palette replacement returns to the source, not the retired editor input')
     console.log('PASS: replacement revokes submission ownership without closing the palette or navigating')
+
+    await open()
+    await select('palette-failure')
+    const paletteFailure = await submit()
+    await key('k', 2)
+    await wait(() => read('document.activeElement?.getAttribute("aria-label") === "Search commands and Decks"'), 'palette replaces the next pending request')
+    paletteFailure.reject(Error('Network unavailable'))
+    await wait(() => exists('.toast'), 'failure notice while the command palette is active')
+    await announced(await read('document.querySelector(".toast").textContent'))
+    assert.equal(await read('document.activeElement?.getAttribute("aria-label")'), 'Search commands and Decks', 'Announcing a background failure does not take palette focus')
+    assert.equal(await read('!!document.querySelector(".home").closest("[inert]")'), true, 'The palette still isolates background controls')
+    await key('Escape')
+    await wait(() => read('!document.querySelector("[role=dialog]")'), 'palette closes after the announced failure')
+    await announced(await read('document.querySelector(".toast").textContent'))
+    console.log('PASS: background failure remains an accessible live status inside a replacement dialog and after dismissal, without focus theft')
 
     await open()
     await select('retryable')

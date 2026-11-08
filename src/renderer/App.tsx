@@ -9,6 +9,7 @@ import { statusOf } from './status'
 import { ArtworkImage } from './components/ArtworkImage'
 import { Icon } from './components/Icon'
 import { Overlay } from './components/Overlay'
+import { Toast } from './components/Toast'
 import { EdgeGroup } from './chrome/EdgeGroup'
 import { DeckLibrary, SignedOut } from './home/Home'
 import { Grid } from './deck/Grid'
@@ -241,7 +242,7 @@ function App() {
       {management && !deck && browse.decks.some(d => d.id === management.id) && <DeckManagement key={management.id} deck={browse.decks.find(d => d.id === management.id)!} target={management} close={closeManagement} command={library.command} report={setError} image={id => <ArtworkImage id={id} retry={false} />} />}
       {authRequired && overlay !== 'auth' && overlay !== 'activity' && <div className="auth-banner" role="status"><span>Sign in to resume collecting. Indexed works and available cached images remain browsable.</span><button disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Opening Pixiv…' : 'Sign in'}</button><button onClick={() => setOverlay('activity')}>Activity</button></div>}
       {visibleError && !(authRequired && !error && !libraryError) && <div className="error-banner" role="alert"><span>{visibleError.replace(/^Error invoking remote method '[^']+': Error: /, '')}</span>{libraryStatus === 'error' && loaded && <button onClick={() => { void refresh() }}>Retry library</button>}{!error && !libraryError && deckError && <button onClick={() => { dismissError(); setOverlay('activity') }}>Activity</button>}<button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" /></button></div>}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      <Toast message={toast} />
     </main>
   </MotionConfig>
 }
