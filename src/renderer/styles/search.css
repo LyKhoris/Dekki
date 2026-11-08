@@ -1,85 +1,60 @@
-/* New Deck — tag search.
-   One column of rows: the query, then Pixiv totals, then Decks, then recents.
-   The right edge is reserved for what each row gives you: an artwork total or
-   the action it performs, so the list is scannable without a second column. */
-
+/* New Deck alone is a fixed portrait editor. Generic panels keep their layout. */
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-
-.search{display:flex;flex-direction:column;min-width:0}
-
-.search .tag-input{gap:8px;row-gap:10px;padding-bottom:14px}
-.search .tag-input input{font-size:19px;line-height:1.4;padding:7px 0}
-
-.search .chip{gap:0;padding:0;overflow:hidden;font-size:13px;line-height:1.4;border-color:#ffffff1f;background:#ffffff09}
-.search .chip-text{max-width:260px;padding:6px 3px 6px 11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.panel.new-deck-panel{
+  position:relative;
+  width:min(360px,calc(100dvw - 40px),calc((100dvh - 40px)*var(--new-deck-ratio)));
+  aspect-ratio:var(--new-deck-ratio);
+  max-height:none;
+  flex-shrink:0;
+  overflow:hidden;
+  padding:20px;
+  border-radius:16px;
+  background:#1b1b1b;
+  backdrop-filter:none;
+}
+.panel.new-deck-panel>header{position:absolute;top:10px;right:10px;margin:0;z-index:1}
+.new-deck-panel .search,.new-deck-panel .search>form{height:100%;min-height:0;display:flex;flex-direction:column;min-width:0}
+.search .tag-input{display:flex;flex-direction:column;align-items:stretch;flex-wrap:nowrap;gap:12px;flex-shrink:0;padding:24px 0 12px}
+.search .tag-input input{font-size:18px;line-height:1.4;padding:7px 0;width:100%!important;min-width:0;flex:none;outline-offset:2px}
+.selected-tags{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;max-height:112px;max-height:min(112px,20dvh);overflow:auto;scrollbar-width:thin;padding:2px}
+.search .chip{gap:0;padding:0;max-width:100%;overflow:hidden;font-size:12px;line-height:1.4;border-color:#ffffff1f;background:#ffffff09;flex-shrink:0}
+.search .chip-text{min-width:0;padding:6px 3px 6px 11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .search .chip-remove{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:24px;height:24px;margin:3px;border:0;border-radius:var(--control-circle-radius);background:transparent;padding:6px;color:#b0b0b0}
 .search .chip-remove svg{width:12px;height:12px}
 .search .chip-remove:hover{background:#ffffff16;color:#f0f0f0}
 .search .chip-remove:focus-visible{outline:var(--focus-width) solid var(--focus-color);outline-offset:var(--focus-inset)}
 .search .chip:has(.chip-remove:focus-visible){border-color:#a3a3a3}
-
-.selection-count{margin-top:14px;line-height:1.6}
-.selection-count p{color:#ededed;font-size:13px}
+.search-results{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:2px 0}
+.search .search-submit{display:flex;flex-shrink:0;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 0}
+.search .selection-count{min-width:0;line-height:1.4}
+.search .selection-count p{color:#ededed;font-size:12px;line-height:1.4}
 .selection-count strong{font-weight:550;font-variant-numeric:tabular-nums}
-.selection-count>span{display:block;margin-top:2px;color:#a3a3a3;font-size:11.5px}
-
-.search .search-submit{align-items:flex-end;margin:14px 0 0;gap:24px}
-.search .search-hint{max-width:310px;color:#9d9d9d;font-size:11.5px;line-height:1.75}
-.search .search-hint>span{display:block;margin-top:2px;color:#8f8f8f}
-.search .search-hint kbd,.search .search-submit .primary kbd{display:inline-block;min-width:17px;margin:0 1px;padding:1px 5px;border:1px solid #ffffff1f;border-radius:4px;background:#ffffff09;color:#c4c4c4;font:inherit;font-size:10.5px;line-height:1.5;text-align:center;vertical-align:baseline}
-.search .search-submit .primary{display:inline-flex;align-items:center;gap:10px;flex-shrink:0;height:var(--edge-control-height);padding:0 15px;border-radius:var(--control-radius);font-size:13px;font-weight:550;letter-spacing:-.01em}
-.search .search-submit .primary kbd{border-color:#00000014;background:#00000009;color:#4a4a4a}
-.search .search-submit .primary:disabled{border-color:#ffffff10;background:#242424;color:#767676;opacity:1}
-.search .search-submit .primary:disabled kbd{border-color:#ffffff0c;background:transparent;color:#666}
-
-/* One status line under the query. Rows carry the per-tag counting state, so
-   this only speaks when there is nothing else to read. */
-.suggestion-status{margin:14px 2px 0;font-size:11.5px;line-height:1.6;color:#a8a8a8}
-.search-error{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:14px 0 0;padding:11px 13px;border:1px solid #c99a7640;border-radius:10px;background:#2c2421;color:#ecd8c6;font-size:12px;line-height:1.6}
-.search-error>span{color:#c2b0a2;font-size:11.5px}
-.search-error.is-suggestion{align-items:center;gap:10px 14px}
-.search-error.is-suggestion>span{flex:1 1 240px;color:#ecd8c6;font-size:12px}
+.selection-count>span{display:block;margin-top:3px;color:#a3a3a3;font-size:10px;line-height:1.4}
+.search .search-submit .primary{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;height:var(--edge-control-height);padding:0 14px;border-radius:var(--control-radius);font-size:12px;font-weight:550;letter-spacing:-.01em}
+.search .search-submit .primary:disabled{border-color:#ffffff10;background:#242424;color:#969696;opacity:1}
+.suggestion-status{margin:10px 2px;font-size:11.5px;line-height:1.6;color:#a8a8a8;overflow-wrap:anywhere}
+.search-error{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:10px 0;padding:10px 12px;border:1px solid #c99a7640;border-radius:var(--inset-panel-radius);background:#2c2421;color:#ecd8c6;font-size:12px;line-height:1.6;min-width:0;overflow-wrap:anywhere}
+.search-error>span{min-width:0;color:#c2b0a2;font-size:11.5px}
+.search-error.is-suggestion{align-items:center}
+.search-error.is-suggestion>span{flex:1 1 160px;color:#ecd8c6;font-size:12px}
 .search-error .text-button{padding:4px 9px;border:1px solid #ecd8c638;border-radius:var(--control-radius);color:#ecd8c6;font-size:11.5px;text-decoration:none;flex-shrink:0}
 .search-error .text-button:hover{background:#ecd8c614}
-
-#search-options:not(:empty){margin-top:2px}
-
-.suggestion-group{display:flex;flex-direction:column;margin-top:20px;min-width:0}
-.suggestion-group>h2{margin:0 0 6px;padding:0 2px;color:#969696;font-size:11px;font-weight:550;letter-spacing:.09em}
-.suggestion-group .suggestions{gap:2px}
-
-.suggestion{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:18px;width:100%;min-height:42px;padding:9px 12px;border:1px solid transparent;border-radius:var(--control-radius);background:transparent;text-align:left;font-size:14px;line-height:1.45;transition:background .12s,border-color .12s}
+.suggestion{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:10px;width:100%;min-height:42px;padding:9px 10px;border:1px solid transparent;border-radius:var(--control-radius);background:transparent;text-align:left;font-size:13px;line-height:1.45;transition:background .12s,border-color .12s}
 .suggestion-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.suggestion-translation{display:block;overflow:hidden;text-overflow:ellipsis;margin-top:3px;font-size:12px;line-height:1.45;font-weight:400;color:#a3a3a3}
-.suggestion-count{font-size:12px;color:#a3a3a3;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.suggestion-translation{display:block;overflow:hidden;text-overflow:ellipsis;margin-top:3px;font-size:11px;line-height:1.45;font-weight:400;color:#a3a3a3}
+.suggestion-count{font-size:11px;color:#a3a3a3;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 .suggestion-count b{color:#d9d9d9;font-weight:500}
+.suggestion-qualifier{margin:8px 10px;color:#a3a3a3;font-size:10px}
 .suggestion-count.is-unknown{color:#9c9c9c}
-.suggestion-count.is-action{font-size:11.5px;color:#b0b0b0}
 .suggestion.is-active{border-color:#ffffff20;background:var(--row-selected-fill)}
-.suggestion.is-active .suggestion-name{color:#fff}
-.suggestion.is-active .suggestion-count b{color:#fff}
-.suggestion.is-active .suggestion-count.is-action{color:#e4e4e4}
+.suggestion.is-active .suggestion-name,.suggestion.is-active .suggestion-count b{color:#fff}
 .suggestion[disabled]{opacity:.45;pointer-events:none}
-
-.search-footnote{margin:16px 2px 0;color:#949494;font-size:11.5px}
-
-.search-empty{margin-top:22px;padding:15px 17px;border:1px solid #ffffff12;border-radius:12px;background:#ffffff05}
-.search-empty p{max-width:46ch;color:#a5a5a5;font-size:12.5px;line-height:1.65}
-.search-empty p+p{margin-top:7px}
-.search-empty strong{color:#e4e4e4;font-weight:550}
-.search-empty span{color:#cfcfcf}
-
-/* A quiet pulse is the only motion in the row: counting looks alive without
-   the counts jumping around. Reduced motion removes it via base.css. */
 @media(prefers-reduced-motion:no-preference){.is-pending{animation:counting 1.5s ease-in-out infinite}}
 @keyframes counting{0%,100%{opacity:.55}50%{opacity:1}}
-
-@media(max-width:650px){
-  .search .search-submit{flex-direction:column;align-items:stretch;gap:12px}
-  .search .search-hint{max-width:none;order:2}
-  .search .search-submit .primary{order:1;justify-content:center}
-  .suggestion{grid-template-columns:minmax(0,1fr) auto;gap:12px}
+@media(max-height:500px){
+  .panel.new-deck-panel{padding:12px}
+  .search .tag-input{gap:6px;padding-top:24px;padding-bottom:6px}
+  .search .search-submit{flex-direction:column;align-items:stretch;gap:6px;margin-top:6px}
+  .search .selection-count>span{display:inline;margin-left:5px}
+  .search .selection-count p{display:inline}
 }
-
-.search-error, .suggestion-status { min-width: 0; overflow-wrap: anywhere; }
-.search-error > span { min-width: 0; }
