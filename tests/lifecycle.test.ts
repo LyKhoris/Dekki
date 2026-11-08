@@ -183,6 +183,33 @@ test('a temporary failure backoff survives restart without repeating the request
   } finally { app.close() }
 })
 
+test('opening a Deck after Resume cannot restore an overridden local retry delay', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  let recovering = false
+  const app = await library(url => {
+    if (url.searchParams.get('start_date') !== '1970-01-01') return page([1])
+    if (url.searchParams.get('offset') === '0') return page([1], 30)
+    return recovering ? page([2]) : new Response('', { status: 503 })
+  })
+  try {
+    const { deck } = await app.run({ op: 'search', tags: ['example'] }) as { deck: string }
+    await app.run({ op: 'view', deck })
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'backoff')
+    assert.ok((await app.snapshot()).decks[0]!.retryAt! > Date.now())
+    recovering = true
+    await app.run({ op: 'job', deck, action: 'resume' })
+    await app.run({ op: 'view', deck })
+    // The frozen clock never reaches the obsolete retry deadline. Both catch-up
+    // and saved history must nevertheless finish after explicit intervention.
+    await until(async () => (await app.snapshot()).decks[0]!.state === 'idle')
+    const current = (await app.snapshot()).decks[0]!
+    assert.equal(current.count, 2)
+    assert.equal(current.completeness, 'Complete')
+    assert.equal(current.retryAt, null)
+    assert.equal(current.failure, null)
+  } finally { app.close() }
+})
+
 test('authorization resumes login-blocked Decks without losing their checkpoint', async () => {
   let calls = 0
   const app = await library(() => {

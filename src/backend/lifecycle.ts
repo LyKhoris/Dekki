@@ -141,7 +141,12 @@ export class DeckLifecycle {
     this.store.db.transaction(() => {
       // Explicit intervention retries local failures immediately. Pixiv's separate
       // durable account deadline still gates every HTTP request.
-      if (action === 'resume') this.store.db.prepare("UPDATE windows SET retry_at=0,attempts=0 WHERE deck=? AND status='pending'").run(deck)
+      if (action === 'resume') {
+        this.store.db.prepare("UPDATE windows SET retry_at=0,attempts=0 WHERE deck=? AND status='pending'").run(deck)
+        // Opening the Deck may queue a catch-up before the retry runs. Do not
+        // let it inherit a local deadline that this intervention just cleared.
+        this.store.db.prepare('UPDATE decks SET failure=NULL,retry_at=NULL WHERE id=?').run(deck)
+      }
       this.store.db.prepare('UPDATE decks SET state=?,reason=NULL WHERE id=?').run(action === 'pause' ? 'paused' : 'queued', deck)
     })()
     this.changed()
