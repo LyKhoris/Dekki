@@ -1,26 +1,16 @@
 // Controlled application/bridge journey; no production preload/backend, account,
 // library or network. Build first, then run on a sandbox-capable Wayland desktop:
 // node_modules/.bin/electron scripts/check-new-deck-lifetime.cjs
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, ipcMain } = require('electron')
 const assert = require('node:assert/strict')
-const { mkdtempSync, writeFileSync } = require('node:fs')
+const { writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 
-const artifacts = mkdtempSync('/tmp/opencode/dekki-82-83-lifetime-')
-app.setPath('userData', join(artifacts, 'profile'))
-app.commandLine.appendSwitch('ozone-platform', 'wayland')
-app.disableHardwareAcceleration()
-const preload = join(artifacts, 'bridge.cjs')
-writeFileSync(preload, `const { contextBridge, ipcRenderer } = require('electron')
-contextBridge.exposeInMainWorld('dekki', {
-  command: request => ipcRenderer.invoke('journey-command', request),
-  subscribe: listener => {
-    const receive = (_, event) => listener(event)
-    ipcRenderer.on('journey-change', receive)
-    return () => ipcRenderer.removeListener('journey-change', receive)
-  }
-})`)
+const { controlledRendererJourney } = require('./controlled-renderer-journey.cjs')
+const errors = []
+const journey = controlledRendererJourney({ artifactPrefix: '/tmp/opencode/dekki-82-83-lifetime-', poll: { interval: 20, timeout: 5000 }, onBlockedRequest: url => errors.push('Unexpected network: ' + url) })
+const { artifacts, send, read, wait, key, click } = journey
 
 let window
 let failed = false
@@ -28,7 +18,6 @@ app.whenReady().then(async () => {
   const snapshot = { revision: 1, decks: [], preferences: { cacheGiB: 2, effects: 'low', reducedMotion: false, defaultSort: 'popular' }, recents: [], session: 'Signed in' }
   const requests = []
   const commands = []
-  const errors = []
   ipcMain.handle('journey-command', (_, request) => {
     commands.push(request)
     switch (request.op) {
@@ -41,32 +30,9 @@ app.whenReady().then(async () => {
       default: throw Error('Unexpected journey command: ' + request.op)
     }
   })
-  window = new BrowserWindow({ show: false, width: 1000, height: 800, webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: true, backgroundThrottling: false } })
-  window.webContents.session.webRequest.onBeforeRequest((details, callback) => {
-    const allowed = /^(file|data|devtools):/.test(details.url)
-    if (!allowed) errors.push('Unexpected network: ' + details.url)
-    callback({ cancel: !allowed })
-  })
+  window = journey.createWindow()
   window.webContents.on('console-message', details => { if (details.level === 'error') errors.push(details.message) })
-  window.webContents.debugger.attach('1.3')
-  const send = (method, params) => window.webContents.debugger.sendCommand(method, params)
-  const read = expression => window.webContents.executeJavaScript(expression)
   const exists = selector => read(`!!document.querySelector(${JSON.stringify(selector)})`)
-  const wait = async (predicate, description) => {
-    const deadline = Date.now() + 5000
-    do { if (await predicate()) return; await delay(20) } while (Date.now() < deadline)
-    throw Error('Timed out: ' + description)
-  }
-  const key = async (name, modifiers = 0) => {
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Tab: 9, k: 75 }[name], modifiers })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, modifiers })
-  }
-  const click = async (selector, position) => {
-    const point = position ?? await read(`(() => { const element = document.querySelector(${JSON.stringify(selector)}); if (!element) return null; const r = element.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`)
-    assert(point, 'Missing control: ' + selector)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
-  }
   const open = async () => {
     await click('button[aria-label="Build a new Deck"]')
     await wait(() => read('document.activeElement?.getAttribute("role") === "combobox"'), 'new card input focus')
@@ -221,6 +187,6 @@ app.whenReady().then(async () => {
     writeFileSync(join(artifacts, 'commands.json'), JSON.stringify(commands, null, 2))
     writeFileSync(join(artifacts, 'final.png'), (await window.webContents.capturePage()).toPNG())
     console.log('Artifacts: ' + artifacts)
-    window.destroy()
+    journey.destroy()
   }
 }).catch(error => { console.error(error); failed = true }).finally(() => app.exit(failed ? 1 : 0))
