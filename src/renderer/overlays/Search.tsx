@@ -140,7 +140,7 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
         className={className} onMouseEnter={() => setActiveId(option.id)} onMouseDown={e => e.preventDefault()} onClick={() => activate(option)}>
         <span className="suggestion-name">{option.kind === 'deck' ? option.deck.name : option.kind === 'recent' ? option.label : option.tag}{option.kind === 'tag' && option.translation && <span className="suggestion-translation" lang="en">{option.translation}</span>}</span>
         {option.kind === 'tag'
-          ? <span className={'suggestion-count' + (option.count === null ? ' is-unknown' : '')} title={option.count === null ? undefined : 'Pixiv’s public illustration and manga total. Restricted artwork may differ.'}>
+          ? <span className={'suggestion-count' + (option.count === null ? ' is-unknown' : '')} title={option.count === null ? undefined : 'Pixiv’s public illustration and manga total for this tag. Your account’s visibility and Deck filters may differ.'}>
             {option.count === null
               ? <span className={phase === 'counts' ? 'is-pending' : undefined}>{phase === 'counts' ? 'Counting…' : 'Count unavailable'}</span>
               : <><b>{option.count.toLocaleString()}</b> {option.count === 1 ? 'work' : 'works'}</>}
@@ -204,11 +204,12 @@ export function Search({ state, decks, command, open }: { state: Snapshot; decks
     {!failure && !status && !suggestionError && phase === 'idle' && /\s/.test(query) && !tagOptions.length && <p className="suggestion-status" role="status">No matching Pixiv tags found. Try another name for this tag.</p>}
     {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
 
-    <div id="search-options" role="listbox" aria-label="Search suggestions" aria-busy={phase !== 'idle' || busy}>
+    <div id="search-options" role="listbox" aria-label="Search suggestions" aria-describedby={tagOptions.length ? 'public-count-help' : undefined} aria-busy={phase !== 'idle' || busy}>
       {group((tagOptions.length || phase !== 'idle') ? 'Pixiv tags' : 'Add this tag', pixivOptions)}
       {group('Your Decks', options.filter(option => option.kind === 'deck'))}
       {group('Recent searches', options.filter(option => option.kind === 'recent'))}
     </div>
+    {tagOptions.length > 0 && <p id="public-count-help" className="search-footnote">Counts are public illustration and manga totals for each tag. Your account’s visibility and Deck filters may differ.</p>}
 
     {!query && !tags.length && !failure && !tagOptions.length && !deckMatches.length && !recentMatches.length && <div className="search-empty">
       <p><strong>No Decks yet.</strong> Search a tag above — like <span>初音ミク</span> or <span>風景</span> — then press Enter to add it.</p>
