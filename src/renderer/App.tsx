@@ -23,6 +23,8 @@ import { Palette, type Command } from './overlays/Palette'
 import { AuthPrompt, LoginErrorPrompt, SearchSignedOut } from './overlays/Prompts'
 import type { Run } from './types'
 
+type OverlayName = 'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | 'auth'
+
 function App() {
   const session = useMemo(() => createBrowseSession({
     page: request => window.dekki.command({ op: 'works', ...request })
@@ -33,7 +35,22 @@ function App() {
   const browse = useSyncExternalStore(session.subscribe, session.getState, session.getState)
   const selected = browse.selection
   const [detailRect, setDetailRect] = useState<DOMRect | null>(null)
-  const [overlay, setOverlay] = useState<'search' | 'settings' | 'help' | 'palette' | 'activity' | 'login-error' | 'auth' | null>(null)
+  const [presentation, setPresentation] = useState<{ kind: OverlayName; key: number } | null>(null)
+  const currentPresentation = useRef(presentation)
+  const activeApplication = useRef(true)
+  const presentationSequence = useRef(0)
+  const overlay = presentation?.kind ?? null
+  const setOverlay = useCallback((kind: OverlayName | null) => {
+    const next = kind ? { kind, key: ++presentationSequence.current } : null
+    // Revoke ownership in the dismiss/replace action, before presence retains
+    // the old editor for exit (or React commits the new presentation).
+    currentPresentation.current = next
+    setPresentation(next)
+  }, [])
+  useEffect(() => {
+    activeApplication.current = true
+    return () => { currentPresentation.current = null; activeApplication.current = false }
+  }, [])
   const [management, setManagement] = useState<DeckMenuTarget | null>(null)
   const closeManagement = useCallback(() => setManagement(null), [])
   const manage = (trigger: HTMLButtonElement, id: string, x?: number, y?: number) => {
@@ -93,6 +110,21 @@ function App() {
     setOverlay(null); setDetailRect(null); setPeek(false)
     void library.open(id).catch(e => setError(String(e instanceof Error ? e.message : e)))
   }, [library])
+  const submitSearch = async (tags: string[]): Promise<string | null> => {
+    const origin = presentation
+    if (!origin || origin.kind !== 'search' || currentPresentation.current !== origin) return null
+    try {
+      // This command owns successful library synchronization even if the
+      // originating editor is dismissed. It is never canceled or replayed.
+      const result = await library.command({ op: 'search', tags })
+      if (currentPresentation.current === origin) open(result.deck)
+    } catch (error) {
+      if (!activeApplication.current) return null
+      if (currentPresentation.current === origin) return error instanceof Error ? error.message : String(error)
+      setToast('Could not create Deck. Try again.')
+    }
+    return null
+  }
   useEffect(() => {
     const disconnect = library.connect({ error: setError, loginError: message => { setLoginError(message); setOverlay('login-error') } })
     let peekTimer: ReturnType<typeof setTimeout> | undefined
@@ -185,7 +217,7 @@ function App() {
       <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'search' && signedIn ? 'new-deck-panel' : overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
         {overlay === 'auth' && <AuthPrompt signIn={() => { setOverlay(null); void signIn() }} browseOffline={closeOverlay} />}
         {overlay === 'login-error' && <LoginErrorPrompt message={loginError} retry={() => { setOverlay(null); void signIn() }} close={closeOverlay} />}
-        {overlay === 'search' && (signedIn ? <Search state={state} decks={browse.decks} command={library.command} open={open} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
+        {overlay === 'search' && (signedIn ? <Search key={presentation!.key} submit={submitSearch} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
         {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void signIn()} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <Help />}

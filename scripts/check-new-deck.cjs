@@ -215,4 +215,8 @@ app.whenReady().then(async () => {
   await key('Escape'); await wait('!document.querySelector("[role=dialog]")','generic Settings dismissal')
   console.log('PASS integration: direct controlled success, unchanged history, populated/responsive source proportions, blank reopening, contained/restored focus and generic Settings')
   console.log('Artifacts: ' + profile)
-}).catch(error => { console.error('FAIL: ' + error.stack); failed = true }).finally(() => { window?.destroy(); app.exit(failed ? 1 : 0) })
+}).catch(error => { console.error('FAIL: ' + error.stack); failed = true }).finally(() => {
+  writeFileSync(join(profile, 'commands.json'), JSON.stringify(commands, null, 2))
+  window?.destroy()
+  app.exit(failed ? 1 : 0)
+})

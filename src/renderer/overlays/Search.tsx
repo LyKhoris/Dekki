@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Bridge, Deck, Snapshot } from '../../shared/contract'
 import { Icon } from '../components/Icon'
 import { useSuggestions } from '../suggestions'
 import { useTagCount } from '../tag-count'
@@ -22,9 +21,9 @@ function plainly(error: unknown) {
   return message || 'The Deck could not be opened. Your tags are still here; try again.'
 }
 
-// Building reports its own failure in place; synchronized commands still own
-// successful library refresh without hiding this overlay's first-page errors.
-export function Search({ command, open }: { state: Snapshot; decks: Deck[]; command: Bridge['command']; open: (id: string) => void }) {
+// App owns the submitted command beyond this editor's lifetime. Only a failure
+// still owned by this presentation returns text; other outcomes retire silently.
+export function Search({ submit }: { submit: (tags: string[]) => Promise<string | null> }) {
   const [text, setText] = useState('')
   const [tags, setTags] = useState<string[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -33,6 +32,7 @@ export function Search({ command, open }: { state: Snapshot; decks: Deck[]; comm
   const [status, setStatus] = useState('')
   const [failure, setFailure] = useState('')
   const [composing, setComposing] = useState(false)
+  const submitting = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const { results: suggestions, phase, error: suggestionError } = useSuggestions(text, attempt)
   const total = useTagCount(tags)
@@ -86,18 +86,18 @@ export function Search({ command, open }: { state: Snapshot; decks: Deck[]; comm
   }
 
   const build = async () => {
-    if (!eligible) return
+    if (!eligible || submitting.current) return
+    submitting.current = true
     setBusy(true); setFailure(''); setStatus('Requesting the first page from Pixiv…')
-    try {
-      const result = await command({ op: 'search', tags })
-      setStatus('')
-      if (result?.deck) open(result.deck)
-    } catch (error) {
-      setStatus(''); setFailure(plainly(error))
-    } finally { setBusy(false) }
+    const error = await submit(tags)
+    if (error !== null) {
+      setStatus(''); setFailure(plainly(error)); setBusy(false)
+      submitting.current = false
+    }
   }
 
   const activate = (option: Option) => {
+    if (busy) return
     add(option.tag)
   }
 
@@ -111,20 +111,20 @@ export function Search({ command, open }: { state: Snapshot; decks: Deck[]; comm
   }
 
   const rows = options.map(option => {
-      const selected = option.id === activeId
-      const className = ['suggestion', selected ? 'is-active' : ''].filter(Boolean).join(' ')
-      return <button type="button" role="option" id={option.id} key={option.id} aria-selected={selected} tabIndex={-1} disabled={busy}
-        className={className} onMouseEnter={() => setActiveId(option.id)} onMouseDown={e => e.preventDefault()} onClick={() => activate(option)}>
-        <span className="suggestion-name">{option.tag}{option.kind === 'tag' && option.translation && <span className="suggestion-translation" lang="en">{option.translation}</span>}</span>
-        {option.kind === 'tag'
-          ? <span className={'suggestion-count' + (option.count === null ? ' is-unknown' : '')} title={option.count === null ? undefined : 'Pixiv’s public illustration and manga total for this tag. Your account’s visibility and Deck filters may differ.'}>
-            {option.count === null
-              ? <span className={phase === 'counts' ? 'is-pending' : undefined}>{phase === 'counts' ? 'Counting…' : 'Count unavailable'}</span>
-              : <><b>{option.count.toLocaleString()}</b> {option.count === 1 ? 'work' : 'works'}</>}
-          </span>
-          : <span className="suggestion-count is-action">Add tag</span>}
-      </button>
-    })
+    const selected = option.id === activeId
+    const className = ['suggestion', selected ? 'is-active' : ''].filter(Boolean).join(' ')
+    return <button type="button" role="option" id={option.id} key={option.id} aria-selected={selected} tabIndex={-1} disabled={busy}
+      className={className} onMouseEnter={() => setActiveId(option.id)} onMouseDown={e => e.preventDefault()} onClick={() => activate(option)}>
+      <span className="suggestion-name">{option.tag}{option.kind === 'tag' && option.translation && <span className="suggestion-translation" lang="en">{option.translation}</span>}</span>
+      {option.kind === 'tag'
+        ? <span className={'suggestion-count' + (option.count === null ? ' is-unknown' : '')} title={option.count === null ? undefined : 'Pixiv’s public illustration and manga total for this tag. Your account’s visibility and Deck filters may differ.'}>
+          {option.count === null
+            ? <span className={phase === 'counts' ? 'is-pending' : undefined}>{phase === 'counts' ? 'Counting…' : 'Count unavailable'}</span>
+            : <><b>{option.count.toLocaleString()}</b> {option.count === 1 ? 'work' : 'works'}</>}
+        </span>
+        : <span className="suggestion-count is-action">Add tag</span>}
+    </button>
+  })
 
   return <div className={'search' + (busy ? ' is-busy' : '')}>
     <form onSubmit={e => e.preventDefault()} onKeyDown={e => {
@@ -161,19 +161,18 @@ export function Search({ command, open }: { state: Snapshot; decks: Deck[]; comm
           aria-activedescendant={active >= 0 ? options[active].id : undefined} />
       </div>
       <div className="search-results">
-    {failure
-      ? <p className="search-error" role="alert">{failure}<span>Your tags are still here — try again, or adjust them.</span></p>
-      : status
-        ? <p className="suggestion-status" role="status">{status}</p>
-        : <span className="visually-hidden" role="status" aria-live="polite">{phase === 'counts' ? 'Counting artwork totals.' : ''}</span>}
-    {!failure && !status && phase === 'tags' && !suggestions.length && <p className="suggestion-status" role="status">Looking up Pixiv tags…</p>}
-    {!failure && !status && !suggestionError && phase === 'idle' && /\s/.test(query) && !tagOptions.length && <p className="suggestion-status" role="status">No matching Pixiv tags found. Try another name for this tag.</p>}
-    {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
-
-    <div id="search-options" role="listbox" aria-label="Search suggestions" aria-busy={phase !== 'idle' || busy}>
-      {rows}
-    </div>
-    {!tags.length && tagOptions.length > 0 && <p className="suggestion-qualifier">Public illustrations &amp; manga</p>}
+        {failure
+          ? <p className="search-error" role="alert">{failure}<span>Your tags are still here — try again, or adjust them.</span></p>
+          : status
+            ? <p className="suggestion-status" role="status">{status}</p>
+            : <span className="visually-hidden" role="status" aria-live="polite">{phase === 'counts' ? 'Counting artwork totals.' : ''}</span>}
+        {!failure && !status && phase === 'tags' && !suggestions.length && <p className="suggestion-status" role="status">Looking up Pixiv tags…</p>}
+        {!failure && !status && !suggestionError && phase === 'idle' && /\s/.test(query) && !tagOptions.length && <p className="suggestion-status" role="status">No matching Pixiv tags found. Try another name for this tag.</p>}
+        {suggestionError && <p className="search-error is-suggestion"><span role="status">{suggestionError}</span><button type="button" className="text-button" disabled={busy} onClick={() => setAttempt(value => value + 1)}>Try again</button></p>}
+        <div id="search-options" role="listbox" aria-label="Search suggestions" aria-busy={phase !== 'idle' || busy}>
+          {rows}
+        </div>
+        {!tags.length && tagOptions.length > 0 && <p className="suggestion-qualifier">Public illustrations &amp; manga</p>}
       </div>
       {tags.length > 0 && <div className="search-submit">
         <div className="selection-count" role="status" aria-live="polite" aria-atomic="true" aria-busy={total.loading}>
