@@ -14,7 +14,7 @@ export class Store {
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('foreign_keys = ON')
     const version = this.db.pragma('user_version', { simple: true }) as number
-    if (version > 7) throw Error('This library requires a newer Dekki')
+    if (version > 8) throw Error('This library requires a newer Dekki')
     if (version === 0) this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -99,6 +99,12 @@ export class Store {
         CREATE TABLE cache_purges (work TEXT NOT NULL REFERENCES works(id), page INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(work,page,kind));
         CREATE VIEW cache_protection AS SELECT work,page,kind FROM manifest UNION ALL SELECT work,page,kind FROM retained_manifest;
         PRAGMA user_version = 7;`)
+    })()
+    if (version < 8) this.db.transaction(() => {
+      // Existing checkpoints describe exact-tag searches. The lifecycle owns
+      // their replacement and advances each Deck's marker atomically with it.
+      this.db.exec(`ALTER TABLE decks ADD COLUMN search_version INTEGER NOT NULL DEFAULT 1;
+        PRAGMA user_version = 8;`)
     })()
   }
   backoff(): number { return (this.db.prepare('SELECT until FROM account_backoff WHERE id=1').get() as {until:number}).until }

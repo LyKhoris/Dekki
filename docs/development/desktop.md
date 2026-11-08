@@ -138,6 +138,12 @@ WAL. The OS cache directory contains a separate artwork folder; on Linux this
 respects XDG_CACHE_HOME. Legacy namespaces are never opened or removed. A
 single-instance lock prevents competing database writers.
 
+Migration 8 marks search coverage per Deck. Older exact-tag checkpoints are
+replaced atomically by the lifecycle with a broader full-history sweep, retaining
+memberships, curation and cache. Explicit pause/login/backoff policies survive;
+subsequent launches resume the corrected checkpoint without repeating the reset.
+See [Pixiv search matching](pixiv-search.md#existing-library-upgrade).
+
 Deck query identity sorts and deduplicates exact Unicode tag strings without
 case folding or Unicode normalization. Search input accepts multiword English
 translations as one lookup phrase, using underscores for mobile autocomplete.
@@ -150,11 +156,25 @@ it has no second debounce, counts request or blank-text invalidation protocol.
 The shared request queue still applies account pacing/backoff. Names are cached
 for one minute (32 queries), totals for fifteen minutes and unavailable totals
 for one minute (256 tags); each settled query enriches at most six candidates.
+Each candidate uses two bounded public search summaries (illustration and manga,
+at most twelve HTTP requests per settled query), sharing account pacing. Samples
+are discarded; no pagination runs for suggestions. Counts describe each tag,
+not the selected AND combination or local filtered membership. Both media totals
+must be valid; an unavailable total stays unknown rather than zero.
 
 Suggestions retain Pixiv's original tag and show its English translation when
 available. Selecting a suggestion adds the canonical original tag, not separate
 words from its translation. Canonical tags sent to artwork search cannot contain
-whitespace: Pixiv uses whitespace as an AND separator. Metadata and memberships are shared
+whitespace: Pixiv uses whitespace as an AND separator. New Decks use Pixiv's
+partial tag matching (`partial_match_for_tags`), corresponding to the website's
+normal `s_tag` search. Pixiv decides containing/related-tag membership; Dekki does
+not apply its own tag substring filter. Initial requests, historical windows and
+catch-up share the same transport. Suggestions use `s_tag` with illustrations
+(`type=illust`, excluding animation) and manga separately. The old overview
+endpoint ignores `s_mode` and reports exact-tag totals, so it cannot provide
+these broader totals. Search explains that public totals can differ from account
+visibility and local filters. See [search observations](pixiv-search.md) for
+source evidence and limits. Metadata and memberships are shared
 by string Pixiv IDs. Page metadata, membership and cursor commit together.
 Keep is global. Custom positions are per Deck; new arrivals append. Entering a
 Deck advances the previous-visit cutoff once; NEW compares membership first-seen
@@ -189,7 +209,10 @@ this strategy, not a transactionally consistent Pixiv snapshot. Account visibili
 API filtering, date-boundary semantics and changes during enumeration constrain
 coverage. Current reference:
 [gallery-dl search pagination](https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/pixiv.py).
-No live pagination/date-boundary observation has been made for this rebuild.
+The focused authenticated date-boundary observation on 2026-11-07 returned
+records for equal start/end days, and the two-day range included both days.
+This supports retaining the conservative overlap; it does not prove exhaustive
+historical parity. See [search observations](pixiv-search.md).
 
 Image jobs persist independently of crawl checkpoints. Network transfers have
 three concurrent slots; sharp uses one worker and a small native cache. Thumbnails

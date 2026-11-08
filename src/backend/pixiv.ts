@@ -145,8 +145,11 @@ export class Pixiv {
     return result
   }
   async search(tags: string[], start: string, end: string, offset = 0) {
+    // Pixiv's normal website s_tag search matches containing/related tags.
+    // The same mobile search path serves first pages, history and catch-up.
+    // Source observations and scope differences: docs/development/pixiv-search.md.
     const data = await this.call('/v1/search/illust', {
-      word: tags.join(' '), search_target: 'exact_match_for_tags', sort: 'date_desc',
+      word: tags.join(' '), search_target: 'partial_match_for_tags', sort: 'date_desc',
       // Logical windows include their end day. Pad the remote bound so an
       // exclusive end_date cannot silently turn a daily window into no coverage.
       // Inclusive servers may return boundary duplicates; membership deduplicates.
@@ -183,7 +186,7 @@ export class Pixiv {
   }
   private async suggestionResults(text: string, generation: number, namesReady: (results: Suggestion[]) => void) {
     const valid = () => generation === this.suggestionGeneration
-    // A settled query gets at most six aggregate summaries, never artwork pagination.
+    // A settled query gets at most six tag totals (two media summaries each), never pagination.
     // Superseded work is checked both before and after the shared request queue.
     const lookup = text.trim().replace(/\s+/gu, '_')
     if (!lookup) return []
@@ -227,18 +230,22 @@ export class Pixiv {
       let count = cached && cached.expires > Date.now() ? cached.count : null
       if ((!cached || cached.expires <= Date.now()) && !sourceUnavailable) {
         try {
-          // Pixiv's own search overview exposes separate illustration and manga
-          // totals. Ignore novels/collections and never infer totals from samples.
-          const summary = await this.call('/ajax/search/top/' + encodeURIComponent(tag), {
-            word: tag, s_mode: 's_tag_full', mode: 'all', lang: 'en'
-          }, valid, true)
+          // The overview ignores s_mode and always reports exact tags. Use the
+          // website's two media aggregates for partial matching; artwork totals
+          // include animations. Discard samples and never follow pagination.
+          const params = { word: tag, s_mode: 's_tag', mode: 'all', lang: 'en', p: '1' }
+          const illustration = (await this.call('/ajax/search/illustrations/' + encodeURIComponent(tag), {
+            ...params, type: 'illust'
+          }, valid, true)).body?.illust?.total
           if (!valid()) return []
-          const illustration = summary.body?.illust?.total
-          const manga = summary.body?.manga?.total
-          if (Number.isSafeInteger(illustration) && illustration >= 0 && Number.isSafeInteger(manga) && manga >= 0 && Number.isSafeInteger(illustration + manga)) count = illustration + manga
+          if (Number.isSafeInteger(illustration) && illustration >= 0) {
+            const manga = (await this.call('/ajax/search/manga/' + encodeURIComponent(tag), params, valid, true)).body?.manga?.total
+            if (!valid()) return []
+            if (Number.isSafeInteger(manga) && manga >= 0 && Number.isSafeInteger(illustration + manga)) count = illustration + manga
+          }
         } catch {
           // Keep autocomplete useful offline or when the public count source fails.
-          // A source-wide error must not fan out into five further failed requests.
+          // A source-wide error must not fan out into the remaining media lookups.
           sourceUnavailable = true
         }
         this.counts.delete(tag)

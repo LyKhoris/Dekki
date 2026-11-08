@@ -112,9 +112,9 @@ test('settled suggestions have a six-candidate request bound, count every candid
   const { api, query, requests } = harness(tags, totals)
   await api.authorize('fake-code', 'fake-verifier')
   assert.deepEqual(await query('first'), tags.slice(0, 6).map(tag => ({ tag, count: 3 })))
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 6)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 12)
   await query('second')
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 6)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 12)
   assert.ok(requests.every(path => !path.includes('/search/artworks/')))
 })
 
@@ -223,7 +223,7 @@ test('superseded names in flight and names queued behind them never launch obsol
   const current = start('current')
   release(Response.json({ tags: [{ name: 'obsolete' }] }))
   assert.deepEqual((await current.done).results, [{ tag: 'current', count: 5 }])
-  assert.deepEqual(requests, ['/v2/search/autocomplete:old', '/v2/search/autocomplete:current', '/ajax/search/top/current:current'])
+  assert.deepEqual(requests, ['/v2/search/autocomplete:old', '/v2/search/autocomplete:current', '/ajax/search/illustrations/current:current', '/ajax/search/manga/current:current'])
   assert.deepEqual(old.events.map(state => state.phase), ['tags'])
   assert.deepEqual(queued.events.map(state => state.phase), ['tags'])
 })
@@ -256,14 +256,14 @@ test('names and real totals reuse their own expiration windows', async t => {
   await api.authorize('fake', 'fake')
   await query('example'); await query('example')
   assert.equal(requests.filter(path => path === '/v2/search/autocomplete').length, 1)
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 1)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 2)
   t.mock.timers.tick(60_001)
   await query('example')
   assert.equal(requests.filter(path => path === '/v2/search/autocomplete').length, 2)
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 1)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 2)
   t.mock.timers.tick(15 * 60_000)
   await query('example')
-  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 2)
+  assert.equal(requests.filter(path => path.startsWith('/ajax/')).length, 4)
 })
 
 test('names and count reuse remain bounded when many distinct queries arrive', async () => {
@@ -281,7 +281,7 @@ test('names and count reuse remain bounded when many distinct queries arrive', a
   for (let n = 0; n < 44; n++) await query('query' + n)
   const before = requests.length
   await query('query0')
-  assert.equal(requests.length - before, 7) // one name lookup and six evicted totals
+  assert.equal(requests.length - before, 13) // one name lookup and two media summaries for six evicted totals
 })
 
 test('unavailable totals are cached briefly and can recover after expiry', async t => {
@@ -297,5 +297,25 @@ test('unavailable totals are cached briefly and can recover after expiry', async
   assert.equal(summaries, 1)
   t.mock.timers.tick(60_001)
   assert.deepEqual(await query('example'), [{ tag: 'a', count: 0 }])
-  assert.equal(summaries, 2)
+  assert.equal(summaries, 3)
+})
+
+test('suggestions advertise the broader eligible search total and keep a failed media total unknown', async () => {
+  const api = new Pixiv(async () => null, () => {}, {
+    fetch: async input => {
+      const url = new URL(String(input))
+      if (url.pathname === '/auth/token') return Response.json({ access_token: 'fake', refresh_token: 'fake', expires_in: 3600 })
+      if (url.pathname === '/v2/search/autocomplete') return Response.json({ tags: [{ name: 'レゼ' }, { name: 'unknown' }] })
+      // The public overview remains exact even if s_mode is changed. The broader
+      // artwork aggregate also includes animation, outside Dekki's media scope.
+      if (url.pathname.includes('/top/')) return Response.json({ body: { illust: { total: 14994 }, manga: { total: 996 } } })
+      if (url.pathname.includes('/artworks/')) return Response.json({ body: { illustManga: { total: 36530 } } })
+      if (url.searchParams.get('s_mode') !== 's_tag') return Response.json({ body: { illust: { total: 14994 }, manga: { total: 996 } } })
+      if (url.pathname.endsWith('/unknown')) return Response.json({ body: { illust: { total: 5 } } })
+      if (url.pathname.includes('/illustrations/')) return Response.json({ body: { illust: { total: url.searchParams.get('type') === 'illust' ? 32853 : 32975 } } })
+      return Response.json({ body: { manga: { total: 3555 } } })
+    }, sleep: async () => {},
+  })
+  await api.authorize('fake', 'fake')
+  assert.deepEqual(await lifecycle(api).query('reze'), [{ tag: 'レゼ', count: 36408 }, { tag: 'unknown', count: null }])
 })
