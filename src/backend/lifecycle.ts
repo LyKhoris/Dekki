@@ -3,6 +3,8 @@ import type { Store } from './store'
 import type { CacheLedger } from './cache-ledger'
 import { RemoteError } from './pixiv'
 
+const searchVersion = 2 // Pixiv default (partial tag) matching; v1 was exact.
+
 export type WindowKind = 'history' | 'catchup'
 export interface CrawlWork {
   id: string
@@ -26,8 +28,25 @@ export class DeckLifecycle {
   // A Deck that was running at shutdown is queued on next launch. Freshness
   // that was being checked cannot be trusted, so it becomes stale.
   private reconcileStartup() {
-    this.store.db.prepare("UPDATE decks SET freshness='stale' WHERE freshness='checking'").run()
-    this.store.db.prepare("UPDATE decks SET state='queued' WHERE state='running'").run()
+    this.store.db.transaction(() => {
+      const old = this.store.db.prepare('SELECT id,retry_at FROM decks WHERE search_version<?').all(searchVersion) as { id: string; retry_at: number | null }[]
+      for (const deck of old) {
+        const pending = this.store.db.prepare("SELECT max(retry_at) AS retry,max(attempts) AS attempts FROM windows WHERE deck=? AND status='pending'").get(deck.id) as { retry: number | null; attempts: number | null }
+        // No exact-tag cursor, exhausted window or saturated gap can establish
+        // coverage for the broader search. Retain every membership and its
+        // curation while replacing only the coverage checkpoint.
+        this.store.db.prepare('DELETE FROM windows WHERE deck=?').run(deck.id)
+        this.addWindow(deck.id, '1970-01-01', new Date().toISOString().slice(0, 10))
+        this.store.db.prepare('UPDATE windows SET retry_at=?,attempts=? WHERE deck=?')
+          .run(Math.max(pending.retry ?? 0, deck.retry_at ?? 0), pending.attempts ?? 0, deck.id)
+        this.store.db.prepare(`UPDATE decks SET search_version=?,completeness='Indexing',freshness='unchecked',last_checked=NULL,
+          state=CASE WHEN state IN ('idle','running') THEN 'queued' ELSE state END,
+          reason=CASE WHEN state IN ('backoff','needs-login','error') THEN reason ELSE NULL END
+          WHERE id=?`).run(searchVersion, deck.id)
+      }
+      this.store.db.prepare("UPDATE decks SET freshness='stale' WHERE freshness='checking'").run()
+      this.store.db.prepare("UPDATE decks SET state='queued' WHERE state='running'").run()
+    })()
   }
 
   normalize(tags: string[]): string[] {
@@ -46,8 +65,8 @@ export class DeckLifecycle {
   create(tags: string[]): string {
     const normalized = this.normalize(tags)
     const id = randomUUID()
-    this.store.db.prepare('INSERT INTO decks(id,identity,name,tags,sort) VALUES (?,?,?,?,?)')
-      .run(id, JSON.stringify(normalized), normalized.join(' + '), JSON.stringify(normalized), this.store.preferences().defaultSort)
+    this.store.db.prepare('INSERT INTO decks(id,identity,name,tags,sort,search_version) VALUES (?,?,?,?,?,?)')
+      .run(id, JSON.stringify(normalized), normalized.join(' + '), JSON.stringify(normalized), this.store.preferences().defaultSort, searchVersion)
     this.addWindow(id, '1970-01-01', new Date().toISOString().slice(0, 10))
     this.store.recent(normalized)
     return id
@@ -105,6 +124,11 @@ export class DeckLifecycle {
         const latest = this.store.db.prepare('SELECT max(w.date) AS date FROM works w JOIN membership m ON m.work=w.id WHERE m.deck=?').get(deck) as { date: string | null }
         const start = latest.date ? new Date(Date.parse(latest.date) - 86400000).toISOString().slice(0, 10) : '1970-01-01'
         this.addWindow(deck, start, new Date().toISOString().slice(0, 10), 'catchup')
+        // A newly queued catch-up must respect the Deck's existing temporary
+        // failure deadline, including when startup follows a coverage upgrade.
+        this.store.db.prepare(`UPDATE windows SET retry_at=max(retry_at,coalesce((SELECT retry_at FROM decks WHERE id=?),0),
+          coalesce((SELECT max(retry_at) FROM windows WHERE deck=? AND status='pending'),0))
+          WHERE deck=? AND kind='catchup' AND status='pending'`).run(deck, deck, deck)
       }
       this.store.db.prepare("UPDATE decks SET state=CASE WHEN state='idle' THEN 'queued' ELSE state END,freshness=CASE WHEN state IN ('error','needs-login') THEN freshness ELSE 'checking' END WHERE id=?").run(deck)
     })()
