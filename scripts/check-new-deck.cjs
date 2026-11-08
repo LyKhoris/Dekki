@@ -1,22 +1,15 @@
 // Controlled actual application renderer; no production preload, storage or network.
 // npm run build
 // node_modules/.bin/electron scripts/check-new-deck.cjs [blank|draft|zero|ime|layout|all]
-const { app, BrowserWindow, ipcMain, session } = require('electron')
+const { app, ipcMain } = require('electron')
 const assert = require('node:assert/strict')
-const { mkdtempSync, writeFileSync } = require('node:fs')
+const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
-const profile = mkdtempSync('/tmp/opencode/dekki-82-84-')
-app.setPath('userData', profile)
-app.commandLine.appendSwitch('ozone-platform', 'wayland')
-app.disableHardwareAcceleration()
+const { controlledRendererJourney } = require('./controlled-renderer-journey.cjs')
+const journey = controlledRendererJourney({ artifactPrefix: '/tmp/opencode/dekki-82-84-', profileDirectory: '', allowedSchemes: ['file', 'data'], poll: { interval: 30, attempts: 100 }, inputDelay: 40 })
+const { artifacts: profile, send, read, wait, click, key } = journey
 const mode = process.argv[2] || 'all'
-const preload = join(profile, 'bridge.cjs')
-writeFileSync(preload, `const { contextBridge, ipcRenderer } = require('electron');
-contextBridge.exposeInMainWorld('dekki', {
-  command: command => ipcRenderer.invoke('journey-command', command),
-  subscribe: listener => { const handle = (_, event) => listener(event); ipcRenderer.on('journey-change', handle); return () => ipcRenderer.removeListener('journey-change', handle) }
-});`)
 let window, failed = false
 let commands = []
 let snapshot = { revision: 1, decks: [], recents: ['Stored-history'], session: 'Signed in', preferences: { cacheGiB: 2, effects: 'full', reducedMotion: false, defaultSort: 'popular' } }
@@ -36,29 +29,8 @@ ipcMain.handle('journey-command', async (_, command) => {
 })
 app.whenReady().then(async () => {
   console.log('Artifacts: ' + profile)
-  // Even unexpected image/API requests cannot reach the network.
-  session.defaultSession.webRequest.onBeforeRequest((details, done) => done({ cancel: !details.url.startsWith('file:') && !details.url.startsWith('data:') }))
-  window = new BrowserWindow({ show: false, width: 1000, height: 800, webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false, offscreen: true, backgroundThrottling: false } })
+  window = journey.createWindow()
   await window.loadFile(join(__dirname, '../out/renderer/index.html'))
-  window.webContents.debugger.attach('1.3')
-  const send = (method, params) => window.webContents.debugger.sendCommand(method, params)
-  const read = expression => window.webContents.executeJavaScript(expression)
-  const wait = async (expression, description) => {
-    for (let i = 0; i < 100; i++) { if (await read(expression)) return; await delay(30) }
-    throw Error('Timed out: ' + description)
-  }
-  const click = async selector => {
-    const point = await read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-    assert(point, 'Missing control ' + selector)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
-    await delay(40)
-  }
-  const key = async (name, modifiers = 0) => {
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name === 'a' ? 'KeyA' : name, windowsVirtualKeyCode: { Enter: 13, Escape: 27, Backspace: 8, Tab: 9, ArrowDown: 40, a: 65 }[name], modifiers })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, modifiers })
-    await delay(40)
-  }
   const type = text => send('Input.insertText', { text })
   await wait('!!document.querySelector(".add-tile")', 'Home add tile')
   await click('.add-tile')
@@ -219,6 +191,6 @@ app.whenReady().then(async () => {
   console.log('Artifacts: ' + profile)
 }).catch(error => { console.error('FAIL: ' + error.stack); failed = true }).finally(() => {
   writeFileSync(join(profile, 'commands.json'), JSON.stringify(commands, null, 2))
-  window?.destroy()
+  journey.destroy()
   app.exit(failed ? 1 : 0)
 })

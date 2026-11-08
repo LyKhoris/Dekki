@@ -1,22 +1,19 @@
 // Production application/bridge seam. Isolated profile, no backend/network/ports.
 // npm run build && node_modules/.bin/electron scripts/check-new-deck-motion.cjs
-const { app, BrowserWindow, ipcMain, protocol } = require('electron')
+const { app, ipcMain, protocol } = require('electron')
 const assert = require('node:assert/strict')
-const { mkdtempSync, writeFileSync } = require('node:fs')
+const { writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
-const artifacts = mkdtempSync('/tmp/opencode/dekki-82-85-motion-')
+const { controlledRendererJourney } = require('./controlled-renderer-journey.cjs')
+const commands = [], errors = []
+const journey = controlledRendererJourney({ artifactPrefix: '/tmp/opencode/dekki-82-85-motion-', allowedSchemes: ['file', 'data', 'devtools', 'artwork'], onBlockedRequest: url => errors.push(url) })
+const { artifacts, send, read, wait, key, click } = journey
 protocol.registerSchemesAsPrivileged([{scheme:'artwork',privileges:{standard:true,secure:true,supportFetchAPI:true}}])
-app.setPath('userData', join(artifacts, 'profile'))
-app.commandLine.appendSwitch('ozone-platform', 'wayland')
-app.disableHardwareAcceleration()
-const preload = join(artifacts, 'bridge.cjs')
-writeFileSync(preload, `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('dekki',{command:c=>ipcRenderer.invoke('journey-command',c),subscribe:f=>{const h=(_,e)=>f(e);ipcRenderer.on('journey-change',h);return()=>ipcRenderer.removeListener('journey-change',h)}})`)
 const deck = id => ({ id, name: 'Deck '+id, tags: ['tag-'+id], count: 0, cover: null, palette: null, pinned: false, coverOverride: null, freshness: 'current', lastChecked: 1, failure: null, retryAt: null, completeness: 'Complete', state: 'idle', reason: null, sort: 'popular', adult: false, kept: false, lastViewed: 0, newCount: 0, downloadState: 'idle', downloadError: null, downloaded: 0, downloadTotal: 0 })
 let snapshot = {revision:1,decks:[deck('1')],recents:[],session:'Signed in',preferences:{cacheGiB:2,effects:'full',reducedMotion:false,defaultSort:'popular'}}
 let window, failed = false
 let works = [], imageRequests = 0
-const commands = [], errors = []
 ipcMain.handle('journey-command', (_,c)=>{
   commands.push(c)
   if(c.op==='snapshot') return structuredClone(snapshot)
@@ -27,17 +24,10 @@ ipcMain.handle('journey-command', (_,c)=>{
 })
 app.whenReady().then(async()=>{
   console.log('Artifacts: '+artifacts)
-  window=new BrowserWindow({show:false,width:1000,height:800,webPreferences:{preload,sandbox:true,contextIsolation:true,nodeIntegration:false,offscreen:true,backgroundThrottling:false}})
+  window=journey.createWindow()
   protocol.handle('artwork',()=>{imageRequests++;return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="#525252"/></svg>',{headers:{'Content-Type':'image/svg+xml'}})})
-  window.webContents.session.webRequest.onBeforeRequest((d,done)=>{const allowed=/^(file|data|devtools|artwork):/.test(d.url);if(!allowed)errors.push(d.url);done({cancel:!allowed})})
   window.webContents.on('console-message', d=>{if(d.level==='error')errors.push(d.message)})
   await window.loadFile(join(__dirname,'../out/renderer/index.html'))
-  window.webContents.debugger.attach('1.3')
-  const send=(m,p)=>window.webContents.debugger.sendCommand(m,p)
-  const read=s=>window.webContents.executeJavaScript(s)
-  const wait=async(s,why)=>{for(let i=0;i<150;i++){if(await read(s))return;await delay(20)}throw Error('Timed out: '+why)}
-  const key=async(name,modifiers=0)=>{await send('Input.dispatchKeyEvent',{type:'keyDown',key:name,code:name,windowsVirtualKeyCode:{Escape:27,Enter:13,Tab:9,k:75,'/':191}[name],modifiers});await send('Input.dispatchKeyEvent',{type:'keyUp',key:name,modifiers})}
-  const click=async(selector,point)=>{point??=await read(`(()=>{const r=document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();return r&&{x:r.x+r.width/2,y:r.y+r.height/2}})()`);assert(point,'Missing '+selector);await send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1})}
   const box=selector=>read(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e?.getBoundingClientRect();return r&&{x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}})()`)
   const capture=async name=>writeFileSync(join(artifacts,name+'.png'),(await window.webContents.capturePage()).toPNG())
   await wait('!!document.querySelector(".add-tile")','Home')
@@ -262,5 +252,5 @@ app.whenReady().then(async()=>{
   }
 }).finally(()=>{
   try { writeFileSync(join(artifacts,'commands.json'),JSON.stringify(commands,null,2)) }
-  finally { window?.destroy();app.exit(failed?1:0) }
+  finally { journey.destroy();app.exit(failed?1:0) }
 })
