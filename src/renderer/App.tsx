@@ -214,10 +214,10 @@ function App() {
       {deck && <EdgeGroup edge="status" visible={!selected && (edges.status || peek)} reduced={reduced}><StatusChip key={deck.id} deck={deck} announcement={visitAnnouncement} reduced={reduced} hidden={!!selected} showActivity={() => setOverlay('activity')} /></EdgeGroup>}
 
       <AnimatePresence>{selected && detailRect && <Viewer key={selected.instance} browse={browse} session={session} rect={detailRect} run={run} close={closeViewer} reduced={reduced} low={low} />}</AnimatePresence>
-      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
+      <AnimatePresence>{overlay && <Overlay title={{ search: 'New Deck', settings: 'Settings', help: 'Keyboard shortcuts', palette: 'Jump to…', activity: 'Activity', 'login-error': 'Couldn’t open Pixiv', auth: 'Sign in to continue' }[overlay]} close={closeOverlay} variant={overlay === 'search' && signedIn ? 'new-deck-panel' : overlay === 'settings' ? 'settings-panel' : overlay === 'activity' ? 'activity-panel' : overlay === 'auth' ? 'auth-panel' : ''}>
         {overlay === 'auth' && <AuthPrompt signIn={() => { setOverlay(null); void signIn() }} browseOffline={closeOverlay} />}
         {overlay === 'login-error' && <LoginErrorPrompt message={loginError} retry={() => { setOverlay(null); void signIn() }} close={closeOverlay} />}
-        {overlay === 'search' && (signedIn ? <Search key={presentation!.key} state={state} decks={browse.decks} submit={submitSearch} open={open} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
+        {overlay === 'search' && (signedIn ? <Search key={presentation!.key} submit={submitSearch} /> : <SearchSignedOut signIn={() => { setOverlay(null); void signIn() }} />)}
         {overlay === 'activity' && <Activity decks={browse.decks} run={run} open={open} signIn={() => void signIn()} />}
         {overlay === 'settings' && <Settings state={state} run={run} />}
         {overlay === 'help' && <Help />}

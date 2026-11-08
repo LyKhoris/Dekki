@@ -400,6 +400,17 @@ submission outcomes, retained failure state, rapid reopening and focus/navigatio
 ownership. This is controlled application/bridge evidence, not installed native,
 live Pixiv, OS/IME/accessibility or visual-motion certification.
 
+The portrait editor journey uses the same isolated application/bridge boundary:
+after building, run `node_modules/.bin/electron scripts/check-new-deck.cjs all`.
+It checks the blank editor, canonical selection, draft/zero/unknown eligibility,
+controlled composition events, bounded overflow at ordinary/narrow/short sizes,
+pending/error/retry behavior and generic Settings. Its unique
+`/tmp/opencode/dekki-82-84-*` directory holds captures and public bridge commands;
+it opens no listener and blocks network traffic. Optional `blank`, `draft`,
+`zero`, `ime` and `layout` modes stop after that observation group. Composition
+events do not establish native IME compatibility; offscreen software-rendered
+captures do not establish native-platform, motion or hardware performance.
+
 Keep `npm run dev` running during visual critique. CSS updates in place; the
 exported App component is a React refresh boundary so renderer edits can preserve
 the open view. Changes to main/preload/backend need an Electron restart.
