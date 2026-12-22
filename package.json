@@ -2,6 +2,7 @@
   "name": "dekki",
   "version": "0.1.0-preview.2",
   "description": "Local-first Pixiv artwork Decks",
+  "license": "MIT",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "node scripts/desktop.cjs dev",
